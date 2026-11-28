@@ -81,7 +81,7 @@ def main():
   elif target==minor(o.get('payedSum'))==minor(o.get('shippedSum')) and not adjustment and all(r.currency(v['document'])==ref(base) and minor(v['document']['rate'].get('value',1))==1 for v in pay.values()):
    correct.append(info)
   else:
-   plan={**info,'target':int(target),'payment_adjustment':adjustment,'receipt_choice':list(choice) if choice else None}
+   plan={**info,'target':int(target),'payment_adjustment':adjustment,'receipt_choice':[str(choice[0]),*choice[1:]] if choice else None}
    save(db,'plan:'+oid,{'at':m.now(),'plan':plan,'order':o,'supplies':ss,'payments':pay})
    plans.append(plan)
   save(db,'audit_progress:v1',{'at':m.now(),'checked':index+1,'total':len(headers),'ready':len(plans),'exceptions':len(exceptions),'correct':len(correct)})
