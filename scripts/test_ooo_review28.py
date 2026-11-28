@@ -23,5 +23,7 @@ class Revision(unittest.TestCase):
   code=json.loads((P/'ooo_report_templates.json').read_text(encoding='utf-8'))['analyzer']
   self.assertIn("account_currency=='RUB'",code);self.assertIn('reference_valid',code);self.assertIn('model_upper_before_ads_rub',code)
  def test_independent_recovery_and_no_new_report_consumer(self):
-  w=(P/'ooo-daily-reports.yml').read_text(encoding='utf-8');self.assertIn('workflow_run:',w);self.assertIn('ooo-daily-reports-single-consumer',w)
+  path=P/'ooo-daily-reports.yml'
+  if not path.exists():path=P.parent/'.github/workflows/ooo-daily-reports.yml'
+  w=path.read_text(encoding='utf-8');self.assertIn('workflow_run:',w);self.assertIn('ooo-daily-reports-single-consumer',w)
 if __name__=='__main__':unittest.main()

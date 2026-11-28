@@ -27,7 +27,11 @@ jobs:
     timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false, sparse-checkout: scripts}
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github/workflows
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
