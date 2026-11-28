@@ -1,10 +1,15 @@
 import copy,datetime,json,unittest
 from pathlib import Path
 from ooo_composition_review import observe,funding_assessment
-from ooo_daily_review import clearly_negative_economics
+from ooo_daily_review import clearly_negative_economics,saleable_stock
 P=Path(__file__).parent
 def cfg(ids):return {'currency':'KGS','bid_type':'manual','settings':{'placements':{'search':False,'recommendations':True}},'nm_settings':[{'nm_id':n,'bids_kopecks':{'recommendations':325}}for n in ids]}
 class Revision(unittest.TestCase):
+ def test_serving_stock_in_either_channel_does_not_require_procurement_inventory(self):
+  self.assertTrue(saleable_stock({'free_msk':0,'stock_wb':{'wb':2,'mp':0}}))
+  self.assertTrue(saleable_stock({'free_msk':9,'stock_wb':{'wb':0,'mp':9}}))
+  self.assertFalse(saleable_stock({'free_msk':9,'stock_wb':{'wb':0,'mp':0}}))
+  self.assertFalse(saleable_stock({'free_msk':9,'stock_wb':{}}))
  def test_adding_one_sku_does_not_reset_existing_skus_or_campaign(self):
   old=observe(None,cfg([1,2]),'2026-11-25T12:00:00+00:00');new=observe(old,cfg([1,2,3]),'2026-11-27T10:29:00+00:00')
   self.assertEqual(new['change_kind'],'addition_only');self.assertIsNone(new['evaluation_reset_at'])

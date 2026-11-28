@@ -1,6 +1,12 @@
 """Deterministic review of every catalogue row; proposals only, no provider calls."""
 import collections,datetime,json
 from ooo_composition_review import funding_assessment
+def saleable_stock(row):
+ # Either confirmed WB warehouse stock or seller stock can serve advertising.
+ # Procurement inventory is a replenishment signal, not a second serving-stock gate.
+ stock=row.get('stock_wb')or{}
+ return any(isinstance(stock.get(k),(int,float))and stock[k]>0 for k in ('wb','mp'))
+
 def clearly_negative_economics(row,day):
  observed=row.get('cohort_observed_at','')or''
  age=(datetime.date.fromisoformat(day)-datetime.date.fromisoformat(observed[:10])).days if observed else None
@@ -63,7 +69,7 @@ def minimum_bid_exclusions(a,e,day):
 def evaluate_funding(cid,cfg,campaign,balance,rows,missing_days):
  """Evaluate active AND paused campaigns; return proposals, never resume permissions."""
  members=[r for r in rows if any(m['cid']==int(cid)for m in r['members'])]
- stocked=[r for r in members if isinstance(r.get('free_msk'),(int,float))and r['free_msk']>0 and(r.get('stock_wb')or{}).get('wb',0)>0]
+ stocked=[r for r in members if saleable_stock(r)]
  positive=[r for r in stocked if(r.get('model_lower_before_ads_rub')or 0)>0]
  last=campaign.get('day',{});three=campaign.get('three',{})
  drr=lambda x:x.get('sum',0)/x['sum_price']*100 if x.get('sum_price',0)>0 else None
@@ -97,7 +103,7 @@ def review(a,e,day):
   negative_economics=clearly_negative_economics(r,day)
   p=collections.Counter()
   for m in r['members']:p.update((m['ads']or{}).get('three',{}))
-  knownstock=isinstance(r['free_msk'],(int,float)) and r['free_msk']>0 and (r['stock_wb']or{}).get('wb',0)>0
+  knownstock=saleable_stock(r)
   checks.append({'nm':r['nm'],'article':r['article'],'all_members_three':dict(p),'own_orders':own.get('orderCount'),'buyouts':own.get('buyoutCount'),'cancels':own.get('cancelCount'),'stock_wb':r['stock_wb'],'stock_msk':r['free_msk'],'mature_cohort':r['cohort'],'scenario_lower_before_ads_rub':r['model_lower_before_ads_rub'],'overlapping_campaigns':[m['cid']for m in r['members']],'growth_review':'Sparse direct attribution or mixed placement cannot establish a ready raise/add; stock and mature before-ad scenario checked, no profit assertion.'})
   for m in r['members']:
    if negative_economics and m['status']in(9,11)and m['cid']not in(41517533,39605582):
