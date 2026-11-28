@@ -1,0 +1,56 @@
+name: Read-only private order access probe
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-readonly-probe-20261128-b.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Read order without MS mutations
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,urllib.request,urllib.parse,urllib.error,datetime
+          root="ms_access_probe:20261128:zhulian3302:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          token=os.environ["SUPABASE_SECRET_KEY"]
+          def request(url,headers,method="GET",body=None):
+              req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
+              with urllib.request.urlopen(req,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip": raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          sh={"Authorization":"Bearer "+token,"apikey":token,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
+          def save(payload):
+              at=datetime.datetime.now(datetime.timezone.utc).isoformat()
+              request(sb+"?on_conflict=cache_key",sh,"POST",{"cache_key":root+"result:v1","payload":dict(payload,at=at),"updated_at":at,"expires_at":"2027-11-28T00:00:00Z"})
+          try:
+              rows=request(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+root+"config:v1","select":"payload"}),sh)
+              cfg=rows[0]["payload"]
+              assert cfg["mode"]=="read_only"
+              mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Accept":"application/json;charset=utf-8"}
+              base="https://api.moysklad.ru/api/remap/1.2/"
+              def ms(url):
+                  assert url.startswith(base)
+                  return request(url,mh)
+              order=ms(base+"entity/purchaseorder/"+cfg["order_id"])
+              payments=[]
+              for link in order.get("payments",[]):
+                  p=ms(link["meta"]["href"])
+                  currency=ms(p["rate"]["currency"]["meta"]["href"])
+                  payments.append({"id":p["id"],"name":p["name"],"sum":p["sum"],"applicable":p.get("applicable"),"currency":currency.get("isoCode"),"rate_value":p["rate"].get("value"),"linked_orders":[{"id":x["meta"]["href"].rsplit("/",1)[-1],"sum":x.get("linkedSum")} for x in p.get("operations",[])]})
+              save({"status":"read_verified","order_id":order["id"],"name":order["name"],"sum":order["sum"],"paid":order.get("payedSum"),"received":order.get("shippedSum"),"payments":payments,"ms_mutations":0})
+              print("Read-only access verified; private result saved.")
+          except Exception as exc:
+              reason=("HTTP_"+str(exc.code)) if isinstance(exc,urllib.error.HTTPError) else type(exc).__name__
+              save({"status":"failed","reason":reason,"ms_mutations":0})
+              print("Read-only probe failed; private status saved.")
+              raise SystemExit(1)
+          
