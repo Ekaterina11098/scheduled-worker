@@ -25,3 +25,5 @@ jobs:
         run: python scripts/cny_supplier_period_equalize.py
 
 # Retry after verifying the prior run stopped before its write intent.
+
+# Resume after the planning-only serialization fix; no mutation checkpoint existed.
