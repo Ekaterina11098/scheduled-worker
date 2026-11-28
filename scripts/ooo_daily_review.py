@@ -1,6 +1,11 @@
 """Deterministic review of every catalogue row; proposals only, no provider calls."""
 import collections,datetime,json
 from ooo_composition_review import funding_assessment
+def clearly_negative_economics(row,day):
+ observed=row.get('cohort_observed_at','')or''
+ age=(datetime.date.fromisoformat(day)-datetime.date.fromisoformat(observed[:10])).days if observed else None
+ upper=row.get('model_upper_before_ads_rub');closed=(row.get('cohort')or{}).get('closed',0)
+ return age is not None and 0<=age<=14 and closed>=10 and isinstance(upper,(int,float))and upper<0
 
 def minimum_bid_exclusions(a,e,day):
  """Proposals only: sustained failure at the minimum, after the latest known change.
@@ -14,11 +19,12 @@ def minimum_bid_exclusions(a,e,day):
  stats=e['sources']['advertising14']['data'];result=[];checks=[]
  for r in a['rows']:
   for m in r['members']:
-   if m['status']!=9:continue
+   if m['status']not in(9,11):continue
    cfg=a['configurations'][str(m['cid'])]
    placements=[p for p,on in m['placements'].items()if on]
    if not placements or any(m['bids'].get(p)!=(270 if m['cid']==39605579 and p=='recommendations'else 325)for p in placements):continue
-   dates=[v[:10]for v in cfg.get('timestamps',{}).values()if isinstance(v,str)and v[:10]<='2099-12-31']
+   member_change=a.get('composition_context',{}).get(str(m['cid']),{}).get('member_changed_at',{}).get(str(r['nm']))
+   dates=[member_change[:10]]if member_change else[v[:10]for v in cfg.get('timestamps',{}).values()if isinstance(v,str)and v[:10]<='2099-12-31']
    dates += [v['at'][:10]for v in a.get('verified_bid_changes',[])if v['cid']==m['cid']and v['nm']==r['nm']]
    if not dates:continue
    start=max(earliest,datetime.date.fromisoformat(max(dates))+datetime.timedelta(days=1))
@@ -45,7 +51,7 @@ def minimum_bid_exclusions(a,e,day):
    ready=totals['sum']>=300 and totals['clicks']>=90 and sustained and(drr is None or drr>5)
    if short_test:
     native=a.get('campaigns',{}).get(str(m['cid']),{})
-    def high(p):return p.get('sum_price',0)>0 and p.get('sum',0)/p['sum_price']*100>5
+    def high(p):return p.get('sum',0)>0 and(p.get('sum_price',0)<=0 or p['sum']/p['sum_price']*100>5)
     # A costly new test must not wait a week: the mixed launch day is excluded,
     # both native campaign periods are above target, and 100 FULL-day clicks
     # with >=300 KGS have produced no direct SKU orders. Proposals only.
@@ -71,6 +77,7 @@ def evaluate_funding(cid,cfg,campaign,balance,rows,missing_days):
  # Paused campaigns need actual recent traffic, not late attribution alone.
  if cfg['status']==11:
   if three.get('clicks',0)<30 or three.get('sum',0)<100:return stop('paused_recent_delivery_insufficient')
+  if last.get('sum',0)<=0:return stop('paused_no_recent_spend_late_attribution_not_restart_evidence')
   if len(positive)!=len(stocked):return stop('paused_composition_economics_review_required')
  if drr(last)is None or drr(three)is None:return stop('drr_undefined')
  if max(drr(last),drr(three))>5:return stop('drr_above_target')
@@ -87,11 +94,14 @@ def review(a,e,day):
  actions=[];checks=[];funding=[];funding_checks=[]
  for r in a['rows']:
   own=(r['funnel14']or{}).get('statistic',{}).get('selected',{})
+  negative_economics=clearly_negative_economics(r,day)
   p=collections.Counter()
   for m in r['members']:p.update((m['ads']or{}).get('three',{}))
   knownstock=isinstance(r['free_msk'],(int,float)) and r['free_msk']>0 and (r['stock_wb']or{}).get('wb',0)>0
   checks.append({'nm':r['nm'],'article':r['article'],'all_members_three':dict(p),'own_orders':own.get('orderCount'),'buyouts':own.get('buyoutCount'),'cancels':own.get('cancelCount'),'stock_wb':r['stock_wb'],'stock_msk':r['free_msk'],'mature_cohort':r['cohort'],'scenario_lower_before_ads_rub':r['model_lower_before_ads_rub'],'overlapping_campaigns':[m['cid']for m in r['members']],'growth_review':'Sparse direct attribution or mixed placement cannot establish a ready raise/add; stock and mature before-ad scenario checked, no profit assertion.'})
   for m in r['members']:
+   if negative_economics and m['status']in(9,11)and m['cid']not in(41517533,39605582):
+    actions.append({'kind':'exclude_sku','cid':m['cid'],'nm':r['nm'],'article':r['article']});continue
    if m['status']!=9 or m['cid']in(41517533,39605582)or not knownstock:continue
    # Only a single serving placement gives an unambiguous bid target.
    placements=[k for k,v in m['placements'].items()if v]
@@ -102,6 +112,7 @@ def review(a,e,day):
     actions.append({'kind':'reduce_bid','cid':m['cid'],'nm':r['nm'],'article':r['article'],'placement':placement,'from_minor':bid,'to_minor':minimum})
  exclusions,minimum_checks=minimum_bid_exclusions(a,e,day)
  actions.extend(exclusions)
+ actions=list({(v['cid'],v.get('nm'),v['kind'],v.get('placement')):v for v in actions}.values())
  for cid,cfg in a['configurations'].items():
   check=funding_assessment(evaluate_funding,cid,cfg,a['campaigns'].get(cid,{}),a['budgets'].get(cid),a['rows'],missing.get(cid,[]),e,day,a.get('composition_context',{}).get(str(cid),{}))
   funding_checks.append(check)
@@ -111,3 +122,4 @@ def review(a,e,day):
  for check in minimum_checks:
   next(r for r in checks if r['nm']==check['nm']).setdefault('minimum_bid_review',[]).append(check)
  return {'status':'reviewed_proposals_only','actions':actions,'funding':funding,'budgets':a['budgets'],'internal_analysis':{'catalogue':351,'sku_checks':checks,'funding_checks':funding_checks,'missing_required_day':missing,'sources_at':a['sources_at'],'historical_coverage':e.get('advertising_coverage'),'rules':'No zero fill. DRR native campaign first; no averages. No automatic pause/exclusion from no orders. Bid reductions only unambiguous serving placement above cached minimum. No raise/add without robust placement evidence. Active and paused campaigns both evaluated with recorded reasons; paused proposals require recent delivery and composition economics review, never authorize resume. Funding only actual one-day cash shortfall with native day/3d DRR<=5 and positive dated RUB-before-ad stock scenario; minimum1200 not authorization. No actual profit or FX conversion claimed. Recent minimum-bid changes never reissued.','economics':'RUB scenario before advertising only, mature cohort date explicit, no confirmed KGS/RUB FX or actual profit claim. Associated orders not proof of direct SKU efficacy.','wb_writes':0,'model_calls':0}}
+

@@ -81,6 +81,8 @@ def worker(slot,day=None,verify=False,prepare_only=False):
    raise RuntimeError('Incomplete morning sources; retained for same worker recovery')
   (R/'work/ooo_morning_20261111.json').write_text(json.dumps(evidence),encoding='utf-8')
   model=db.get('ooo_agent:daily_reports:v1:model')or{}
+  reference=db.get('ooo_agent:daily_reports:v1:rub_cost_reference')or{}
+  (R/'work/ooo_rub_cost_reference.json').write_text(json.dumps(reference),encoding='utf-8')
   (R/'work/ooo_full_plan_model.json').write_text(json.dumps(model),encoding='utf-8')
   analyzer=dated(assets['analyzer'],'2026-11-11',{'2026-11-11':0,'2026-11-10':-1,'2026-11-08':-3})
   execute(analyzer,R/'work/analyzer.py');a=json.loads((R/'work/ooo_morning11_analysis.json').read_text(encoding='utf-8'))
@@ -178,7 +180,7 @@ def send_target(now,slot):
 def arm_ready_report(slot,now):
  root='ooo_agent:'+('morning:'+now.date().isoformat()if slot=='morning'else'midday:'+now.date().isoformat()+':1500')
  delay=(send_target(now,slot)-now).total_seconds()
- if 0<delay<=300 and(DB().get(root+':report')or{}).get('status')=='ready':
+ if 0<delay<=600 and(DB().get(root+':report')or{}).get('status')=='ready':
   while datetime.datetime.now(MSK)<send_target(now,slot):time.sleep(min(20,max(.1,(send_target(now,slot)-datetime.datetime.now(MSK)).total_seconds())))
   return datetime.datetime.now(MSK)
  return now
@@ -200,7 +202,7 @@ def run():
    result=warm_midday(now.date().isoformat())if slot=='midday'and(now.hour,now.minute)<(14,50)else worker(slot,prepare_only=prepare_only)
    if result.get('status')in('prepared','already_prepared'):
     current=datetime.datetime.now(MSK)
-    if 0<(send_target(current,slot)-current).total_seconds()<=300:
+    if 0<(send_target(current,slot)-current).total_seconds()<=600:
      now=arm_ready_report(slot,current);result=worker(slot,prepare_only=now<send_target(now,slot))
    print(json.dumps(result))
    if DB().get(retry_key):DB().update(retry_key,{'status':'recovered','attempt':0,'after':0,'recovered_at':stamp()})
@@ -227,4 +229,5 @@ def run():
    failures.append(slot)
  if failures:raise RuntimeError('Report slots pending: '+','.join(failures))
 if __name__=='__main__':run()
+
 

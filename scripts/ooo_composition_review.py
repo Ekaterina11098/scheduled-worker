@@ -15,7 +15,18 @@ def observe(previous,cfg,observed_at):
  if previous and previous.get('fingerprint')==fingerprint:
   return dict(previous,last_seen_at=observed_at)
  old=set((previous or{}).get('members',[]));new=set(members)
+ bids={str(n['nm_id']):n.get('bids_kopecks',{})for n in cfg.get('nm_settings',[])}
+ old_bids=(previous or{}).get('member_bids',{})
+ changed_bids=[int(nm)for nm,bid in bids.items()if nm in old_bids and old_bids[nm]!=bid]
+ placements=cfg.get('settings',{}).get('placements',{})
+ placement_change=bool(previous and previous.get('placements')is not None and previous['placements']!=placements)
+ kind='addition_only'if previous and new-old and not old-new and not changed_bids and not placement_change else'removal_or_configuration'if previous else'initial'
+ since={str(nm):(previous or{}).get('member_changed_at',{}).get(str(nm),(previous or{}).get('first_seen_at',observed_at))for nm in members}
+ for nm in (new-old)|set(changed_bids)|(new if placement_change else set()):since[str(nm)]=observed_at
+ reset=(previous or{}).get('evaluation_reset_at',(previous or{}).get('changed_observed_at'))
+ if previous and kind!='addition_only':reset=observed_at
  return {'fingerprint':fingerprint,'members':members,'first_seen_at':observed_at,'last_seen_at':observed_at,
+         'change_kind':kind,'member_changed_at':since,'member_bids':bids,'placements':placements,'evaluation_reset_at':reset,
          'changed_observed_at':observed_at if previous else None,'removed':sorted(old-new)if previous else[],
          'added':sorted(new-old)if previous else[],'previous_fingerprint':(previous or{}).get('fingerprint'),
          'basis':'difference_between_successful_configuration_readbacks; observation is not exact mutation time'}
@@ -57,7 +68,10 @@ def funding_assessment(evaluate,cid,cfg,campaign,balance,rows,missing,evidence,d
  metadata={'composition':composition,'retained_historical_projection':projection,'funding_basis':'current_native_campaign'}
  base=evaluate(cid,cfg,campaign,balance,rows,missing)
  if base['decision']in('owner_hold','ineligible_campaign_status'):return dict(base,**metadata)
- changed=(composition or{}).get('changed_observed_at')
+ changed=(composition or{}).get('evaluation_reset_at',(composition or{}).get('changed_observed_at'))
+ if(composition or{}).get('change_kind')=='addition_only':
+  metadata['new_members_separately_evaluated']=(composition or{}).get('added',[])
+  metadata['funding_basis']='native_campaign_with_separate_new_member_evaluation'
  if changed:
   first=(datetime.datetime.fromisoformat(changed).astimezone(MSK).date()+datetime.timedelta(days=1)).isoformat()
   end=(datetime.date.fromisoformat(day)-datetime.timedelta(days=1)).isoformat()
@@ -74,3 +88,4 @@ def funding_assessment(evaluate,cid,cfg,campaign,balance,rows,missing,evidence,d
   metadata.update(post_cleanup_metrics=post,post_cleanup_full_days=len(required))
   return dict(evaluate(cid,cfg,post,balance,rows,missing),**metadata)
  return dict(base,**metadata)
+
