@@ -1,0 +1,118 @@
+name: Apply privately authorized isolated payment correction
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-payment-fix-20261128-isolated.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ms-cny-selected-chain
+  cancel-in-progress: false
+jobs:
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Journal verify and correct authorized payments only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,time,urllib.request,urllib.parse,urllib.error,datetime,copy
+          root="ms_payment_fix:20261128:zhulian3301:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          st=os.environ["SUPABASE_SECRET_KEY"]
+          sh={"Authorization":"Bearer "+st,"apikey":st,"Content-Type":"application/json"}
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Content-Type":"application/json","Accept":"application/json;charset=utf-8"}
+          def req(url,h,method="GET",body=None):
+              q=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=h,method=method)
+              with urllib.request.urlopen(q,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+          def read(k):
+              rows=req(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+root+k,"select":"payload"}),sh)
+              return rows[0]["payload"] if rows else None
+          def save(k,p,claim=False):
+              h=dict(sh,Prefer=("resolution=ignore-duplicates,return=representation" if claim else "resolution=merge-duplicates,return=minimal"))
+              out=req(sb+"?on_conflict=cache_key",h,"POST",{"cache_key":root+k,"payload":p,"updated_at":now(),"expires_at":"2027-11-28T00:00:00Z"})
+              if claim:assert out and len(out)==1,"Existing intent; never replay"
+              assert read(k)==p,"Journal readback mismatch"
+          def href(x):return x.get("meta",{}).get("href","").split("?")[0]
+          def ms(url,method="GET",body=None):
+              assert url.startswith(base)
+              if method!="GET":assert url in allowed and method=="PUT"
+              return req(url,mh,method,body)
+          def full(url):
+              d=ms(url)
+              if "positions" in d:
+                  rows=ms(href(d["positions"])+"?limit=1000")
+                  assert len(rows["rows"])==rows["meta"]["size"],"Too many rows"
+                  d["positions"]={"rows":rows["rows"]}
+              return d
+          keys=("id","name","moment","sum","description","applicable","externalCode","vatEnabled","vatIncluded","vatSum","positions","overhead","attributes")
+          refs=("agent","organization","store","sourceStore","targetStore","contract","project","state","organizationAccount","agentAccount","purchaseOrder")
+          def signature(d):
+              v={k:d.get(k) for k in keys}
+              for k in refs:v[k]=href(d.get(k,{}))
+              if "operations" in d:v["operations"]=[(href(x),x.get("linkedSum")) for x in d["operations"]]
+              for k in ("payments","supplies","returns"):v[k]=[href(x) for x in d.get(k,[])]
+              return v
+          allowed=set()
+          try:
+              cfg=read("config:v1")
+              assert cfg and cfg["authorized"]
+              assert not read("snapshot:v1") and not read("intent:v1"),"Prior preparation exists; no replay"
+              oid=cfg["order_id"];url=base+"entity/purchaseorder/"+oid
+              o=full(url)
+              assert o["sum"]==cfg["target"] and o["shippedSum"]==cfg["received"],"Order changed since authorization"
+              currencies=ms(base+"entity/currency")["rows"]
+              cur=next(x for x in currencies if x.get("default"))
+              assert cur["isoCode"]=="CNY" and cur.get("rate")==1,"Base currency requires review"
+              baseline={p["id"]:p for p in cfg["baseline"]["payments"]}
+              pay={x["meta"]["href"].rsplit("/",1)[-1]:full(href(x)) for x in o.get("payments",[])}
+              assert set(pay)==set(baseline),"Payment set changed"
+              supplies={href(x):full(href(x)) for x in o.get("supplies",[])}
+              goals={};bodies={}
+              for pid,p in pay.items():
+                  old=baseline[pid];assert p["sum"]==old["sum"] and p["applicable"],"Payment changed"
+                  assert len(p.get("operations",[]))==1 and href(p["operations"][0])==url and p["operations"][0]["linkedSum"]==p["sum"],"Shared allocation"
+                  assert ms(href(p["rate"]["currency"]))["isoCode"]=="CNY" and p["rate"].get("value",1)==12,"Rate changed"
+                  amount=p["sum"]-(1 if pid==cfg["adjust_payment_id"] else 0)
+                  body={"sum":amount,"rate":{"currency":{"meta":cur["meta"]},"value":1},"operations":[{"meta":p["operations"][0]["meta"],"linkedSum":amount}]}
+                  g=copy.deepcopy(p);g["sum"]=amount;g["rate"]=body["rate"];g["operations"][0]["linkedSum"]=amount
+                  goals[pid]=g;bodies[pid]=body
+              assert sum(g["sum"] for g in goals.values())==cfg["target"],"Target mismatch"
+              snapshot={"order":o,"payments":pay,"supplies":supplies,"goals":goals,"bodies":bodies,"at":now()}
+              save("snapshot:v1",snapshot)
+              save("intent:v1",{"at":now(),"scope":"four_existing_payments_only"},claim=True)
+              allowed={href(p) for p in pay.values()}
+              for pid,p in pay.items():
+                  assert signature(full(href(p)))==signature(p),"Concurrent payment change"
+                  response=ms(href(p),"PUT",bodies[pid])
+                  save("response:"+pid,{"at":now(),"document":response})
+                  z=full(href(p))
+                  assert signature(z)==signature(goals[pid]),"Payment verification failed"
+                  assert href(z["rate"]["currency"])==href(cur) and z["rate"].get("value",1)==1,"Currency verification failed"
+                  save("progress:v1",{"at":now(),"last_payment":pid})
+              final=None
+              for attempt in range(12):
+                  final=full(url)
+                  if final.get("payedSum")==cfg["target"]:break
+                  time.sleep(5)
+              assert signature(final)==signature(o),"Order structure changed"
+              assert final["sum"]==final["payedSum"]==cfg["target"] and final["shippedSum"]==cfg["received"],"Order totals not settled"
+              for u,d in supplies.items():assert signature(full(u))==signature(d),"Supply changed"
+              save("result:v1",{"status":"verified","at":now(),"order_id":oid,"sum":final["sum"],"paid":final["payedSum"],"received":final["shippedSum"],"payments_verified":len(pay),"supply_rows_quantities_stores_preserved":True})
+              print("Authorized payment correction verified; private result saved.")
+          except Exception as e:
+              reason=("HTTP_"+str(e.code)) if isinstance(e,urllib.error.HTTPError) else (str(e) if isinstance(e,AssertionError) else type(e).__name__)
+              try:save("error:v1",{"status":"stopped","at":now(),"reason":reason})
+              except Exception:pass
+              print("Stopped; reconcile private journal before retry.")
+              raise SystemExit(1)
+          
