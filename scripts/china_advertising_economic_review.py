@@ -125,16 +125,16 @@ def apply(bundle,source,minima):
    latest_rows=[n for d in raw.get('days',[])if d['date'][:10]==last_day and last_day in decision_days for app in d.get('apps',[])for n in app.get('nms',[])if n['nmId']==r['nm']]
    latest={k:sum(n.get(f,0)for n in latest_rows)for k,f in [('spend','sum'),('orders','orders'),('amount','sum_price'),('clicks','clicks')]}
    latest_zero_loss=own_model and latest['orders']==0 and latest['clicks']>=100 and latest['spend']>=max(model_before,e['seller_price_cny']*.05)
-   zero_order_overrun=own_model and len(decision_days)>=2 and orders==0 and p['clicks']>=100 and spend>=max(model_before,e['seller_price_cny']*.05)
+   zero_order_overrun=own_model and len(decision_days)>=2 and orders==0 and p['clicks']>=100 and spend>=e['seller_price_cny']*.05
    latest_drr=100*latest['spend']/latest['amount']if latest['amount']>0 else None
    deterioration=own_model and old>minimum and latest['clicks']>=100 and latest_drr is not None and drr is not None and latest_drr>max(target,drr*1.2)
    if latest_zero_loss or zero_order_overrun or deterioration:
     r['completed_cost_guard']=dict(latest_day=last_day,latest=latest,zero_order_overrun=zero_order_overrun,latest_zero_loss=latest_zero_loss,deterioration=deterioration)
     r['reason']+=' Последний завершённый день: '+f"{latest['spend']:.2f} ¥; {int(latest['clicks'])} кликов; {int(latest['orders'])} прямых заказов."
-   meaningful=own_model and (p['clicks']>=100 or own_model and model_before<=0 and p['clicks']>=30) and spend>=max(0,model_before,e['seller_price_cny']*.05)
+   meaningful=(p['clicks']>=100 or own_model and model_before<=0 and p['clicks']>=30) and spend>=max(0,model_before,e['seller_price_cny']*.05)
    # A reliable negative unit model cannot be repaired by buying more clicks.
    # This still requires completed post-change traffic and fresh own inputs above.
-   negative_own_unit=own_model and e.get('sample_reliable')is True and e.get('sample_size',0)>=20 and model_before<=0 and p['clicks']>=30 and spend>=e['seller_price_cny']*.05
+   negative_own_unit=own_model and e.get('sample_reliable')is True and e.get('sample_size',0)>=20 and model_before<=0 and spend>0
    meaningful=meaningful or negative_own_unit
    bounded_loss=orders==0 and p['clicks']>=30 and own_model and model_before>0 and spend>=max(model_before,e['seller_price_cny']*.05)
    # Reduce an expensive bid after three complete days of zero direct orders.
@@ -160,7 +160,7 @@ def apply(bundle,source,minima):
    if planned_overrun:
     bounded_loss=True
     r['completed_planned_test_guard']=dict(working_spend_cny=min(model_before,e['seller_price_cny']*.05),decision_days=decision_days,actual_buyout_proven=False)
-   economic_overrun=(own_model or planned_test) and orders>0 and p['clicks']>=100 and r['model_profit_for_attributed_orders_cny']<0 and spend>=max(orders*max(0,model_before),e['seller_price_cny']*.05)
+   economic_overrun=(own_model or planned_test) and orders>0 and p['clicks']>=30 and r['model_profit_for_attributed_orders_cny']<0 and spend>=max(orders*max(0,model_before),e['seller_price_cny']*.05)
    if economic_overrun:
     bounded_loss=True
     r['completed_economic_overrun']=dict(decision_days=decision_days,modeled_after_ads_cny=r['model_profit_for_attributed_orders_cny'],preliminary=True)
