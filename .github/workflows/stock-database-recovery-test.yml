@@ -29,6 +29,9 @@ jobs:
             stock_deploy_support.py
             stock_supervision.py
             test_stock_database_deadline.py
+            test_stock_supervision_20261128.py
+            stock_schedule_watchdog.py
+            stock_supervised_entry.py
             .github/workflows/stock-daily-1630-prepared.yml
           sparse-checkout-cone-mode: false
       - name: Read current production source pin
@@ -59,9 +62,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install 'psycopg[binary]==3.2.9'
+      - run: pip install cryptography 'psycopg[binary]==3.2.9'
       - name: Offline stall and durable journal recovery tests
         env:
           PYTHONPATH: ${{ github.workspace }}/private-source
           RUNNER_TEMP: ${{ runner.temp }}
-        run: python -m unittest -v test_stock_database_deadline.py
+        run: python -m unittest -v test_stock_database_deadline.py test_stock_supervision_20261128.py
