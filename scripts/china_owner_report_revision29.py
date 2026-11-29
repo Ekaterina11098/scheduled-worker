@@ -179,6 +179,7 @@ if saved is not None and any(f['family']=='budgets'and f['action_count']==0 for 
   for key,value in new.items():
    if key.startswith('budget_')or key in('balance','coverage','forecast','status','owner_budget_refused'):cp[key]=copy.deepcopy(value)
  bundle['source_observed_at']=datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК')
+ save(ROOT+':budget-diagnostics',dict(status='assessed',observed_at=stamp(),budget_observed_at=fresh.get('budget_observed_at'),source_observed_at=s['observed_at'],campaigns=[{k:p.get(k)for k in('id','balance','budget_audit_state','budget_action','budget_short_note','campaign_budget_economics')}for p in fresh['campaigns']if p['status']==9],wb_writes=0))
  pages=[p for p in render(bundle)if p['family']=='budgets'];assert len(pages)==1
  f=pages[0];assert f['actions'],'Budget review still has no ready action; inspect evidence before publication'
  freeze_contracts(io,pages);p=plan(io,DAY,f,1,slot='owner-audit-r2')
