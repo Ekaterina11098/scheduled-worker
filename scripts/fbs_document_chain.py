@@ -115,7 +115,15 @@ class Cache:
         self.t = transport
         self.base = os.environ["SUPABASE_URL"].rstrip("/") + "/rest/v1/"
 
+    def _require_unarchived(self, key):
+        if key.startswith("ms_currency_cny_migration:"):
+            frozen = self.t.request(self.base, "telegram_api_cache", params={
+                "cache_key": "eq.china_agent:cny_archive29:v1:freeze", "select": "payload"})
+            if frozen:
+                raise Stop("CNY migration archived/frozen; automatic restart prohibited")
+
     def get(self, key):
+        self._require_unarchived(key)
         rows = self.t.request(self.base, "telegram_api_cache", params={
             "cache_key": "eq." + key, "select": "payload"})
         if len(rows) > 1:
@@ -123,6 +131,7 @@ class Cache:
         return rows[0]["payload"] if rows else None
 
     def put(self, key, payload):
+        self._require_unarchived(key)
         self.t.request(self.base, "telegram_api_cache", "POST", {
             "cache_key": key, "payload": payload, "expires_at": "2036-10-20T00:00:00Z",
             "updated_at": now()}, {"on_conflict": "cache_key"})
@@ -140,6 +149,7 @@ class Cache:
     def claim(self, key, payload):
         # INSERT ... ON CONFLICT DO NOTHING is atomic across overlapping runners.
         key = self.scope(key) if hasattr(self, "scope") else key
+        self._require_unarchived(key)
         receipt = {**payload, "claim_nonce": str(uuid.uuid4())}
         body = {"cache_key": key, "payload": receipt,
                 "expires_at": "2036-10-20T00:00:00Z", "updated_at": now()}
