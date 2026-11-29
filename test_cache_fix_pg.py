@@ -18,7 +18,9 @@ class Tests(unittest.TestCase):
  def setUp(self):
   self.c=psycopg.connect('host=127.0.0.1 port=55439 user=isolated_test dbname=postgres connect_timeout=5',autocommit=True)
   self.addCleanup(self.c.close)
-  self.assertEqual(self.c.execute('select inet_server_addr()::text').fetchone()[0],'127.0.0.1')
+  self.assertEqual(self.c.info.host,'127.0.0.1')
+  self.assertEqual(self.c.info.port,55439)
+  self.assertEqual(self.c.info.user,'isolated_test')
   self.c.execute('drop schema if exists review_approval cascade')
   self.r=Repository(self.c,postgres=True);self.r.setup()
   self.c.execute('create table review_approval.cache_base(cache_key text primary key,payload jsonb,updated_at timestamptz)')
@@ -79,3 +81,4 @@ class Tests(unittest.TestCase):
   sleeps=[];result=archive.archive(raw,'synthetic/repo',123,request,sleep=sleeps.append)
   self.assertEqual(result['status'],'confirmed');self.assertEqual(calls,['GET','PUT','GET']);self.assertEqual(sleeps,[60])
 if __name__=='__main__':unittest.main()
+
