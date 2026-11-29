@@ -3,7 +3,7 @@ import base64,collections,datetime,hashlib,json,os,time
 import requests
 from china_codex_cloud import DB,stamp
 from china_moysklad_read import Reader,MoySkladReadError,BASE
-ROOT='ooo_agent:two_campaign_review:2026-11-28:v1'
+ROOT='ooo_agent:all_campaign_review:2026-11-29:v1'
 HOST='statistics-api.wildberries.ru'
 
 def summarize(orders,sales,ids):
@@ -13,7 +13,7 @@ def summarize(orders,sales,ids):
   event=(row.get('lastChangeDate',''),row.get('date',''),str(row.get('saleID','')).startswith('R'))
   if event>=latest.get(row['srid'],('','','')):latest[row['srid']]=event
  out={}
- for name,start,end in [('old_comparable','2026-10-05','2026-10-28'),('mature_recent','2026-10-19','2026-11-14'),('recent_unmatured','2026-11-15','2026-11-27'),('combined','2026-10-19','2026-11-27')]:
+ for name,start,end in [('old_comparable','2026-10-05','2026-10-28'),('mature_recent','2026-10-19','2026-11-14'),('recent_unmatured','2026-11-15','2026-11-28'),('combined','2026-10-19','2026-11-28')]:
   values={nm:collections.Counter()for nm in ids};unique={}
   for row in orders:
    if row.get('srid')and start<=row.get('date','')[:10]<=end:
@@ -28,7 +28,7 @@ def summarize(orders,sales,ids):
 
 def main():
  db=DB();auth=db.get(ROOT+':request')or{}
- if auth.get('status')!='approved_read_only'or auth.get('cabinet')!='token_1'or len(auth.get('products',[]))!=54:raise PermissionError('Exact 27-item read approval required')
+ if auth.get('status')!='approved_read_only'or auth.get('cabinet')!='token_1'or len(auth.get('products',[]))!=59:raise PermissionError('Exact approved all-campaign read approval required')
  if(db.get(ROOT+':summary')or{}).get('status')=='complete':print('Existing complete evidence retained; no duplicate reads');return
  ids={v['nm']for v in auth['products']};articles=[v['article']for v in auth['products']]
  token=os.environ['WB_TOKEN_1'];claims=json.loads(base64.urlsafe_b64decode(token.split('.')[1]+'==='))
@@ -89,7 +89,8 @@ def main():
   host='advert-api.wildberries.ru';pausekey='wb-pause:'+hashlib.sha256((token+host+path).encode()).hexdigest()
   for attempt in range(3):
    until=float((db.get(pausekey)or{}).get('until',0))
-   while time.time()<until:time.sleep(min(30,max(.1,until-time.time())))
+   while time.time()<until:
+    time.sleep(min(30,max(.1,until-time.time())));until=float((db.get(pausekey)or{}).get('until',0))
    r=requests.request(method,'https://'+host+path,params=params,json=body,headers={'Authorization':token},timeout=(10,90),allow_redirects=False)
    try:delay=float(r.headers.get('Retry-After')or r.headers.get('X-Ratelimit-Retry')or r.headers.get('X-Ratelimit-Reset')or 60)
    except ValueError:delay=60
@@ -101,12 +102,13 @@ def main():
    return r.json()
   raise RuntimeError('Read-only quota pending; retained stages')
  from ooo_wb_config_cache import resolve,statuses
- campaign_ids=[42217183,42217557]
+ campaign_ids=auth['campaign_ids']
  counts=advert_read('GET','/adv/v1/promotion/count');configs=resolve(db,campaign_ids,statuses(counts),lambda batch:advert_read('GET','/api/advert/v2/adverts',params={'ids':','.join(map(str,batch))})['adverts'])
- current=advert_read('GET','/adv/v3/fullstats',params={'ids':','.join(map(str,campaign_ids)),'beginDate':'2026-11-27','endDate':'2026-11-28'})
+ current=advert_read('GET','/adv/v3/fullstats',params={'ids':','.join(map(str,campaign_ids)),'beginDate':'2026-11-27','endDate':'2026-11-29'})
  budgets=advert_read('POST','/api/advert/v2/budget',body={'advertIds':campaign_ids})
  extra={'status':'complete','observed_at':stamp(),'configurations':configs,'advertising_27_28':current,'budgets':budgets,'wb_writes':0,'telegram_calls':0}
  db.once(ROOT+':current',extra)
  value={'status':'complete','cabinet':'token_1','observed_at':stamp(),'products':auth['products'],'cohorts':summarize(orders,sales,ids),'moysklad_key':ROOT+':moysklad','wb_writes':0,'moysklad_writes':0,'telegram_calls':0,'model_calls':0}
- db.once(ROOT+':summary',value);print('Exact 27-SKU matched cohorts and current cost cards saved privately; no mutations/delivery')
+ db.once(ROOT+':summary',value);print('All approved SKU matched cohorts and current cost cards saved privately; no mutations/delivery')
 if __name__=='__main__':main()
+
