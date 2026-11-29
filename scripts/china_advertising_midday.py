@@ -218,7 +218,7 @@ def run():
   from china_midday_completed_review import attach,include_closed
   current=include_closed(io,collect(io,day,current=True),day)
   prepared=attach(io,prepare_midday(io,day,current),day)
-  if prepared.get('economic_review_complete')is not True:raise ValueError('Preparation requires full verification')
+  __import__('china_midday_completed_review').validate_recommendation_readiness(prepared)
   print(json.dumps(dict(status='fully_prepared_no_delivery',day=day,wb_writes=0,telegram_calls=0)));return
  art='china_agent:advertising_midday_artifacts:'+day+':ready-v2';saved=io.get(art)
  if not saved:
@@ -246,7 +246,7 @@ def run():
   if not io.create(art,saved):saved=io.get(art)
  if saved.get('validation_revision')!='full_scope_closed_costs_v3':raise ValueError('Superseded report validation revision')
  if saved.get('day')!=day or saved.get('status')!='frozen':raise ValueError('Midday artifact scope mismatch')
- if saved.get('bundle',{}).get('economic_review_complete')is not True:raise ValueError('Full economic validation required before Telegram')
+ __import__('china_midday_completed_review').validate_recommendation_readiness(saved.get('bundle',{}))
  from china_midday_rules_review import enabled as no_model_enabled
  rules_checked=no_model_enabled(io)and saved['bundle'].get('midday_review',{}).get('backend')=='owner_selected_full_checks_no_model'
  if saved['bundle'].get('codex_analysis',{}).get('transport')!='responses_bounded_advertising_v3_full_scope'and not rules_checked:raise ValueError('Complete catalogue checks required before Telegram')
