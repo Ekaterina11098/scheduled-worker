@@ -44,7 +44,7 @@ def compact_execution_records(records):
   if isinstance(value.get('id'),int) and isinstance(value.get('nm_settings'),list):
    return dict(id=value['id'],status=value.get('status'),currency=value.get('currency'),settings=dict(placements=(value.get('settings')or{}).get('placements',{})),timestamps={k:v for k,v in(value.get('timestamps')or{}).items()if k in('created','started')},nm_settings=[dict(nm_id=n['nm_id'],bids_kopecks=n.get('bids_kopecks',{}))for n in value['nm_settings']])
   if isinstance(value.get('nmID'),int)and isinstance(value.get('sizes'),list)and value.get('currencyIsoCode4217'):
-   return {k:copy.deepcopy(value[k])for k in('nmID','vendorCode','currencyIsoCode4217','sizes')if k in value}
+   return {k:copy.deepcopy(value[k])for k in('nmID','vendorCode','currencyIsoCode4217','discount','sizes')if k in value}
   if any(k in value for k in ('status','before','after')):return {k:shrink(v)for k,v in value.items()if k in fields or k in ('path','body','submitted_at')}
   return {k:shrink(v)for k,v in value.items()}
  out=[]
