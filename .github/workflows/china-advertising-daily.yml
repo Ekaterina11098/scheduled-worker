@@ -185,3 +185,5 @@ jobs:
 # New candidates have no historical period; preserve their exact ready actions.
 
 # Verify serialized fresh addition evidence before the unchanged daily publication path.
+
+# Owner29Nov: recover missing morning reports with exact existing delivery identity.
