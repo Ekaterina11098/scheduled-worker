@@ -3,6 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).parent/'review-approval-preparation'))
 import psycopg,review_handler_backup as b
+import review_approval_backup as baseline
 from review_telegram_approval import Repository
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
@@ -30,10 +31,12 @@ if phase=='setup':
 m=Meter(c);r=SimpleNamespace(pg=True,conn=m,execute=lambda q,args=():m.execute(q.replace('{p}','review_approval.'),args))
 os.environ['REVIEW_HANDLER_CACHE_ROOT']='benchmark-cache';h=b.HandlerBackup(r,b'synthetic','p','approval',['token_1'])
 pub=Path('benchmark-public.pem').read_bytes();target=Path('benchmark-artifact.json')
+current=baseline.IncrementalSnapshot(r)
 start=time.perf_counter();cpu=time.process_time();before=resource.getrusage(resource.RUSAGE_SELF)
 with contextlib.redirect_stdout(io.StringIO()):
  for i in range(8):
   if phase=='full':b.atomic_write(target,json.dumps(b.encrypt(b.snapshot(r),pub)).encode())
+  elif phase=='current':b.atomic_write(target,json.dumps(baseline.encrypt(current.capture(),pub)).encode())
   else:h.preserve(target,pub)
 after=resource.getrusage(resource.RUSAGE_SELF)
 print(json.dumps(dict(phase=phase,checkpoints=8,wall_s=time.perf_counter()-start,cpu_s=time.process_time()-cpu,peak_rss_kib=after.ru_maxrss,response_json_bytes=m.bytes,queries=m.queries,output_blocks=after.ru_oublock-before.ru_oublock,cache_bytes=sum(p.stat().st_size for p in Path('benchmark-cache').rglob('*') if p.is_file()),artifact_bytes=target.stat().st_size)))

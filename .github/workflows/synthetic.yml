@@ -25,6 +25,7 @@ jobs:
           python -m unittest test_cache_fix_pg.py test_fix_offline.py test_adversarial.py test_persistent_backup.py test_review_morning.py
           python benchmark.py setup
           python benchmark.py full | tee benchmark-full.json
+          python benchmark.py current | tee benchmark-current.json
           python benchmark.py cold | tee benchmark-cold.json
           python benchmark.py restored | tee benchmark-restored.json
       - uses: actions/upload-artifact@v4
@@ -44,11 +45,19 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install cryptography==46.0.2
+      - uses: actions/cache/restore@v4
+        with:
+          path: synthetic-cache
+          key: previous-synthetic-${{ github.run_id }}-${{ matrix.handler }}-${{ matrix.cabinet }}
+          restore-keys: |
+            synthetic-handler-crossrun-29-${{ matrix.handler }}-${{ matrix.cabinet }}-
+            synthetic-handler-29-46275614363-${{ matrix.handler }}-${{ matrix.cabinet }}
+          fail-on-cache-miss: true
       - run: python transport_test.py seed ${{ matrix.handler }} ${{ matrix.cabinet }}
       - uses: actions/cache/save@v4
         with:
           path: synthetic-cache
-          key: synthetic-handler-29-${{ github.run_id }}-${{ matrix.handler }}-${{ matrix.cabinet }}
+          key: synthetic-handler-crossrun-29-${{ matrix.handler }}-${{ matrix.cabinet }}-${{ github.run_id }}
   restore:
     needs: seed
     runs-on: ubuntu-latest
@@ -66,7 +75,7 @@ jobs:
         id: transport
         with:
           path: synthetic-cache
-          key: synthetic-handler-29-${{ github.run_id }}-${{ matrix.handler }}-${{ matrix.cabinet }}
+          key: synthetic-handler-crossrun-29-${{ matrix.handler }}-${{ matrix.cabinet }}-${{ github.run_id }}
           fail-on-cache-miss: true
       - run: python transport_test.py restore ${{ matrix.handler }} ${{ matrix.cabinet }}
 
