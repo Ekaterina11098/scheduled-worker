@@ -1,6 +1,7 @@
 """Verified encrypted stock notice cache and database-independent failure delivery."""
 import os,json,time,hashlib,hmac,base64
 from pathlib import Path
+from stock_deploy_support import bounded_connect
 from datetime import datetime,timedelta,timezone
 from urllib import request,error
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -23,7 +24,7 @@ def resolve_destination():
     cached=load_cache()
     password=hmac.new(os.environ['SUPABASE_SECRET_KEY'].encode(),b'veschi:review-approval-login:20261015:v1',hashlib.sha256).hexdigest()
     try:
-        with psycopg.connect(host='aws-0-eu-central-1.pooler.supabase.com',port=5432,dbname='postgres',
+        with bounded_connect(host='aws-0-eu-central-1.pooler.supabase.com',port=5432,dbname='postgres',
             user='review_approval_login_20261015.abxgjoqlddhtcmjcjwxw',password=password,sslmode='require',connect_timeout=5,
             options='-c statement_timeout=10000') as db:
             row=db.execute("SELECT payload FROM review_approval.source_cache WHERE cache_key='reviews:content-group:v1'").fetchone()
