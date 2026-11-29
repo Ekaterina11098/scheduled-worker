@@ -58,15 +58,20 @@ def compact_execution_records(records):
   out.append(value)
  return out
 
-def read_execution_history(io,since,page_size=25,max_pages=80):
- """Page the same full execution scope, projecting report fields inside the database."""
- if type(page_size)is not int or not 1<=page_size<=100 or type(max_pages)is not int or not 1<=max_pages<=2000//page_size:raise ValueError('Invalid execution pagination')
- records=[]
- for page_index in range(max_pages):
-  page=io.db('rpc/china_advertising_execution_history_v1','POST',dict(p_since=since,p_offset=page_index*page_size,p_limit=page_size))
-  if not isinstance(page,list)or any(not isinstance(r,dict)or set(r)!={'cache_key','payload'}for r in page):raise ValueError('Execution history page malformed')
-  records.extend(page)
-  if len(page)<page_size:return records
+def read_execution_history(io,since,page_size=5,max_pages=2000):
+ """Read all receipts in small pages; an oversized read can shrink without losing its offset."""
+ if type(page_size)is not int or not 1<=page_size<=100 or type(max_pages)is not int or not 1<=max_pages<=2000:raise ValueError('Invalid execution pagination')
+ records=[];offset=0;size=page_size
+ for _ in range(max_pages):
+  if offset>=2000:raise ValueError('Execution history exceeds safe pagination bound')
+  try:page=io.db('rpc/china_advertising_execution_history_v1','POST',dict(p_since=since,p_offset=offset,p_limit=size))
+  except RuntimeError as ex:
+   if size>1 and str(ex)in('State HTTP 500','State HTTP 502','State HTTP 503','State HTTP 504'):
+    size=max(1,size//2);continue
+   raise
+  if not isinstance(page,list)or len(page)>size or any(not isinstance(r,dict)or set(r)!={'cache_key','payload'}for r in page):raise ValueError('Execution history page malformed')
+  records.extend(page);offset+=len(page)
+  if len(page)<size:return records
  raise ValueError('Execution history exceeds safe pagination bound')
 
 def read_price_experience(io,page_size=300,max_pages=100):
