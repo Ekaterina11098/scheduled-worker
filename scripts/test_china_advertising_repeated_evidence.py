@@ -32,5 +32,23 @@ class RepeatedEvidenceTests(unittest.TestCase):
  def test_changed_decision_remains_blocked(self):
   self.bundle['campaigns'][0]['focus'][0]['decision']='Исключить'
   with self.assertRaisesRegex(ValueError,'conflicting recommendation'):finalize(self.io,self.bundle,{},{})
+ def test_report_quarantine_preserves_canonical_ledger_and_blocks_conflicting_action(self):
+  self.action['target_minor']=31
+  self.bundle['decision_conflict_policy']='withhold_unconfirmed_sku'
+  out=finalize(self.io,self.bundle,{}, {})
+  self.assertIsNone(out['campaigns'][0]['focus'][0]['action'])
+  self.assertTrue(out['campaigns'][0]['focus'][0]['decision_conflict'])
+  self.assertEqual(out['campaigns'][0]['attention'],[])
+  self.assertEqual(self.db,self.baseline)
+  self.assertEqual(len(out['held_conflicting_decisions']),1)
+ def test_report_quarantine_does_not_remove_independent_verified_action(self):
+  self.action['target_minor']=31
+  self.bundle['decision_conflict_policy']='withhold_unconfirmed_sku'
+  safe=copy.deepcopy(self.bundle['campaigns'][0]['focus'][0]);safe['nm']=3;safe['article']='independent';safe['action'].update(nm_id=3,target_minor=30)
+  self.bundle['campaigns'][0]['focus'].append(safe)
+  out=finalize(self.io,self.bundle,{}, {})
+  self.assertIsNone(out['campaigns'][0]['focus'][0]['action'])
+  self.assertEqual(out['campaigns'][0]['focus'][1]['action']['target_minor'],30)
+  self.assertEqual(len(out['campaigns'][0]['attention']),1)
 if __name__=='__main__':unittest.main()
 
