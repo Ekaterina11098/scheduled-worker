@@ -18,6 +18,16 @@ def scope(auth,state,method,path,body,params):
  if(method,path)==('GET','/adv/v0/start')and params in[{'id':cid}for cid in auth['resume_ids']]:return
  if(method,path)in{('GET','/adv/v1/balance'),('GET','/api/advert/v1/config')}:return
  raise Stop('Request outside exact approved package')
+def funding_readback_matches(state,value,ids):
+ verify_budgets(value,ids)
+ for row in value['adverts']:
+  cid=row['advertId'];step=state.get('steps',{}).get('deposit_'+str(cid)+'_1200',{})
+  prior=state.get('funding_before_by_campaign',{}).get(str(cid),{})
+  if step.get('status')!='accepted'or step.get('body',{}).get('sum')!=1200 or step.get('params')!={'id':cid}or prior.get('currency')!='KGS'or row['total']!=prior.get('total',-999999)+1200:return False
+ return True
+def can_reconcile_funding(state):
+ return state.get('safe_error')=='Accepted funding requires reconciliation; never repeat'and state.get('composition_verified_at')and all(state.get('steps',{}).get('deposit_'+str(cid)+'_1200',{}).get('status')=='accepted'for cid in(40385586,42139012))and all(v.get('status')=='accepted'for v in state.get('steps',{}).values())
+
 def run():
  db=DB();auth=db.get(TASK+':authorization')or{}
  if auth.get('status')!='approved'or auth.get('cabinet')!='token_1'or auth.get('currency')!='KGS'or auth.get('telegram_allowed')is not False:raise Stop('Exact private authorization required')
@@ -25,7 +35,9 @@ def run():
  if digest(manifest)!=auth['manifest_sha256']or len(manifest['actions'])!=11 or {t['cid']:t['amount_kgs']for t in manifest['topups']}!={40385586:1200,42139012:1200}or set(auth['resume_ids'])!={40385586,42139012}:raise Stop('Package identity mismatch')
  s=db.get(TASK+':execution')
  if s and s.get('status')=='verified':print('Already verified; no repeat');return
- if s and s.get('status')=='attention':raise Stop('Attention retained; read-only reconciliation required')
+ if s and s.get('status')=='attention':
+  if not can_reconcile_funding(s):raise Stop('Attention retained; read-only reconciliation required')
+  s.update(status='preflight',prior_attention=s.pop('safe_error'),funding_reconciliation_started_at=stamp());db.update(TASK+':execution',s)
  if not s:
   s={'status':'preflight','steps':{},'started_at':stamp(),'run_id':os.environ['GITHUB_RUN_ID'],'authorization_sha256':digest(auth),'telegram_calls':0,'model_calls':0};db.once(TASK+':execution',s)
  def save():
@@ -55,11 +67,13 @@ def run():
     s['budgets_before']=value;save()
    for t in manifest['topups']:ex.fund(s,save,t,'deposit_'+str(t['cid'])+'_1200')
    if not s.get('funding_verified_at'):
-    value=ex.call(s,save,'POST','/api/advert/v2/budget',{'advertIds':auth['resume_ids']});verify_budgets(value,auth['resume_ids'])
-    for r in value['adverts']:
-     receipt=s['steps']['deposit_'+str(r['advertId'])+'_1200']['response'];prior=s['funding_before_by_campaign'][str(r['advertId'])]['total']
-     if receipt.get('total')!=prior+1200 or r['total']!=prior+1200:raise Stop('Accepted funding requires reconciliation; never repeat')
-    s.update(funding_after=value,funding_verified_at=stamp());save()
+    cached=s.get('last_http',{}).get('/api/advert/v2/budget',{});at=cached.get('observed_at')
+    last_deposit=max(s['steps']['deposit_'+str(cid)+'_1200']['accepted_at']for cid in auth['resume_ids'])
+    reusable=at and cached.get('http_status')==200 and at>=last_deposit and 0<=time.time()-datetime.datetime.fromisoformat(at).timestamp()<=1800
+    value=cached['response']if reusable else ex.call(s,save,'POST','/api/advert/v2/budget',{'advertIds':auth['resume_ids']})
+    if not funding_readback_matches(s,value,auth['resume_ids']):raise Stop('Accepted funding requires reconciliation; never repeat')
+    anomalies={str(cid):s['steps']['deposit_'+str(cid)+'_1200']['response']for cid in auth['resume_ids']if s['steps']['deposit_'+str(cid)+'_1200']['response'].get('total')!=s['funding_before_by_campaign'][str(cid)]['total']+1200}
+    s.update(funding_after=value,funding_verified_at=stamp(),funding_readback_observed_at=at if reusable else s['last_http']['/api/advert/v2/budget']['observed_at'],funding_receipt_anomalies=anomalies);save()
    for cid in auth['resume_ids']:
     ex.call(s,save,'GET','/adv/v0/start',params={'id':cid},step='resume_'+str(cid))
    expected=copy.deepcopy(s['expected'])
