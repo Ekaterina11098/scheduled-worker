@@ -29,10 +29,11 @@ if phase=='setup':
  key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
  Path('benchmark-public.pem').write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo));sys.exit()
 m=Meter(c);r=SimpleNamespace(pg=True,conn=m,execute=lambda q,args=():m.execute(q.replace('{p}','review_approval.'),args))
-os.environ['REVIEW_HANDLER_CACHE_ROOT']='benchmark-cache';h=b.HandlerBackup(r,b'synthetic','p','approval',['token_1'])
+start=time.perf_counter();cpu=time.process_time();before=resource.getrusage(resource.RUSAGE_SELF)
+os.environ['REVIEW_HANDLER_CACHE_ROOT']='benchmark-cache'
+h=b.HandlerBackup(r,b'synthetic','p','approval',['token_1']) if phase not in ('full','current') else None
 pub=Path('benchmark-public.pem').read_bytes();target=Path('benchmark-artifact.json')
 current=baseline.IncrementalSnapshot(r)
-start=time.perf_counter();cpu=time.process_time();before=resource.getrusage(resource.RUSAGE_SELF)
 with contextlib.redirect_stdout(io.StringIO()):
  for i in range(8):
   if phase=='full':b.atomic_write(target,json.dumps(b.encrypt(b.snapshot(r),pub)).encode())
