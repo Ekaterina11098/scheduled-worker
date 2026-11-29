@@ -1,0 +1,43 @@
+name: Safely archive frozen CNY migration journals 29Nov
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cny-archive29.yml']
+permissions:
+  contents: read
+concurrency:
+  group: cny-migration-private-archive29
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.event.head_commit.message == 'Archive CNY journals after full encrypted copy and restore verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /stock_deploy_support.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned archive dependencies
+        run: pip install requests==2.32.5 cryptography==46.0.3
+      - name: Verify encryption, exact restore, corruption and replay guards
+        run: PYTHONPATH=scripts python -m unittest discover -s scripts -p 'test_cny_archive29.py' -v
+      - name: Archive, independently restore, then prune exact verified payloads
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scripts/cny_archive29.py
+      - name: Preserve encrypted secondary copy and non-sensitive receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cny-migration-encrypted-archive29
+          path: ${{ runner.temp }}/cny-encrypted-archive/
+          if-no-files-found: ignore
+          retention-days: 90
