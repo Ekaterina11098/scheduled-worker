@@ -21,7 +21,7 @@ class ArchiveTests(unittest.TestCase):
   self.assertEqual(self.key,private.decrypt(a.unb64(envelope['owner_wrapped']),padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None)))
   with self.assertRaises(Exception):a.recover_keys(envelope,'wrong')
  def fixture(self):
-  raw=json.dumps(dict(cache_key=a.PREFIX+'fixture',payload=dict(price='0.12345678901234567890',status='verified'),updated_at='2026-11-29T00:00:00Z',expires_at='2036-11-29T00:00:00Z'))
+  raw=json.dumps(dict(cache_key=a.PREFIX+'fixture',payload=dict(price='0.12345678901234567890',status='verified',note='text\u2028inside'),updated_at='2026-11-29T00:00:00Z',expires_at='2036-11-29T00:00:00Z'),ensure_ascii=False)
   meta=dict(key=a.PREFIX+'fixture',sha256=a.sha(raw.encode()))
   plain=(raw+'\n').encode();blob=a.encrypt(plain,self.key,self.name)
   manifest=dict(rows=1,root_sha256=a.root_hash([(meta['key'],meta['sha256'])]),parts=[dict(name=self.name,sha256=a.sha(blob),plain_sha256=a.sha(plain),rows=[meta])])
@@ -32,6 +32,22 @@ class ArchiveTests(unittest.TestCase):
  def test_full_isolated_restore_exact_bytes(self):
   raw,manifest,store=self.fixture();proof=a.restore_test(store,self.key,manifest)
   self.assertEqual(1,proof['restored_count']);self.assertEqual('ok',proof['integrity_check'])
+ def test_resume_uses_registered_copy_without_rereading_source(self):
+  import tempfile
+  from pathlib import Path
+  raw,manifest,store=self.fixture();part=manifest['parts'][0]
+  with tempfile.TemporaryDirectory()as out:
+   store.out=Path(out);calls=[]
+   def rpc(op,args=None):
+    calls.append(op)
+    if op=='inventory':return [dict(name=part['name'],sha256=part['sha256'],rows=part['rows'])]
+    if op=='page':
+     self.assertEqual(part['rows'][-1]['key'],args['after']);return []
+    raise AssertionError(op)
+   store.rpc=rpc
+   resumed=a.export(store,self.key)
+   self.assertEqual(manifest['root_sha256'],resumed['root_sha256'])
+   self.assertEqual(['inventory','page'],calls)
  def test_missing_or_duplicate_records_fail(self):
   raw,manifest,store=self.fixture();manifest['rows']=2
   with self.assertRaises(ValueError):a.restore_test(store,self.key,manifest)
