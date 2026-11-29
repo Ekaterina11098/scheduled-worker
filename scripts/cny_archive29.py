@@ -1,5 +1,7 @@
 """One owner-authorized archival operation. No WB/MS/TG libraries or credentials."""
-import ast,base64,gzip,hashlib,hmac,json,os,secrets,sqlite3,tempfile,time
+import ast,base64,gzip,hashlib,hmac,json,os,secrets,sqlite3,tempfile,time,threading
+from concurrent.futures import ThreadPoolExecutor
+from collections import deque
 from pathlib import Path
 import requests
 from cryptography.hazmat.primitives import hashes,serialization
@@ -40,16 +42,19 @@ class Store:
  def __init__(self):
   self.base=os.environ['SUPABASE_URL'].rstrip('/');self.secret=os.environ['SUPABASE_SECRET_KEY']
   if self.base!='https://abxgjoqlddhtcmjcjwxw.supabase.co':raise ValueError('Wrong project')
-  self.session=requests.Session();self.session.headers.update(apikey=self.secret,Authorization='Bearer '+self.secret)
+  self.local=threading.local()
   self.out=Path(os.environ['RUNNER_TEMP'])/'cny-encrypted-archive';self.out.mkdir(exist_ok=True)
  def request(self,method,path,**kw):
   if not(path.startswith('/storage/v1/') or path=='/rest/v1/rpc/cny_archive29'):raise ValueError('Non-archive destination denied')
   # No business hosts exist in this transport. Safe GET and idempotent RPC/storage
   # operations reconcile retries against immutable objects / exact row hashes.
+  if not hasattr(self.local,'session'):
+   self.local.session=requests.Session()
+   self.local.session.headers.update(apikey=self.secret,Authorization='Bearer '+self.secret)
   for attempt in range(4):
    try:
-    r=self.session.request(method,self.base+path,timeout=120,**kw)
-    if r.status_code in (429,500,502,503,504) and attempt<3:time.sleep(2*(attempt+1));continue
+    r=self.local.session.request(method,self.base+path,timeout=120,**kw)
+    if (r.status_code==429 or r.status_code>=500) and attempt<3:time.sleep(2*(attempt+1));continue
     return r
    except requests.RequestException:
     if attempt==3:raise RuntimeError('Archive transport unavailable') from None
@@ -83,12 +88,26 @@ class Store:
   # Keep progress in Actions logs as counts only; no source documents or secrets.
   print(json.dumps(value),flush=True)
 
+def fetched_parts(store,parts):
+ # At most two read-only object downloads in flight; source export remains serial.
+ with ThreadPoolExecutor(max_workers=2)as pool:
+  iterator=iter(parts);pending=deque()
+  def submit():
+   part=next(iterator,None)
+   if part is None:return
+   if not part['name'].startswith(ARCHIVE+'/part-')or '..'in part['name']:raise ValueError('Object scope')
+   pending.append((part,pool.submit(store.get,part['name'])))
+  submit();submit()
+  while pending:
+   part,future=pending.popleft()
+   yield part,future.result()
+   submit()
+
 def export(store,key):
  after='';parts=[];pairs=[];index=0
  # Resume immutable registered chunks, not source document reads or old actions.
- for part in store.rpc('inventory'):
+ for part,blob in fetched_parts(store,store.rpc('inventory')):
   if part['name']!=ARCHIVE+'/part-'+str(index).zfill(5)+'.aes':raise ValueError('Resume sequence gap')
-  blob=store.get(part['name'])
   if sha(blob)!=part['sha256']:raise ValueError('Resume object checksum')
   plain=decrypt(blob,key,part['name']);raws=plain.decode().split('\n')
   if raws[-1]!='' or len(raws)-1!=len(part['rows']):raise ValueError('Resume chunk composition')
@@ -125,8 +144,7 @@ def restore_test(store,key,manifest):
  con=None
  try:
   con=sqlite3.connect(path);con.execute('CREATE TABLE restored(cache_key TEXT PRIMARY KEY,record TEXT NOT NULL,row_sha TEXT NOT NULL)')
-  for index,part in enumerate(manifest['parts']):
-   blob=store.get(part['name'])
+  for index,(part,blob) in enumerate(fetched_parts(store,manifest['parts'])):
    if sha(blob)!=part['sha256']:raise ValueError('Downloaded object checksum')
    plain=decrypt(blob,key,part['name'])
    if sha(plain)!=part['plain_sha256']:raise ValueError('Restored chunk checksum')
