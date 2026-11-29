@@ -45,6 +45,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: pip install 'psycopg[binary]==3.2.9'
       - name: Offline stall and durable journal recovery tests
         env:
           PYTHONPATH: ${{ github.workspace }}/private-source
