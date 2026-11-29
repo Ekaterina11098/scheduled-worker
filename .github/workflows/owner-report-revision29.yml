@@ -85,3 +85,5 @@ jobs:
 # Advertising edit verified; resume budget only after correct fresh-input clock.
 
 # Preserve exact fresh budget model diagnostics before the remaining edit.
+
+# Render budget page from exact fresh ready calculation; keep ad message untouched.
