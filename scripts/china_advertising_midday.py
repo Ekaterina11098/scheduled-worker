@@ -259,4 +259,13 @@ def run():
   files.append(dict(f,bytes=base64.b64decode(f['b64'],validate=True),caption=cap))
  r=deliver(io,day,files,telegram_sender(io),binder=lambda f,r:bind(io,f,r),delivery_key=key,expected_families={'drr'})
  print(json.dumps(dict(status=r['status'],day=day,wb_writes=0)))
-if __name__=='__main__':run()
+if __name__=='__main__':
+ try:run()
+ except ValueError as error:
+  conflict=getattr(error,'decision_conflict',None)
+  if conflict:
+   from china_advertising_state import AdvertisingIO
+   io=AdvertisingIO();row=conflict['candidate']
+   key='china_agent:decision_conflict:v1:'+datetime.now(MSK).date().isoformat()+':'+str(row['campaign_id'])+':'+str(row['nm_id'])+':'+row['facts_sha256']
+   if io.get(key)is None:io.create(key,conflict)
+  raise
