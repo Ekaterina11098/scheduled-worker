@@ -60,7 +60,7 @@ class Store:
   return r.json()
  def bucket(self):
   path='/storage/v1/bucket/'+BUCKET;r=self.request('GET',path)
-  if r.status_code==404:
+  if r.status_code in (400,404):
    created=self.request('POST','/storage/v1/bucket',json=dict(id=BUCKET,name=BUCKET,public=False,file_size_limit=52428800,allowed_mime_types=['application/octet-stream']))
    if not created.ok and created.status_code not in (400,409):raise RuntimeError('Private bucket creation failed')
    r=self.request('GET',path)
