@@ -60,3 +60,5 @@ jobs:
 
 
 
+
+# Resume only the verified zero-write checkpoint after JSON key normalization.
