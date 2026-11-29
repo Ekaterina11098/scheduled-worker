@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 concurrency:
   group: ooo-token1-owner-writes
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   apply:
     runs-on: ubuntu-latest
