@@ -48,7 +48,7 @@ class StagedCollectionTests(unittest.TestCase):
   now=datetime.now(timezone.utc).isoformat()
   state=dict(own=dict(rows=[],observed_at=now,period_from='2026-10-05',period_to='2026-11-03'),published_stock=dict(amounts={'1':5,'999':5},missing_nm_ids=[],observed_at=now),fx=dict(rub_per_cny=12.1816),economics=dict(rows={},missing={},observed_at=now),campaigns=[],budgets=dict(adverts=[]),config=dict(currency='CNY',cpcStep=1,cpcMaxBid=1290),minimums={})
   import hashlib
-  state['economic_policy_signature']=hashlib.sha256(json.dumps(dict(policy={},model_revision='approved-planned-payment-reserve-v1'),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+  state['economic_policy_signature']=hashlib.sha256(json.dumps(dict(policy={},model_revision='verified-stock-currency-v2'),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
   class IO:
    def __init__(self):self.data={'china_agent:advertising_full_growth:2026-11-04:v1:inputs':state};self.calls=0;self.fail=False
    def get(self,k):
