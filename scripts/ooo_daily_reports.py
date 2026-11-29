@@ -187,7 +187,17 @@ def arm_ready_report(slot,now):
 
 def run():
  if os.environ.get('OOO_REPORT_VERIFY_ONLY')=='1':
-  print(json.dumps({slot:worker(slot,verify=True)for slot in('morning','midday')}));return
+  db=DB();results={};today=datetime.datetime.now(MSK).date()
+  for slot in('morning','midday'):
+   for offset in range(3):
+    day=(today-datetime.timedelta(days=offset)).isoformat()
+    root='ooo_agent:'+('morning:'+day if slot=='morning'else'midday:'+day+':1500')
+    cached=db.get(root+(':evidence'if slot=='morning'else':read'))or{}
+    available=cached.get('status')=='finished'if slot=='morning'else bool(cached.get('data')and cached.get('steps'))
+    if available:
+     results[slot]=dict(worker(slot,day=day,verify=True),verified_date=day);break
+   else:raise RuntimeError('No complete dated cache for offline render verification: '+slot)
+  print(json.dumps(results));return
  now=datetime.datetime.now(MSK);due=[]
  if(now.hour,now.minute)>=(6,0):due.append('morning')
  if(now.hour,now.minute)>=(13,40):due.append('midday')
