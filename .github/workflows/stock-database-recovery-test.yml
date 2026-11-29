@@ -1,0 +1,70 @@
+name: Stock database recovery regression
+on:
+  push:
+    paths:
+      - stock_deploy_support.py
+      - stock_supervision.py
+      - test_stock_database_deadline.py
+      - .github/workflows/stock-database-recovery-test.yml
+  pull_request:
+    paths:
+      - stock_deploy_support.py
+      - stock_supervision.py
+      - test_stock_database_deadline.py
+      - .github/workflows/stock-database-recovery-test.yml
+permissions:
+  contents: read
+concurrency:
+  group: stock-db-recovery-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            stock_deploy_support.py
+            stock_supervision.py
+            test_stock_database_deadline.py
+            test_stock_supervision_20261128.py
+            stock_schedule_watchdog.py
+            stock_supervised_entry.py
+            .github/workflows/stock-daily-1630-prepared.yml
+          sparse-checkout-cone-mode: false
+      - name: Read current production source pin
+        id: source
+        run: |
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          text=Path('.github/workflows/stock-daily-1630-prepared.yml').read_text()
+          pin=re.search(r'ref: ([a-f0-9]{40})',text).group(1)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:output.write('pin='+pin+'\n')
+          PY
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: ${{ steps.source.outputs.pin }}
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+          sparse-checkout: |
+            stock_operation_store.py
+            stock_card_evidence.py
+            stock_reduction_credit.py
+            stock_execution_fence.py
+            stock_cabinet_policy.py
+            stock_belt_common_pool.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography 'psycopg[binary]==3.2.9'
+      - name: Offline stall and durable journal recovery tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: python -m unittest -v test_stock_database_deadline.py test_stock_supervision_20261128.py
