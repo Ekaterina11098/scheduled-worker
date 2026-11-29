@@ -57,6 +57,7 @@ jobs:
         run: |
           python ../scripts/china_chat_migration.py --root .
           python ../scripts/install_china_codex_price.py --root .
+          PYTHONPATH=../scripts python ../scripts/test_china_price_currency_guard.py
           python ../scripts/install_china_order_coverage.py
           python ../scripts/install_china_buyout.py
           cp ../scripts/china_wb_order_gaps.py china_agent/wb_order_gaps.py
@@ -71,3 +72,5 @@ jobs:
           cp ../scripts/china_price_experiment_result.py china_agent/price_experiment_result.py
           cp ../scripts/china_price_economic_target.py china_agent/price_economic_target.py
           PYTHONPATH=../scripts:. python ../scripts/china_service_price_resume29.py
+
+# Currency endpoint read is now permitted; preserve earlier four failed attempts and receipts.
