@@ -8,6 +8,18 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 
 class Adversarial(unittest.TestCase):
+ def test_process_interruption_before_publication(self):
+  import subprocess,sys
+  with tempfile.TemporaryDirectory() as d:
+   target=Path(d)/'artifact';target.write_bytes(b'previous-complete-artifact')
+   script="import sys,time;from pathlib import Path;sys.path.insert(0,sys.argv[1]);import review_handler_backup as b;original=b.os.replace\ndef pause(a,z):\n print('READY',flush=True);time.sleep(60);original(a,z)\nb.os.replace=pause;b.atomic_write(Path(sys.argv[2]),b'new-complete-artifact')"
+   child=subprocess.Popen([sys.executable,'-c',script,str(Path(b.__file__).parent),str(target)],stdout=subprocess.PIPE,text=True)
+   try:
+    self.assertEqual(child.stdout.readline().strip(),'READY');child.terminate();child.wait(timeout=10)
+    self.assertEqual(target.read_bytes(),b'previous-complete-artifact')
+   finally:
+    if child.poll() is None:child.kill();child.wait()
+    child.stdout.close()
  def test_concurrent_atomic_publication_and_scope_separation(self):
   key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
   pub=key.public_key().public_bytes(serialization.Encoding.PEM,serialization.PublicFormat.SubjectPublicKeyInfo)
