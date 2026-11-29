@@ -1,5 +1,5 @@
 name: Daily China midday green report 15:00 MSK
-# Recovery 29Nov: validate independent ready actions with blocked SKU models preserved.
+# Recovery 29Nov final:  validate independent ready actions with blocked SKU models preserved.
 # Ready-candidate recovery 13Nov, all four directions and category minima: use existing idempotent Supabase retries; no model or WB writes.
 on:
   push:
