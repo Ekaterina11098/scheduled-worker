@@ -12,7 +12,7 @@ class Reader:
   self.token=token if token is not None else os.environ['MOYSKLAD_API_TOKEN']
   self.get_request=get or requests.get;self.sleep=sleep or time.sleep;self.read_attempts=0
  def get(self,path,params):
-  if path not in ['/entity/store','/entity/product','/report/stock/all']:raise MoySkladReadError('Read endpoint not allowed')
+  if path not in ['/entity/store','/entity/product','/report/stock/all','/entity/currency']:raise MoySkladReadError('Read endpoint not allowed')
   headers={'Authorization':'Bearer '+self.token,'Accept-Encoding':'gzip','Accept':'application/json;charset=utf-8'}
   for attempt in range(3):
    self.read_attempts+=1
@@ -74,4 +74,12 @@ class Reader:
    r=matched[0]
    out.append({k:r.get(k) for k in ['article','stock','reserve','price']})
   return {'rows':out,'missing_articles':missing,'observed_at':datetime.now(timezone.utc).isoformat(),'warehouse':stores[0].get('name'),'warehouse_role':warehouse_role,'warehouse_id':stores[0].get('id'),'read_attempts':self.read_attempts,'coverage_complete':not missing,'moysklad_writes':0,'wb_calls':0,'telegram_calls':0}
-def read_stock(articles,warehouse_role='msk'):return Reader().stock(articles,warehouse_role)
+def read_stock(articles,warehouse_role='msk'):
+ reader=Reader()
+ currencies=reader.pages('/entity/currency',{})
+ defaults=[r for r in currencies if r.get('default') is True]
+ if len(defaults)!=1 or defaults[0].get('isoCode') not in ('CNY','RUB'):
+  raise MoySkladReadError('Verified stock valuation currency unavailable')
+ result=reader.stock(articles,warehouse_role)
+ result['cost_currency']=defaults[0]['isoCode']
+ return result
