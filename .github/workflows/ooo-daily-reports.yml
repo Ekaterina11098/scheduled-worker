@@ -52,6 +52,7 @@ jobs:
           python scripts/test_ooo_report_timing.py
           python scripts/test_ooo_report_cache_flow.py
           python scripts/test_ooo_review28.py
+          python scripts/test_owner_config29.py
       - name: Verify current cached report rendering without delivery
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
