@@ -193,6 +193,8 @@ def finalize(io,bundle,source,minima):
     old=ledger.get(key)
     if old and old.get('facts_sha256')==hh:
      if comparable_action(old.get('action'))!=comparable_action(row['action']):
+      conflict_key='china_agent:decision_conflict:v1:'+out['day']+':'+key+':'+hh
+      if io.get(conflict_key)is None:io.create(conflict_key,dict(status='blocked',old=old,candidate=row,facts=facts,wb_writes=0))
       raise ValueError('Same verified facts produced conflicting recommendation: '+key)
      # Same proved facts and exact action retain the canonical wording across surfaces.
      # A presentation-only rewrite must not block every campaign's report.
