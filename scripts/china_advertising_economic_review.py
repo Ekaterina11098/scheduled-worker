@@ -23,6 +23,9 @@ def model_rows(inputs,policy,delivery):
    if b.get('probability')is None:raise ValueError('Product buyout source missing')
    q=float(b['probability']);st=stocks[pr['article'].casefold()]
    cost=st.get('cost_rub') if 'cost_rub' in st else st.get('price',0)/100
+   currency='RUB' if 'cost_rub' in st else inputs['stock'].get('cost_currency','RUB')
+   if currency not in ('CNY','RUB'):raise ValueError('Stock valuation currency invalid')
+   cost_cny=cost if currency=='CNY' else cost/fx
    free=st.get('available') if 'available' in st else st['stock']-st['reserve']
    price=pr['seller_price']
    if finite(free) and free<=0:
@@ -35,8 +38,8 @@ def model_rows(inputs,policy,delivery):
    if not log or not finite(log.get('delivery_cny')):raise ValueError('Logistics model missing')
    payment_reserve=policy.get('payment_reserve_pct',0)
    if not finite(payment_reserve)or not 0<=payment_reserve<100:raise ValueError('Payment reserve invalid')
-   before=q*(price*(1-(fee+policy['tax_pct']+payment_reserve)/100)-cost/fx)-log['delivery_cny']-policy['handling_rub']/fx
-   out[str(nm)]=dict(observed_at=inputs['products']['observed_at'],fx_date=inputs['fx'].get('effective_date'),fx_rub_per_cny=fx,fx_source=inputs['fx'].get('source'),own_cogs_rub=cost,seller_revenue_rub=price*fx,seller_price_cny=price,
+   before=q*(price*(1-(fee+policy['tax_pct']+payment_reserve)/100)-cost_cny)-log['delivery_cny']-policy['handling_rub']/fx
+   out[str(nm)]=dict(observed_at=inputs['products']['observed_at'],fx_date=inputs['fx'].get('effective_date'),fx_rub_per_cny=fx,fx_source=inputs['fx'].get('source'),own_cogs_rub=cost_cny*fx,own_cogs_cny=cost_cny,cost_source_currency=currency,seller_revenue_rub=price*fx,seller_price_cny=price,
     stock_free=free,stock_observed_at=inputs['stock']['observed_at'],price_observed_at=inputs['prices']['observed_at'],
     expected_margin_before_ads_cny=before,owner_strategy_review=True,buyout=q,sample_size=b['sample_size'],sample_reliable=b['sample_size']>=20,
     commission_pct=fee,tax_pct=policy['tax_pct'],payment_reserve_pct=payment_reserve,handling_rub=policy['handling_rub'],commission_policy_fallback=fee_fallback,buyout_fallback=b['source']=='fallback',logistics_cny=log['delivery_cny'],logistics_source=log.get('delivery_source'),logistics_historical=log.get('route')!='Moscow_FBS',planned_buyout_source=planned.get('source_ref')if planned and b['source']=='fallback'else None,
