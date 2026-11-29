@@ -2,7 +2,7 @@
 import copy,hashlib,json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-REVISION='completed-postchange-economics-v3-preserve-growth'
+REVISION='completed-postchange-economics-v4-audited-evidence'
 MSK=ZoneInfo('Europe/Moscow')
 KINDS={'price','bid','added','returned','relaunch'}
 def effective_launch_at(source,state):
