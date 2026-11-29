@@ -2,7 +2,7 @@
 import copy,hashlib,json
 from datetime import datetime
 from zoneinfo import ZoneInfo
-REVISION='completed-postchange-economics-v4-audited-evidence'
+REVISION='completed-postchange-economics-v5-current-growth-stock'
 MSK=ZoneInfo('Europe/Moscow')
 KINDS={'price','bid','added','returned','relaunch'}
 def effective_launch_at(source,state):
@@ -180,6 +180,10 @@ def finalize(io,bundle,source,minima):
    # Timestamp refresh alone must not create a new economic decision identity.
    e=r.get('economics',{})
    facts=dict(cid=cp['id'],nm=r['nm'],window=window,cumulative=r.get('completed_exposure_guard'),status=cp.get('status'),blocker=r.get('data_blocker'),pending=r.get('pending_first_day'),current_bid=r.get('current_bid_minor'),minimum=r.get('minimum_bid_minor'),economics={k:e.get(k)for k in ('seller_price_cny','stock_free','published_stock','own_cogs_rub','buyout','sample_size','logistics_cny','commission_pct','expected_margin_before_ads_cny')})
+   growth_inputs=source.get('full_growth_inputs')or{}
+   published=(growth_inputs.get('published_stock')or{}).get('amounts')or{}
+   if str(r['nm'])in published:
+    facts['validated_growth_published_stock']=published[str(r['nm'])]
    actual=actual_states.get(cp['id'])
    if actual is not None:
     matching=[n for n in actual.get('nm_settings',[]) if n.get('nm_id')==r['nm']]
