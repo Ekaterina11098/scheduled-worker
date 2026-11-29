@@ -1,0 +1,32 @@
+name: Owner remove603 only from42068228
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-exclude603-228-29.yml']
+permissions:
+  contents: read
+concurrency:
+  group: china-owner-exclude603-228-29
+  cancel-in-progress: false
+jobs:
+  execute:
+    if: github.event.head_commit.message == 'Exclude603 only from42068228 after fresh checks without Telegram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5
+      - name: Verify exact one-SKU permission and unchanged bids/settings guard
+        run: python -m unittest discover -s scripts -p test_owner_exclude603_228_29.py
+      - name: Refresh checks, exclude603 once and verify two full WB readbacks
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_exclude603_228_29.py
