@@ -79,3 +79,5 @@ jobs:
 # Preserve seller-discount evidence in compact execution readback.
 
 # Withhold unknown SKU actions, publish independently verified campaign recommendations.
+
+# Verify corrected report edit syntax and current before/after bindings.
