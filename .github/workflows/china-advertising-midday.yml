@@ -95,3 +95,5 @@ jobs:
 # Scoped RPC 520 recovery reads back exact payload before retry.
 
 # Reuse complete unchanged historical source without redundant large update.
+
+# Owner29Nov: verify fresh standard delivery after database repair; preserve all receipts.
