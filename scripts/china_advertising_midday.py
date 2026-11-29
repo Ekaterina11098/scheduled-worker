@@ -218,7 +218,7 @@ def run():
   from china_midday_completed_review import attach,include_closed
   current=include_closed(io,collect(io,day,current=True),day)
   prepared=attach(io,prepare_midday(io,day,current),day)
-  __import__('china_midday_completed_review').validate_recommendation_readiness(prepared)
+  if prepared.get('economic_review_complete')is not True:raise ValueError('Preparation requires full verification')
   print(json.dumps(dict(status='fully_prepared_no_delivery',day=day,wb_writes=0,telegram_calls=0)));return
  art='china_agent:advertising_midday_artifacts:'+day+':ready-v2';saved=io.get(art)
  if not saved:
