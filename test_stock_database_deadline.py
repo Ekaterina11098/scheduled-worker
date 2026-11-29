@@ -53,9 +53,7 @@ c.execute('select 1')
     def test_startup_destination_lookup_uses_the_same_database_deadline(self):
         # The pre-journal destination lookup must not hang before runtime_db.
         from unittest.mock import MagicMock
-        fake_crypto=SimpleNamespace(AESGCM=object)
-        with patch.dict(sys.modules,{'cryptography.hazmat.primitives.ciphers.aead':fake_crypto}):
-            import stock_supervision as supervision
+        import stock_supervision as supervision
         db=MagicMock()
         db.__enter__.return_value=db
         db.execute.return_value.fetchone.return_value=({'enabled':True,'destination_verified':True,'chat_id':'-123'},)
