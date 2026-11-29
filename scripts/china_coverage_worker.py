@@ -44,7 +44,7 @@ def overlay(report,coverage):
 class CoverageWorker(ScheduledWorker):
     def guard(self,session,method,url,*a,**kw):
         host=urlparse(url).hostname;path=urlparse(url).path;params=kw.get('params') or {}
-        if host=='api.moysklad.ru' and method.upper()=='GET' and path in ('/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/report/stock/all'):
+        if host=='api.moysklad.ru' and method.upper()=='GET' and path in ('/api/remap/1.2/entity/currency','/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/report/stock/all'):
             return self.original_http(session,method,url,*a,**kw)
         if host=='marketplace-api.wildberries.ru' and path=='/api/v3/stocks/2126188' and method.upper()=='POST':
             body=kw.get('json') or {}
