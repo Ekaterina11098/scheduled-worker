@@ -71,3 +71,5 @@ jobs:
 # Root metadata memoization now verified at 0.28s; schema reload requested.
 
 # Confirmed history limit25 timeout, limit5 HTTP200; use small adaptive pages.
+
+# Scoped RPC statement timeout45s, five-row reads, no global timeout increase.
