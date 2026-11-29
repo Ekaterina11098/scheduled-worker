@@ -85,6 +85,20 @@ class Store:
 
 def export(store,key):
  after='';parts=[];pairs=[];index=0
+ # Resume immutable registered chunks, not source document reads or old actions.
+ for part in store.rpc('inventory'):
+  if part['name']!=ARCHIVE+'/part-'+str(index).zfill(5)+'.aes':raise ValueError('Resume sequence gap')
+  blob=store.get(part['name'])
+  if sha(blob)!=part['sha256']:raise ValueError('Resume object checksum')
+  plain=decrypt(blob,key,part['name']);raws=plain.decode().split('\\n')
+  if raws[-1]!='' or len(raws)-1!=len(part['rows']):raise ValueError('Resume chunk composition')
+  for raw,meta in zip(raws[:-1],part['rows']):
+   value=validate_record(raw,meta['sha256'])
+   if value['cache_key']!=meta['key']or meta['key']<=after:raise ValueError('Resume order')
+   after=meta['key'];pairs.append((after,meta['sha256']))
+  part['plain_sha256']=sha(plain);parts.append(part);index+=1
+  (store.out/Path(part['name']).name).write_bytes(blob)
+ store.checkpoint(dict(stage='resumed',rows=len(pairs),parts=index))
  while True:
   page=store.rpc('page',dict(after=after,limit=25))
   if not page:break
@@ -116,7 +130,9 @@ def restore_test(store,key,manifest):
    if sha(blob)!=part['sha256']:raise ValueError('Downloaded object checksum')
    plain=decrypt(blob,key,part['name'])
    if sha(plain)!=part['plain_sha256']:raise ValueError('Restored chunk checksum')
-   raws=plain.decode().splitlines()
+   raws=plain.decode().split('\\n')
+   if raws[-1]!='':raise ValueError('Chunk delimiter')
+   raws=raws[:-1]
    if len(raws)!=len(part['rows']):raise ValueError('Restored chunk count')
    for raw,meta in zip(raws,part['rows']):
     value=validate_record(raw,meta['sha256'])
