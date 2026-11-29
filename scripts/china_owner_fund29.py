@@ -15,10 +15,13 @@ assert a['no_prices'] and a['no_bids'] and a['no_resume']
 ids=sorted(map(int,a['spend_completed_26_28']))
 assert len(ids)==6
 old=io.get(ROOT+':execution')
-if old:raise SystemExit('Existing journal; reconcile only, do not replay')
+if old:
+ assert old['status']=='blocked' and old['wb_writes']==0 and not old['ops'],'Existing writes; reconcile only, do not replay'
+ assert io.create(ROOT+':zero-write-checkpoint:'+str(int(time.time())),old)
 claim(io,a['parent_plan'],['budgets'],'codex-owner-fund29')
 e=dict(status='preflight',created_at=now(),ops={},groups={},wb_writes=0,total_verified_cny=0,approval_key=ROOT+':approval',price_writes=0,bid_writes=0,status_writes=0)
-assert io.create(ROOT+':execution',e)
+if old:io.put(ROOT+':execution',e)
+else:assert io.create(ROOT+':execution',e)
 def save():io.put(ROOT+':execution',copy.deepcopy(e))
 def req(path,method='GET',body=None):
  bare=path.split('?')[0]
@@ -52,7 +55,7 @@ try:
   source=0 if available['balance']>=amt else 1 if available['net']>=amt else None
   assert source is not None,'Insufficient advertising account funds'
   available['balance'if source==0 else'net']-=amt;sources[cid]=source
- e.update(budgets_before=before,amounts=amounts,campaigns=campaigns,preflight_at=now(),account_before=wallet);save()
+ e.update(budgets_before={str(k):v for k,v in before.items()},amounts={str(k):v for k,v in amounts.items()},campaigns={str(k):v for k,v in campaigns.items()},preflight_at=now(),account_before=wallet);save()
  for cid,amt in amounts.items():
   if not amt:
    e['groups'][str(cid)]=dict(status='covered',amount_cny=0,after_budget=before[cid]);save();continue
@@ -80,7 +83,7 @@ try:
   e['total_verified_cny']+=amt
   e['groups'][str(cid)]=dict(status='verified',amount_cny=amt,after_budget=second,steps=dict(funding=copy.deepcopy(op)))
   save()
- e.update(status='verified',verified_at=now(),final_budgets=budgets(ids),final_campaigns=states(ids));save()
+ e.update(status='verified',verified_at=now(),final_budgets={str(k):v for k,v in budgets(ids).items()},final_campaigns={str(k):v for k,v in states(ids).items()});save()
  p=io.get(PLAN+a['parent_plan'])
  assert p
  p['owner_completed_budget_receipts']=dict(status='verified',execution_key=ROOT+':execution',verified_at=now(),campaigns=e['groups'])
