@@ -1,5 +1,6 @@
 """Four-way review coverage from completed sources, without writes or implicit approvals."""
 import copy
+from china_advertising_target import target_pct
 from datetime import date,datetime,timedelta
 from zoneinfo import ZoneInfo
 LABELS={'raise':'Повышение ставок','add':'Добавление товаров','reduce':'Снижение ставок','exclude':'Исключение из РК'}
@@ -100,7 +101,7 @@ def campaign_table(bundle):
     old,target=next(iter(pairs))
     c['direction_recommendations']=[', '.join(r['article']for r in paused)+': снизить '+str(old/100)+' → '+str(target/100)+' CNY. Оставить РК на паузе; без пополнения.']
   has_cost_action=any((r.get('action')or{}).get('kind')=='ad_exclude_sku' or (r.get('action')or{}).get('kind')=='ad_set_bid' and r['action'].get('target_minor',0)<r['action'].get('old_minor',0)for r in c.get('attention',[]))
-  risky=(c.get('period')or{}).get('spend',0)>0 and ((c.get('period')or{}).get('orders',0)==0 or c.get('drr')is not None and c['drr']>5)
+  risky=(c.get('period')or{}).get('spend',0)>0 and ((c.get('period')or{}).get('orders',0)==0 or c.get('drr')is not None and c['drr']>target_pct(out))
   if c['direction_recommendations']and risky and not has_cost_action and not c.get('financial_action')and not c.get('owner_statistics_note'):
    c['direction_recommendations']+=risk_summary(c,out)
   if not c['direction_recommendations']:
@@ -113,7 +114,7 @@ def risk_summary(c,bundle):
  """No ready write is not a verdict that a high-cost campaign is healthy."""
  if c.get('owner_risk_summary'):return list(c['owner_risk_summary'])
  p=c.get('period')or{};spend=p.get('spend',0);orders=p.get('orders',0)
- risk=spend>0 and (not orders or c.get('drr')is not None and c['drr']>5)
+ risk=spend>0 and (not orders or c.get('drr')is not None and c['drr']>target_pct(bundle))
  if not risk:return ['Без изменений.']
  if c.get('missing_stats'):return ['Статистика неполна. Не повышать ставки; не пополнять до проверки.']
  if c['status']==11:
