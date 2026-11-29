@@ -4,6 +4,34 @@ from review_telegram_approval import sha
 
 TABLES=('items','cards','events','intents')
 
+@__import__('contextlib').contextmanager
+def artifact_lock(target):
+    from pathlib import Path
+    import time
+    target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
+    with open(str(target)+'.lock','a+b') as stream:
+        stream.seek(0,2)
+        if stream.tell()==0:stream.write(b'0');stream.flush()
+        deadline=time.monotonic()+30
+        while True:
+            try:
+                stream.seek(0)
+                if os.name=='nt':
+                    import msvcrt
+                    msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic()>=deadline:raise TimeoutError('Artifact lock timeout')
+                time.sleep(.01)
+        try:yield
+        finally:
+            stream.seek(0)
+            if os.name=='nt':msvcrt.locking(stream.fileno(),msvcrt.LK_UNLCK,1)
+            else:fcntl.flock(stream.fileno(),fcntl.LOCK_UN)
+
 def atomic_write(target,raw):
     from pathlib import Path
     import tempfile
@@ -29,6 +57,8 @@ class HandlerBackup:
         self.capture_source=IncrementalSnapshot(repo,path,secret,scope,version_reads_only=True)
         self.checkpoints=0
     def preserve(self,target,public_key):
+        with artifact_lock(target):return self._preserve_locked(target,public_key)
+    def _preserve_locked(self,target,public_key):
         data=self.capture_source.capture()
         atomic_write(target,json.dumps(encrypt(data,public_key)).encode())
         self.checkpoints+=1
@@ -175,6 +205,7 @@ def restore_empty(repo,data):
         actual=[{'id':key,'payload':json.loads(payload) if payload is not None else None} for key,payload in repo.execute('SELECT id,payload FROM {p}'+table+' ORDER BY id').fetchall()]
         if sha(actual)!=data['manifest'][table]['sha256']:raise ValueError('Restore readback mismatch')
     return True
+
 
 
 
