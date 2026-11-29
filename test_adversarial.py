@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from test_persistent_backup import Connection
-import review_approval_backup as b
+import review_handler_backup as b
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
 
@@ -32,3 +32,4 @@ class Adversarial(unittest.TestCase):
    nonce=os.urandom(12);p.write_bytes(nonce+AESGCM(h._cache_key()).encrypt(nonce,json.dumps(state).encode(),b'scope'))
    new=b.IncrementalSnapshot(h.repo,p,b's','scope');self.assertEqual(new.cache_status,'cold');self.assertEqual(new.capture()['tables'],expected['tables'])
 if __name__=='__main__':unittest.main()
+

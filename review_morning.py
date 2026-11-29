@@ -97,7 +97,8 @@ def main(kind='feedbacks',china_two_hour=False):
     from review_telegram_approval import Approval,Repository,sha
     from review_approval_bridge import SQLSource,DurableBridge
     from review_approval_notice import NewNotice,NewNoticeTransport
-    from review_approval_backup import IncrementalSnapshot,encrypt,HandlerBackup
+    from review_approval_backup import IncrementalSnapshot,encrypt
+    from review_handler_backup import HandlerBackup
     from review_durable_workflow import DurableReviews,generate_and_persist
     from review_queue import _request
     from review_inbox_cache import save_inbox
@@ -121,10 +122,12 @@ def main(kind='feedbacks',china_two_hour=False):
         state=repo.get('events',control) or {'status':'collecting','date':day,'scopes':{},'items':{},'created_at':time.time(),'telegram_confirmed':0}
         if not resume_collection(state,plan,kind):return {'status':'already_complete','telegram_confirmed':state['telegram_confirmed']}
         summary_key=control+':summary'+(':'+state['cycle_slot'] if china_two_hour else '')
-        backup=HandlerBackup(repo,root,os.environ['SUPABASE_URL'],'china-two-hour' if china_two_hour else 'morning',cabinets)
+        backup=HandlerBackup(repo,root,os.environ['SUPABASE_URL'],'china-two-hour' if china_two_hour else 'morning',cabinets) if os.getenv('REVIEW_HANDLER_CACHE_ENABLED')=='1' else None
+        original_backup=IncrementalSnapshot(repo)
         def preserve():
             out=Path(os.environ['RUNNER_TEMP'])/'stock-deploy-proof';out.mkdir(exist_ok=True)
-            backup.preserve(out/'morning-live-supplement.aes.json',OWNER_PUBLIC.encode())
+            if backup:backup.preserve(out/'morning-live-supplement.aes.json',OWNER_PUBLIC.encode())
+            else:(out/'morning-live-supplement.aes.json').write_text(json.dumps(encrypt(original_backup.capture(),OWNER_PUBLIC.encode())))
             seal('reviews-morning',state)
         def save():
             with repo.transaction():repo.put('events',control,state)
@@ -254,6 +257,7 @@ if __name__=='__main__':
         from stock_deploy_support import seal,error
         seal('reviews-morning-error',{'error':error(exc),'private_log':private_log.getvalue()})
         print('Morning reviews failed; protected diagnostic saved.');raise SystemExit(1)
+
 
 
 

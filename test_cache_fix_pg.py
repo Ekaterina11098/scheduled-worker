@@ -4,7 +4,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).parent/'review-approval-preparation'))
 import psycopg
-import review_approval_backup as b
+import review_handler_backup as b
 from review_telegram_approval import Repository
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization

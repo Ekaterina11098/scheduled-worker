@@ -6,7 +6,8 @@ from review_approval_bridge import SQLSource,DurableBridge
 from review_telegram_runtime import TelegramTransport,CanonicalGuard
 from review_telegram_receiver import Receiver
 from review_approval_executor import Executor,WBAdapter
-from review_approval_backup import snapshot,encrypt,HandlerBackup
+from review_approval_backup import snapshot,encrypt
+from review_handler_backup import HandlerBackup
 
 def decrypt_update(raw,key):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -89,9 +90,12 @@ def main():
         approval=Approval(Repository(conn,postgres=True),os.environ['REVIEW_APPROVAL_INGRESS_KEY'],os.environ['REVIEW_APPROVAL_OWNER_ID'],os.environ['TELEGRAM_ALLOWED_CHAT_ID'],os.environ['REVIEW_APPROVAL_BOT_ID'],enabled=True)
         bridge=DurableBridge(approval,SQLSource(conn))
         output=Path(os.environ['RUNNER_TEMP'])/'review-approval-output';output.mkdir(exist_ok=True)
-        backup=HandlerBackup(approval.repo,os.environ['SUPABASE_SECRET_KEY'].encode(),os.environ['SUPABASE_URL'],'approval',('token_1','token_2','token_3'))
+        backup=HandlerBackup(approval.repo,os.environ['SUPABASE_SECRET_KEY'].encode(),os.environ['SUPABASE_URL'],'approval',('token_1','token_2','token_3')) if os.getenv('REVIEW_HANDLER_CACHE_ENABLED')=='1' else None
         def preserve():
-            backup.preserve(output/'approval-supplement.aes.json',os.environ['RECOVERY_PUBLIC_KEY'].encode())
+            if backup:backup.preserve(output/'approval-supplement.aes.json',os.environ['RECOVERY_PUBLIC_KEY'].encode())
+            else:
+                sealed=encrypt(snapshot(approval.repo),os.environ['RECOVERY_PUBLIC_KEY'].encode())
+                target=output/'approval-supplement.aes.json';target.write_text(json.dumps(sealed))
         update=decrypt_update(os.environ['SEALED_UPDATE'],os.environ['REVIEW_APPROVAL_INGRESS_KEY']) if os.getenv('SEALED_UPDATE') else None
         from review_approval_inbox import drain,process_update,PREFIX
         from review_approval_notice import NewNoticeTransport
@@ -121,5 +125,6 @@ if __name__=='__main__':
     except Exception as exc:
         print(json.dumps({'error_type':type(exc).__name__,'completed':False}))
         raise SystemExit(1)
+
 
 

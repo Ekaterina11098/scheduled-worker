@@ -2,7 +2,7 @@ import sys,time,json,tempfile,os,resource,contextlib,io
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).parent/'review-approval-preparation'))
-import psycopg,review_approval_backup as b
+import psycopg,review_handler_backup as b
 from review_telegram_approval import Repository
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
@@ -37,3 +37,4 @@ with contextlib.redirect_stdout(io.StringIO()):
   else:h.preserve(target,pub)
 after=resource.getrusage(resource.RUSAGE_SELF)
 print(json.dumps(dict(phase=phase,checkpoints=8,wall_s=time.perf_counter()-start,cpu_s=time.process_time()-cpu,peak_rss_kib=after.ru_maxrss,response_json_bytes=m.bytes,queries=m.queries,output_blocks=after.ru_oublock-before.ru_oublock,cache_bytes=sum(p.stat().st_size for p in Path('benchmark-cache').rglob('*') if p.is_file()),artifact_bytes=target.stat().st_size)))
+

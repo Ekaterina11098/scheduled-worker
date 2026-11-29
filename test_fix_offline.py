@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 from test_persistent_backup import Connection
-import review_approval_backup as b
+import review_handler_backup as b
 import review_ciphertext_archive as a
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives import serialization
@@ -59,3 +59,4 @@ class Offline(unittest.TestCase):
   body=next(n for n in ast.walk(morning)if isinstance(n,ast.FunctionDef)and n.name=='preserve')
   self.assertIn("seal('reviews-morning', state)",ast.unparse(body))
 if __name__=='__main__':unittest.main()
+
