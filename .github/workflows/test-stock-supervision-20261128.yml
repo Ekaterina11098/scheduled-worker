@@ -1,7 +1,7 @@
 name: Test stock supervision28Nov
 on:
   push:
-    paths: ['.github/workflows/test-stock-supervision-20261128.yml','stock_supervision.py','stock_supervised_entry.py','stock_schedule_watchdog.py','test_stock_supervision_20261128.py']
+    paths: ['.github/workflows/test-stock-supervision-20261128.yml','stock_deploy_support.py','stock_supervision.py','stock_supervised_entry.py','stock_schedule_watchdog.py','test_stock_supervision_20261128.py']
 permissions:
   contents: read
 jobs:
@@ -13,6 +13,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            stock_deploy_support.py
             stock_supervision.py
             stock_supervised_entry.py
             stock_schedule_watchdog.py
