@@ -50,5 +50,22 @@ class RepeatedEvidenceTests(unittest.TestCase):
   self.assertIsNone(out['campaigns'][0]['focus'][0]['action'])
   self.assertEqual(out['campaigns'][0]['focus'][1]['action']['target_minor'],30)
   self.assertEqual(len(out['campaigns'][0]['attention']),1)
+ def test_verified_published_stock_change_is_new_evidence(self):
+  source={'full_growth_inputs':{'published_stock':{'amounts':{'2':35}}}}
+  self.action['growth_evidence']['published_stock']=35
+  self.db.clear()
+  finalize(self.io,self.bundle,source,{})
+  source['full_growth_inputs']['published_stock']['amounts']['2']=34
+  self.action['growth_evidence']['published_stock']=34
+  out=finalize(self.io,self.bundle,source,{})
+  self.assertEqual(out['campaigns'][0]['focus'][0]['action']['target_minor'],30)
+  self.assertFalse(out.get('held_conflicting_decisions'))
+ def test_candidate_stock_cannot_change_without_verified_source_change(self):
+  source={'full_growth_inputs':{'published_stock':{'amounts':{'2':35}}}}
+  self.action['growth_evidence']['published_stock']=35
+  self.db.clear()
+  finalize(self.io,self.bundle,source,{})
+  self.action['growth_evidence']['published_stock']=34
+  with self.assertRaisesRegex(ValueError,'conflicting recommendation'):finalize(self.io,self.bundle,source,{})
 if __name__=='__main__':unittest.main()
 
