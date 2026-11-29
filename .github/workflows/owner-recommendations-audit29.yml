@@ -81,3 +81,5 @@ jobs:
 # Withhold unknown SKU actions, publish independently verified campaign recommendations.
 
 # Audit against the approved containment contract, with reliability and DRR display fixes.
+
+# Empty bot configuration retained; request guard prohibits Telegram calls.
