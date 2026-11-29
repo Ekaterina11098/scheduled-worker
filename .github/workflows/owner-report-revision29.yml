@@ -81,3 +81,5 @@ jobs:
 # Withhold unknown SKU actions, publish independently verified campaign recommendations.
 
 # Verify corrected report edit syntax and current before/after bindings.
+
+# Advertising edit verified; resume budget only after correct fresh-input clock.
