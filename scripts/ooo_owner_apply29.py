@@ -1,6 +1,6 @@
 """One owner-approved OOO package, private receipts, no Telegram/model credentials."""
 import copy,datetime,hashlib,json,os,time,requests
-from ooo_report_executor import DB as BaseDB,Executor,Stop,Deferred,project,validate,stamp,verify_budgets
+from ooo_report_executor import DB as BaseDB,Executor,Stop,Deferred,project,validate,stamp,verify_budgets,valid_deposit_receipt
 from ooo_composition_review import observe
 TASK='ooo_agent:owner_apply:2026-11-29:v1'
 def digest(v):return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(',',':')).encode()).hexdigest()
@@ -28,6 +28,37 @@ def funding_readback_matches(state,value,ids):
 def can_reconcile_funding(state):
  return state.get('safe_error')=='Accepted funding requires reconciliation; never repeat'and state.get('composition_verified_at')and all(state.get('steps',{}).get('deposit_'+str(cid)+'_1200',{}).get('status')=='accepted'for cid in(40385586,42139012))and all(v.get('status')=='accepted'for v in state.get('steps',{}).values())
 
+def available_wallet(wallet,steps):
+ reserved={0:0,1:0}
+ for v in steps.values():
+  if v.get('path')!='/adv/v1/budget/deposit':continue
+  if v.get('status')in('submitting','uncertain'):raise Stop('Funding outcome uncertain; no additional transfer')
+  if v.get('status')=='accepted':
+   source=v['body']['type'];reserved[source]+=v['body']['sum']
+ return {0:wallet.get('balance',0)-reserved[0],1:wallet.get('net',0)-reserved[1]}
+class ExactExecutor(Executor):
+ def fund(self,s,save,t,step):
+  old=s.get('steps',{}).get(step)
+  if old and old.get('status')=='accepted':return
+  amount=t['amount_kgs'];cid=t['cid'];constraint=self.db.get('ooo_agent:sol_dialog:v1:funding_constraints')or{}
+  if amount!=1200 or constraint.get('currency')!='KGS'or amount<constraint.get('min_topup_kgs',0):raise Stop('Exact approved funding/minimum differs')
+  before=next((v for v in s['budgets_before']['adverts']if v['advertId']==cid),{})
+  if before.get('currency')!='KGS'or before.get('total')!=0:raise Stop('Verified pre-funding budget missing')
+  snapshot=self.db.get(TASK+':funding_wallet_snapshot')or{}
+  at=snapshot.get('observed_at');age=time.time()-datetime.datetime.fromisoformat(at).timestamp()if at else 999999
+  if not(0<=age<=1800):
+   wallet=self.call(s,save,'GET','/adv/v1/balance')
+   snapshot={'status':'verified_read','observed_at':stamp(),'wallet':wallet,'basis':'Fresh WB wallet; accepted transfers conservatively reserved'}
+   self.db.put(TASK+':funding_wallet_snapshot',snapshot)
+  wallet=snapshot['wallet']
+  if wallet.get('currency')!='KGS':raise Stop('Funding wallet currency differs')
+  remaining=available_wallet(wallet,s['steps']);source=0 if remaining[0]>=amount else 1 if remaining[1]>=amount else None
+  if source is None:raise Stop('Insufficient confirmed wallet after reserved transfers')
+  s.setdefault('funding_before_by_campaign',{})[str(cid)]=before
+  s['funding_wallet_snapshot']=snapshot;s['funding_available_after_reservations']=remaining;save()
+  receipt=self.call(s,save,'POST','/adv/v1/budget/deposit',{'sum':amount,'type':source,'return':True},params={'id':cid},step=step)
+  if not valid_deposit_receipt(receipt):raise Stop('Accepted deposit receipt requires reconciliation; never repeat')
+
 def run():
  db=DB();auth=db.get(TASK+':authorization')or{}
  if auth.get('status')!='approved'or auth.get('cabinet')!='token_1'or auth.get('currency')!='KGS'or auth.get('telegram_allowed')is not False:raise Stop('Exact private authorization required')
@@ -48,7 +79,7 @@ def run():
   path=url.removeprefix('https://advert-api.wildberries.ru');scope(auth,s,method,path,kw.get('json'),kw.get('params'))
   if method=='PATCH'or path in('/adv/v0/start','/adv/v1/budget/deposit'):guard()
   return requests.request(method,url,**kw)
- ex=Executor(db=db,token=os.environ['WB_TOKEN_1'],request=request);ex.identity();deadline=time.time()+130*60
+ ex=ExactExecutor(db=db,token=os.environ['WB_TOKEN_1'],request=request);ex.identity();deadline=time.time()+130*60
  while time.time()<deadline:
   try:
    if not s.get('before'):
