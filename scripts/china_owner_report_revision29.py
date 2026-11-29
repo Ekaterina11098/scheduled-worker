@@ -128,6 +128,7 @@ if saved is None:
  adds=addition_actions(s,raises);assert len(adds)==5
  for a in adds:a['growth_evidence']['manual_reconsideration_ref']='china_agent:owner_addition_proposals29:v1'
  # Budgets use fresh balances and the standard completed-day reserve/economics.
+ s['observed_at']=stamp()
  bundle=build(s);bundle.update(target_drr_pct=8.0,source_observed_at=datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК'))
  for cp in bundle['campaigns']:
   cp.update(focus=[],attention=[])
@@ -155,6 +156,37 @@ if saved is None:
   files.append(dict(kind=f['kind'],family=f['family'],plan_id=p['plan_id'],plan_sha256=p['plan_sha256'],action_count=len(p['items']),png_sha256=hashlib.sha256(f['bytes']).hexdigest(),b64=base64.b64encode(f['bytes']).decode(),message_id=1179 if f['family']=='drr'else 1180))
  saved=dict(status='frozen',day=DAY,bundle=bundle,files=files,fresh_price_check=prices['observed_at'],fresh_budget_check=now,wb_writes=0)
  assert io.create(ART,saved)
+
+# Recover only the not-yet-edited budget page if the preflight clock preceded fresh inputs.
+if saved is not None and any(f['family']=='budgets'and f['action_count']==0 for f in saved['files']):
+ existing_journal=io.get(ROOT+':delivery')or{}
+ assert not any(p['family']=='budgets'for p in existing_journal.get('parts',[]))
+ s=copy.deepcopy(io.get('china_agent:advertising_source:'+DAY+':v2'))
+ bundle=copy.deepcopy(saved['bundle'])
+ states=http(io,'/api/advert/v2/adverts?ids='+','.join(map(str,s['ids'])))['adverts'];bycid={p['id']:p for p in states}
+ cash=http(io,'/api/advert/v2/budget','POST',dict(advertIds=[p['id']for p in states if p['status']in(9,11)]));cashby={r['advertId']:r for r in cash['adverts']}
+ for batch in s['batches'].values():
+  batch['campaigns']['adverts']=[bycid[p['id']]for p in batch['campaigns']['adverts']]
+  batch['budgets']=cash
+ for cp in bundle['campaigns']:
+  for member in cp.get('budget_members',[]):
+   e=member.get('economics')or{}
+   if e.get('price_observed_at')and e.get('stock_observed_at'):s['economics']['rows'][str(member['nm'])]=e
+ s.update(observed_at=stamp(),budget_balance_observed_at_iso=stamp())
+ fresh=owner_policy(io,build(s));freshby={p['id']:p for p in fresh['campaigns']}
+ for cp in bundle['campaigns']:
+  new=freshby[cp['id']]
+  for key,value in new.items():
+   if key.startswith('budget_')or key in('balance','coverage','forecast','status','owner_budget_refused'):cp[key]=copy.deepcopy(value)
+ bundle['source_observed_at']=datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК')
+ pages=[p for p in render(bundle)if p['family']=='budgets'];assert len(pages)==1
+ f=pages[0];assert f['actions'],'Budget review still has no ready action; inspect evidence before publication'
+ freeze_contracts(io,pages);p=plan(io,DAY,f,1,slot='owner-audit-r2')
+ newfile=dict(kind=f['kind'],family='budgets',plan_id=p['plan_id'],plan_sha256=p['plan_sha256'],action_count=len(p['items']),png_sha256=hashlib.sha256(f['bytes']).hexdigest(),b64=base64.b64encode(f['bytes']).decode(),message_id=1180)
+ if io.get(ROOT+':pre-budget-clock-fix')is None:io.create(ROOT+':pre-budget-clock-fix',saved)
+ saved=dict(saved,bundle=bundle,files=[x if x['family']!='budgets'else newfile for x in saved['files']],fresh_budget_check=s['budget_balance_observed_at_iso'])
+ io.put(ART,saved)
+
 # Replacement is reviewed and frozen; retire old plans without erasing their audit.
 for pid in('daily-2026-11-29-drr-0','daily-2026-11-29-budgets-1'):
  p=io.get(PLAN+pid)
@@ -166,6 +198,7 @@ journal=io.get(ROOT+':delivery')or dict(status='ready',day=DAY,parts=[],wb_write
 save(ROOT+':delivery',journal)
 for f in saved['files']:
  part=next((p for p in journal['parts']if p['family']==f['family']),None)
+ if part and part.get('status')=='sent'and part.get('binding_verified'):continue
  if part and part['status']in('sending','uncertain'):raise ValueError('Uncertain edit; no blind repeat')
  if not part:
   part=dict(family=f['family'],message_id=f['message_id'],status='ready');journal['parts'].append(part)
