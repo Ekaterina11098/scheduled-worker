@@ -97,7 +97,7 @@ def main(kind='feedbacks',china_two_hour=False):
     from review_telegram_approval import Approval,Repository,sha
     from review_approval_bridge import SQLSource,DurableBridge
     from review_approval_notice import NewNotice,NewNoticeTransport
-    from review_approval_backup import snapshot,encrypt
+    from review_approval_backup import IncrementalSnapshot,encrypt
     from review_durable_workflow import DurableReviews,generate_and_persist
     from review_queue import _request
     from review_inbox_cache import save_inbox
@@ -121,9 +121,10 @@ def main(kind='feedbacks',china_two_hour=False):
         state=repo.get('events',control) or {'status':'collecting','date':day,'scopes':{},'items':{},'created_at':time.time(),'telegram_confirmed':0}
         if not resume_collection(state,plan,kind):return {'status':'already_complete','telegram_confirmed':state['telegram_confirmed']}
         summary_key=control+':summary'+(':'+state['cycle_slot'] if china_two_hour else '')
+        backup=IncrementalSnapshot(repo)
         def preserve():
             out=Path(os.environ['RUNNER_TEMP'])/'stock-deploy-proof';out.mkdir(exist_ok=True)
-            (out/'morning-live-supplement.aes.json').write_text(json.dumps(encrypt(snapshot(repo),OWNER_PUBLIC.encode())))
+            (out/'morning-live-supplement.aes.json').write_text(json.dumps(encrypt(backup.capture(),OWNER_PUBLIC.encode())))
             seal('reviews-morning',state)
         def save():
             with repo.transaction():repo.put('events',control,state)
