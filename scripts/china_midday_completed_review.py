@@ -62,6 +62,11 @@ def merge_completed(bundle,review,source_ref):
    if not ready:campaign['addition_review_notes'].append(row['article']+': кандидат на добавление; требуется отдельный точный план.')
 
  out['economic_review_complete']=review.get('economic_review_complete')is True
+ out['economic_review_blockers']=copy.deepcopy(review.get('economic_review_blockers',[]))
+ out['ready_actions_validated']=review.get('ready_actions_validated')is True
+ # Preserve blocked SKU identities for the final frozen-artifact validation.
+ for cp in out['campaigns']:
+  cp['focus']=copy.deepcopy((closed.get(cp['id'])or{}).get('focus',[]))
  out['target_drr_pct']=review.get('target_drr_pct',5)
  out['recommendation_basis']='completed_days_with_fresh_economics_and_current_state'
  return out
@@ -115,7 +120,31 @@ def completed_campaign_stats(io,campaigns,saved_stats,period_from,period_to,pend
  return result
 
 def validate_recommendation_readiness(review):
- if not review.get('economic_review_complete'):raise ValueError('Incomplete economic review; full validation required before delivery')
+ if review.get('economic_review_complete')is True:return review
+ # Incomplete SKU models remain incomplete. Only separately validated actions
+ # may be delivered, and no action/funding may reference a blocked SKU/campaign.
+ audit=review.get('midday_review')or{}
+ blockers=review.get('economic_review_blockers')or[]
+ if (audit.get('backend')!='owner_selected_full_checks_no_model'
+     or audit.get('validation_revision')!='ready_candidates_v2'
+     or audit.get('full_catalogue_checked')is not True
+     or audit.get('economics_checked')is not True or not audit.get('source_ref')
+     or not blockers):raise ValueError('Incomplete economic review; full validation required before delivery')
+ expected={(b.get('campaign_id'),b.get('article'),b.get('blocker'))for b in blockers}
+ actual={(c['id'],r.get('article'),r.get('data_blocker'))for c in review['campaigns']for r in c.get('focus',[])if r.get('data_blocker')}
+ if expected!=actual:raise ValueError('Economic blocker audit mismatch')
+ blocked={(cid,article)for cid,article,_ in expected};campaigns={cid for cid,_ in blocked}
+ for cp in review['campaigns']:
+  if cp['id']in campaigns and (cp.get('budget_action')or cp.get('financial_action')):
+   raise ValueError('Unverified campaign funding/action survived')
+  for row in cp.get('focus',[])+cp.get('attention',[]):
+   if row.get('action')and((cp['id'],row.get('article'))in blocked or row.get('data_blocker')or row.get('pending_first_day')or row.get('already_excluded')):
+    raise ValueError('Unverified SKU action survived')
+ for section in review.get('recommendation_directions',{}).values():
+  for row in section.get('rows',[]):
+   if row.get('action')and((row.get('campaign_id'),row.get('article'))in blocked or row.get('ready')is not True):
+    raise ValueError('Unverified directional action survived')
+ review['ready_actions_validated']=True
  return review
 
 def attach(io,bundle,day):
@@ -228,6 +257,7 @@ def attach(io,bundle,day):
  review['decision_conflict_policy']='withhold_unconfirmed_sku'
  review=finalize(io,review,source,minima)
  review=financial_review(io,review,source,minima)
+ if no_model_enabled(io):review=no_model_review(review,source)
  review=validate_recommendation_readiness(review)
  key='china_agent:advertising_midday_completed:'+day+':v1'
  from china_codex_reports import compact_source
