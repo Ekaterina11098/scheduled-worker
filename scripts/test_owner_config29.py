@@ -13,7 +13,8 @@ class Overlay(unittest.TestCase):
   now=datetime.datetime.fromisoformat('2026-11-29T10:00:05+00:00').timestamp()
   out=confirmed_status_overlay(state,1,meta,now);self.assertEqual(out['configuration']['status'],9);self.assertEqual(out['configuration']['nm_settings'],[{'nm_id':11}]);self.assertEqual(state['composition_after']['1']['status'],11)
   self.assertIsNone(confirmed_status_overlay(state,1,dict(meta,changeTime='2026-11-29T10:01:00+00:00'),now+60))
-  state.pop('composition_verified_at');self.assertIsNone(confirmed_status_overlay(state,1,meta,now))
+  state['status']='attention';self.assertIsNone(confirmed_status_overlay(state,1,meta,now))
+  state['status']='waiting_shared_quota';state.pop('composition_verified_at');self.assertIsNone(confirmed_status_overlay(state,1,meta,now))
  def test_pending_owner_readback_prevents_duplicate_request(self):
   state=self.state();state.pop('composition_verified_at');key='ooo_agent:owner_apply:example:execution';db=DB({ROOT+'pending_owner_execution':{'execution_key':key,'until':1000},key:state})
   with self.assertRaisesRegex(RuntimeError,'no competing'):resolve(db,[1],{'1':{'status':11}},lambda ids:self.fail('No duplicate WB request'),now=500)

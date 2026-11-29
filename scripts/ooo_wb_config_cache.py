@@ -35,7 +35,7 @@ def owner_readback(db,now):
 def confirmed_status_overlay(state,cid,meta,now):
  # Memberships and bids were independently read back. Only the accepted start is
  # overlaid, and only when WB's latest change marker is inside that exact request.
- if not state.get('composition_verified_at')or not state.get('funding_verified_at')or not meta:return None
+ if state.get('status')not in('preflight','waiting_shared_quota','verified')or not state.get('composition_verified_at')or not state.get('funding_verified_at')or not meta:return None
  step=state.get('steps',{}).get('resume_'+str(cid),{})
  cfg=state.get('composition_after',{}).get(str(cid))
  changed=seconds(meta.get('changeTime'));submitted=seconds(step.get('submitted_at'));accepted=seconds(step.get('accepted_at'));verified=seconds(state.get('composition_verified_at'))
