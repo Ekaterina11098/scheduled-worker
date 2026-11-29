@@ -25,6 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            stock_deploy_support.py
+            stock_supervision.py
+            test_stock_database_deadline.py
+            .github/workflows/stock-daily-1630-prepared.yml
+          sparse-checkout-cone-mode: false
       - name: Read current production source pin
         id: source
         run: |
@@ -42,6 +48,14 @@ jobs:
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
           path: private-source
+          sparse-checkout: |
+            stock_operation_store.py
+            stock_card_evidence.py
+            stock_reduction_credit.py
+            stock_execution_fence.py
+            stock_cabinet_policy.py
+            stock_belt_common_pool.py
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
