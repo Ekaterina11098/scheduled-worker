@@ -66,3 +66,5 @@ jobs:
 # Verify resource metrics after restart and prefix index repair.
 
 # Use refreshed20s samples and CPU mode breakdown.
+
+# Verify memory after cost-neutral Micro upgrade.
