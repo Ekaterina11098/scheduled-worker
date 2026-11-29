@@ -105,3 +105,5 @@ jobs:
 # Preserve no-write rejection invariant; only entrypoint records private diagnosis.
 
 # Failed SKU consistency checks withhold that action; unrelated verified rows can still be reported.
+
+# Verified published-stock counters are economic inputs, not timestamp-only refreshes.
