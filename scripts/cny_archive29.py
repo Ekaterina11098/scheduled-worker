@@ -90,7 +90,7 @@ def export(store,key):
   if part['name']!=ARCHIVE+'/part-'+str(index).zfill(5)+'.aes':raise ValueError('Resume sequence gap')
   blob=store.get(part['name'])
   if sha(blob)!=part['sha256']:raise ValueError('Resume object checksum')
-  plain=decrypt(blob,key,part['name']);raws=plain.decode().split('\\n')
+  plain=decrypt(blob,key,part['name']);raws=plain.decode().split('\n')
   if raws[-1]!='' or len(raws)-1!=len(part['rows']):raise ValueError('Resume chunk composition')
   for raw,meta in zip(raws[:-1],part['rows']):
    value=validate_record(raw,meta['sha256'])
@@ -130,7 +130,7 @@ def restore_test(store,key,manifest):
    if sha(blob)!=part['sha256']:raise ValueError('Downloaded object checksum')
    plain=decrypt(blob,key,part['name'])
    if sha(plain)!=part['plain_sha256']:raise ValueError('Restored chunk checksum')
-   raws=plain.decode().split('\\n')
+   raws=plain.decode().split('\n')
    if raws[-1]!='':raise ValueError('Chunk delimiter')
    raws=raws[:-1]
    if len(raws)!=len(part['rows']):raise ValueError('Restored chunk count')
