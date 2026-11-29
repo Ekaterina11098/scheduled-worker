@@ -193,6 +193,12 @@ def finalize(io,bundle,source,minima):
     old=ledger.get(key)
     if old and old.get('facts_sha256')==hh:
      if comparable_action(old.get('action'))!=comparable_action(row['action']):
+      if out.get('decision_conflict_policy')=='withhold_unconfirmed_sku':
+       out.setdefault('held_conflicting_decisions',[]).append(dict(old=copy.deepcopy(old),candidate=copy.deepcopy(row),reason='same_facts_different_action'))
+       r.update(action=None,decision='Сохранить текущие условия; новое действие пока не подтверждено.',reason='Расхождение рекомендаций требует сверки, исполнение заблокировано.',decision_conflict=True)
+       row.update(action=None,decision=r['decision'],reason=r['reason'],decision_conflict=True)
+       rows.append(row)
+       continue
       error=ValueError('Same verified facts produced conflicting recommendation: '+key)
       error.decision_conflict=dict(status='blocked',old=old,candidate=row,facts=facts,wb_writes=0)
       raise error
@@ -211,6 +217,7 @@ def finalize(io,bundle,source,minima):
  if io is not None and ledger!=prior:
   if prior:io.put(ledger_key,ledger)
   else:io.create(ledger_key,ledger)
+ out=apply_owner_unchanged(attach(out,source))
  out['decision_contract']=dict(revision=REVISION,rows=rows,deterministic=True,model_calls=0,wb_writes=0)
  if out.get('sales_growth_review'):
   from china_sales_growth_review import attach as sales_review
