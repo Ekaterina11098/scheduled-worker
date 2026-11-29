@@ -88,7 +88,7 @@ class BoundedConnection:
     def cursor(self,*args,**kwargs):
         return BoundedCursor(self.deadline.call(self.raw.cursor,*args,**kwargs),self.deadline)
     def execute(self,*args,**kwargs):
-        return self.cursor().execute(*args,**kwargs)
+        return BoundedCursor(self.deadline.call(self.raw.execute,*args,**kwargs),self.deadline)
     def __enter__(self):
         self.deadline.call(self.raw.__enter__); return self
     def __exit__(self,*args):
