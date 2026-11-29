@@ -16,6 +16,40 @@ os.environ.setdefault('RUNNER_TEMP',_TMP.name)
 import stock_deploy_support as support
 
 class DatabaseDeadlineTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec('psycopg'),'real driver installed in cloud CI')
+    def test_real_libpq_blackhole_is_interrupted_by_process_deadline(self):
+        # A pooler can accept TCP bytes but never answer SQL; server SQL timeout
+        # and TCP keepalives alone cannot bound that case.
+        code='''
+import os,socket,struct,threading
+import stock_deploy_support as s
+listener=socket.socket();listener.bind(('127.0.0.1',0));listener.listen()
+def server():
+ c,_=listener.accept()
+ def exact(n):
+  value=b''
+  while len(value)<n:value+=c.recv(n-len(value))
+  return value
+ length=struct.unpack('!I',exact(4))[0];exact(length-4)
+ def frame(kind,data):return kind+struct.pack('!I',len(data)+4)+data
+ response=frame(b'R',struct.pack('!I',0))
+ for key,value in ((b'server_version',b'17.6'),(b'client_encoding',b'UTF8'),(b'standard_conforming_strings',b'on')):
+  response+=frame(b'S',key+b'\\x00'+value+b'\\x00')
+ response+=frame(b'K',struct.pack('!II',123,456))+frame(b'Z',b'I')
+ c.sendall(response)
+ if c.recv(8192):os.write(1,b'sql_received\\n')
+ threading.Event().wait()
+threading.Thread(target=server,daemon=True).start()
+s._DATABASE_DEADLINE=s.DatabaseDeadline(seconds=.3)
+c=s.bounded_connect(host='127.0.0.1',port=listener.getsockname()[1],dbname='offline',user='offline',sslmode='disable',connect_timeout=2)
+c.execute('select 1')
+'''
+        result=subprocess.run([sys.executable,'-c',code],cwd=Path(support.__file__).parent,
+                              capture_output=True,text=True,timeout=8)
+        self.assertEqual(result.returncode,75,result.stderr)
+        self.assertIn('sql_received',result.stdout)
+        self.assertIn('deadline_exceeded',result.stderr)
+
     def test_startup_destination_lookup_uses_the_same_database_deadline(self):
         # The pre-journal destination lookup must not hang before runtime_db.
         from unittest.mock import MagicMock
