@@ -83,3 +83,5 @@ jobs:
 # Verify corrected report edit syntax and current before/after bindings.
 
 # Advertising edit verified; resume budget only after correct fresh-input clock.
+
+# Preserve exact fresh budget model diagnostics before the remaining edit.
