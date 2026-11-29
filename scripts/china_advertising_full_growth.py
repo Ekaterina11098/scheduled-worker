@@ -45,9 +45,10 @@ def collect(io,s,day):
   def catalog(self):return [(str(r['nmID']),r['vendorCode'])for r in s['catalogue']['rows']]
  economic_policy=io.get('china_agent:new_ad_economics_policy:v1')or{}
  import hashlib
- economic_signature=hashlib.sha256(json.dumps(dict(policy=economic_policy,model_revision='approved-planned-payment-reserve-v1'),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+ economic_signature=hashlib.sha256(json.dumps(dict(policy=economic_policy,model_revision='verified-stock-currency-v2'),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
  if v.get('economic_policy_signature')!=economic_signature:
   v.pop('economics',None);v.pop('held_evidence',None)
+  if not (v.get('stock')or{}).get('cost_currency'):v.pop('stock',None)
   v['economic_policy_signature']=economic_signature
  policy=io.get('china_agent:advertising_format:v2')or{}
  excluded=set(policy.get('growth_excluded_nm_ids',[1473245494,1473245510,1473244000]))
