@@ -1,0 +1,85 @@
+name: Owner approved China budget and campaign actions 28Nov
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-additions-quotes29.yml]
+permissions: {contents: read, actions: read}
+concurrency:
+  group: china-owner-additions-quotes29
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[owner-quotes29] Verify five reentry proposals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - run: PYTHONPATH=scripts python -m unittest discover -s scripts -p 'test_china_advertising_*.py'
+      - name: Recover morning reports without WB writes
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: PYTHONPATH=scripts:source python scripts/china_owner_additions_quotes29.py
+
+
+
+
+
+
+# Initialize missing checkpoint before readback.
+
+# Recheck after zero-write minimum quote rejection.
+
+# Database restarted and cache prefix index verified; resume same daily identity.
+
+# Resume with bounded execution history projection, retain every old raw journal.
+
+# Root metadata memoization now verified at 0.28s; schema reload requested.
+
+# Confirmed history limit25 timeout, limit5 HTTP200; use small adaptive pages.
+
+# Scoped RPC statement timeout45s, five-row reads, no global timeout increase.
+
+# Resume after verified cost-neutral Nano to Micro upgrade; include currency regression tests.
+
+# Preserve seller-discount evidence in compact execution readback.
+
+# Withhold unknown SKU actions, publish independently verified campaign recommendations.
+
+# Audit against the approved containment contract, with reliability and DRR display fixes.
+
+# Empty bot configuration retained; request guard prohibits Telegram calls.
