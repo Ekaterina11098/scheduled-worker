@@ -225,6 +225,7 @@ def attach(io,bundle,day):
  review=sales_review(review)
  from china_campaign_financial_review import apply as financial_review
  from china_advertising_decision_contract import finalize
+ review['decision_conflict_policy']='withhold_unconfirmed_sku'
  review=finalize(io,review,source,minima)
  review=financial_review(io,review,source,minima)
  review=validate_recommendation_readiness(review)
