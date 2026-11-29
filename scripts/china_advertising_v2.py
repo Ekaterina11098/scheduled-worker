@@ -58,6 +58,17 @@ def compact_execution_records(records):
   out.append(value)
  return out
 
+def read_execution_history(io,since,page_size=25,max_pages=80):
+ """Page the same full execution scope, projecting report fields inside the database."""
+ if type(page_size)is not int or not 1<=page_size<=100 or type(max_pages)is not int or not 1<=max_pages<=2000//page_size:raise ValueError('Invalid execution pagination')
+ records=[]
+ for page_index in range(max_pages):
+  page=io.db('rpc/china_advertising_execution_history_v1','POST',dict(p_since=since,p_offset=page_index*page_size,p_limit=page_size))
+  if not isinstance(page,list)or any(not isinstance(r,dict)or set(r)!={'cache_key','payload'}for r in page):raise ValueError('Execution history page malformed')
+  records.extend(page)
+  if len(page)<page_size:return records
+ raise ValueError('Execution history exceeds safe pagination bound')
+
 def read_price_experience(io,page_size=300,max_pages=100):
  """Load complete ordered price history; a page limit is not a total-history limit."""
  query='telegram_api_cache?cache_key=like.china_agent:experience:v1:*&payload->action->>kind=eq.price_change&select=action:payload->action,started_at:payload->>started_at&order=cache_key.asc&limit='+str(page_size)
@@ -212,13 +223,7 @@ def collect(io,day,current=False):
  s['catalogue']=cat
  if 'executions' not in s:
   since=(date.fromisoformat(day)-timedelta(days=14)).isoformat()
-  query='telegram_api_cache?or=(cache_key.like.china_agent:ad_rule_execution:*,cache_key.like.china_agent:loss_ad_execution:*,cache_key.like.china_agent:codex_*:execution,cache_key.like.china_agent:owner_*:execution,cache_key.like.china_agent:price_execution:v1:*,cache_key.like.china_agent:new_ad_execution:*,cache_key.like.china_agent:hourly_cloud:execution:*,cache_key.like.china_agent:daily_ad_execution:v2:*,cache_key.like.china_agent:advertising_dialog_execution:v1:*,cache_key.like.china_agent:bid_resume:*)&updated_at=gte.'+since+'&select=cache_key,payload&order=cache_key.asc&limit=100'
-  query=query.replace('or=(', 'or=(cache_key.like.china_agent:*:execution,',1)
-  s['executions']=[]
-  for offset in range(0,2000,100):
-   page=io.db(query+'&offset='+str(offset));s['executions']+=page
-   if len(page)<100:break
-  else:raise ValueError('Execution history exceeds safe pagination bound')
+  s['executions']=read_execution_history(io,since)
   s['executions']=compact_execution_records(s['executions']);save(io,key,s)
  else:
   compacted=compact_execution_records(s['executions'])
