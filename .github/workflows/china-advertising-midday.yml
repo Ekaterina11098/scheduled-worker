@@ -97,3 +97,5 @@ jobs:
 # Reuse complete unchanged historical source without redundant large update.
 
 # Owner29Nov: verify fresh standard delivery after database repair; preserve all receipts.
+
+# Record exact proposal conflict while preserving the existing canonical ledger.
