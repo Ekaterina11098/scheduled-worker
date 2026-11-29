@@ -67,3 +67,5 @@ jobs:
 # Database restarted and cache prefix index verified; resume same daily identity.
 
 # Resume with bounded execution history projection, retain every old raw journal.
+
+# Root metadata memoization now verified at 0.28s; schema reload requested.
