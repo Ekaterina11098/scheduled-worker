@@ -55,7 +55,7 @@ def resolve(db,ids,current,fetch,now=None):
    overlay=confirmed_status_overlay(owner,cid,current.get(str(cid)),now)
    if overlay and reusable(overlay,current.get(str(cid)),now):put(db,ROOT+str(cid),overlay);out[str(cid)]=copy.deepcopy(overlay['configuration'])
    else:missing.append(cid)
- if owner.get('status')in('preflight','waiting_shared_quota')and not owner.get('composition_verified_at')and any(str(cid)in owner.get('members',{})for cid in missing):
+ if owner.get('status')in('preflight','waiting_shared_quota')and any(str(cid)in owner.get('members',{})for cid in missing):
   raise RuntimeError('Owner composition readback pending; no competing configuration request')
  for start in range(0,len(missing),50):
   batch=missing[start:start+50];rows=fetch(batch)
