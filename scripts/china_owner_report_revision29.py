@@ -180,12 +180,14 @@ if saved is not None and any(f['family']=='budgets'and f['action_count']==0 for 
    if key.startswith('budget_')or key in('balance','coverage','forecast','status','owner_budget_refused'):cp[key]=copy.deepcopy(value)
  bundle['source_observed_at']=datetime.now(ZoneInfo('Europe/Moscow')).strftime('%d.%m.%Y %H:%M МСК')
  save(ROOT+':budget-diagnostics',dict(status='assessed',observed_at=stamp(),budget_observed_at=fresh.get('budget_observed_at'),source_observed_at=s['observed_at'],campaigns=[{k:p.get(k)for k in('id','balance','budget_audit_state','budget_action','budget_short_note','campaign_budget_economics')}for p in fresh['campaigns']if p['status']==9],wb_writes=0))
- pages=[p for p in render(bundle)if p['family']=='budgets'];assert len(pages)==1
+ budget_bundle=copy.deepcopy(fresh)
+ budget_bundle.update(target_drr_pct=8.0,source_observed_at=bundle['source_observed_at'],economic_review_complete=False)
+ pages=[p for p in render(budget_bundle)if p['family']=='budgets'];assert len(pages)==1
  f=pages[0];assert f['actions'],'Budget review still has no ready action; inspect evidence before publication'
  freeze_contracts(io,pages);p=plan(io,DAY,f,1,slot='owner-audit-r2')
  newfile=dict(kind=f['kind'],family='budgets',plan_id=p['plan_id'],plan_sha256=p['plan_sha256'],action_count=len(p['items']),png_sha256=hashlib.sha256(f['bytes']).hexdigest(),b64=base64.b64encode(f['bytes']).decode(),message_id=1180)
  if io.get(ROOT+':pre-budget-clock-fix')is None:io.create(ROOT+':pre-budget-clock-fix',saved)
- saved=dict(saved,bundle=bundle,files=[x if x['family']!='budgets'else newfile for x in saved['files']],fresh_budget_check=s['budget_balance_observed_at_iso'])
+ saved=dict(saved,bundle=bundle,budget_bundle=budget_bundle,files=[x if x['family']!='budgets'else newfile for x in saved['files']],fresh_budget_check=s['budget_balance_observed_at_iso'])
  io.put(ART,saved)
 
 # Replacement is reviewed and frozen; retire old plans without erasing their audit.
