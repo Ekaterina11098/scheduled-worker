@@ -1,4 +1,4 @@
-name: Safely archive frozen CNY migration journals 29Nov
+name: Resume safely archived frozen CNY migration journals 29Nov
 on:
   push:
     branches: [main]
