@@ -121,6 +121,7 @@ c.execute('select 1')
         class Raw:
             info=SimpleNamespace(transaction_status=SimpleNamespace(name='IDLE'))
             def cursor(self):return Cursor()
+            def execute(self,*args):return Cursor().execute(*args)
             def commit(self):pass
             def rollback(self):pass
             def close(self):pass
