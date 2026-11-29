@@ -75,3 +75,5 @@ jobs:
 # Scoped RPC statement timeout45s, five-row reads, no global timeout increase.
 
 # Resume after verified cost-neutral Nano to Micro upgrade; include currency regression tests.
+
+# Preserve seller-discount evidence in compact execution readback.
