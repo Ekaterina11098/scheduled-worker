@@ -1,5 +1,5 @@
 import unittest
-from china_advertising_v2 import read_execution_history,compact_execution_records
+from china_advertising_v2 import read_execution_history,compact_execution_records,history
 class IO:
  def __init__(self,rows):self.rows=rows;self.calls=[]
  def db(self,path,method,body):
@@ -25,6 +25,14 @@ class ExecutionProjection29Tests(unittest.TestCase):
     return super().db(path,method,body)
   io=ShrinkingIO(rows);self.assertEqual(read_execution_history(io,'2026-11-15'),rows)
   self.assertEqual([c['p_offset']for c in io.calls],[0,2,4,6,8])
+ def test_price_card_compaction_preserves_detected_price_change(self):
+  before={'nmID':42,'vendorCode':'42-test','currencyIsoCode4217':'CNY','sizes':[{'sizeID':1,'price':100,'discountedPrice':50}],'photos':['large-unused-content']}
+  after=dict(before,sizes=[{'sizeID':1,'price':98,'discountedPrice':49}])
+  raw=[{'status':'verified','verified_at':'2026-11-28T12:00:00+00:00','before':before,'after':after}]
+  slim=compact_execution_records(raw)
+  self.assertNotIn('photos',slim[0]['before'])
+  self.assertEqual(history(raw),history(slim))
+  self.assertTrue(history(slim))
  def test_malformed_page_rejected(self):
   io=IO([{'payload':{}}])
   with self.assertRaisesRegex(ValueError,'malformed'):read_execution_history(io,'2026-11-15')
