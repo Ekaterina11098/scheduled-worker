@@ -64,3 +64,5 @@ jobs:
 # Recheck after zero-write minimum quote rejection.
 
 # Verify resource metrics after restart and prefix index repair.
+
+# Use refreshed20s samples and CPU mode breakdown.
