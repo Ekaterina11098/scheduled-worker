@@ -103,3 +103,5 @@ jobs:
 # Save the verified old/new comparison at the conflict boundary for semantic diagnosis.
 
 # Preserve no-write rejection invariant; only entrypoint records private diagnosis.
+
+# Failed SKU consistency checks withhold that action; unrelated verified rows can still be reported.
