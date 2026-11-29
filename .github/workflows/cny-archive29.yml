@@ -28,6 +28,8 @@ jobs:
         run: pip install requests==2.32.5 cryptography==46.0.3
       - name: Verify encryption, exact restore, corruption and replay guards
         run: PYTHONPATH=scripts python -m unittest discover -s scripts -p 'test_cny_archive29.py' -v
+      - name: Verify normal FBS cache and worker regression tests
+        run: PYTHONPATH=scripts python -m unittest discover -s scripts -p 'test_fbs*.py'
       - name: Archive, independently restore, then prune exact verified payloads
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
