@@ -13,7 +13,7 @@ for file in ['china-advertising-daily.yml','china-price-morning.yml','china-pric
    q=requests.get(root+'/actions/runs/'+str(run['id'])+'/jobs',headers=h,timeout=30)
    run['jobs']=[{'id':j['id'],'name':j['name'],'conclusion':j['conclusion'],'steps':[{'name':s['name'],'conclusion':s['conclusion']}for s in j.get('steps',[])]}for j in q.json().get('jobs',[])]
  out[file]=x
-key='china_agent:owner_all28:v1:report_diagnostic'
+key='china_agent:owner_reports29:v1:report_diagnostic'
 v={'status':'complete','observed_at':datetime.now(timezone.utc).isoformat(),'workflows':out}
 io.put(key,v)if io.get(key)else io.create(key,v)
 print(json.dumps(v))
