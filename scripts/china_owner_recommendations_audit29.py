@@ -2,7 +2,7 @@
 import os,json,copy
 from datetime import datetime,timezone
 from zoneinfo import ZoneInfo
-os.environ.pop('CHINA_TELEGRAM_BOT_TOKEN',None)
+os.environ['CHINA_TELEGRAM_BOT_TOKEN']=''
 # Import the existing transport guard without importing its executable entry point.
 import requests
 from urllib.parse import urlparse
