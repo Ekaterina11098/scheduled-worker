@@ -152,7 +152,7 @@ if saved is None:
  files=[]
  for index,f in enumerate(pages):
   p=plan(io,DAY,f,index,slot='owner-audit-r1')
-  files.append(dict(kind=f['kind'],family=f['family'],plan_id=p['plan_id'],plan_sha256=p['plan_sha256'],action_count=len(p['items']),png_sha256=hashlib.sha256(f['bytes']).hexdigest(),b64=base64.b64encode(f['bytes']).decode(),message_id=1179 if f['family']=='drr'else1180))
+  files.append(dict(kind=f['kind'],family=f['family'],plan_id=p['plan_id'],plan_sha256=p['plan_sha256'],action_count=len(p['items']),png_sha256=hashlib.sha256(f['bytes']).hexdigest(),b64=base64.b64encode(f['bytes']).decode(),message_id=1179 if f['family']=='drr'else 1180))
  saved=dict(status='frozen',day=DAY,bundle=bundle,files=files,fresh_price_check=prices['observed_at'],fresh_budget_check=now,wb_writes=0)
  assert io.create(ART,saved)
 # Replacement is reviewed and frozen; retire old plans without erasing their audit.
