@@ -8,7 +8,19 @@ def review(bundle,source):
  """Preserve every fully checked action; unknown evidence never becomes an action."""
  if source.get('day_quality',{}).get('usable')is not True:raise ValueError('Completed-day source unavailable')
  if source.get('full_growth_review',{}).get('status')!='complete':raise ValueError('Full catalogue checks incomplete')
- if bundle.get('economic_review_complete')is not True:raise ValueError('Economic checks incomplete')
+ if bundle.get('economic_review_complete')is not True:
+  blockers=bundle.get('economic_review_blockers')or[]
+  if not blockers:raise ValueError('Economic checks incomplete')
+  # Missing SKU evidence blocks that SKU and campaign funding, not all other reports.
+  blocked_campaigns={b['campaign_id']for b in blockers}
+  rows=[r for cp in bundle['campaigns']for r in cp.get('focus',[])if r.get('data_blocker')]
+  if len(rows)!=len(blockers)or any(r.get('action')for r in rows):
+   raise ValueError('Unresolved economic action survived')
+  for cp in bundle['campaigns']:
+   if cp['id']in blocked_campaigns:
+    cp['budget_action']=None
+    cp['budget_recommendation']='Без пополнения: не хватает данных экономики части товаров.'
+
  directions=bundle.get('recommendation_directions')or{}
  if set(directions)!={'raise','add','reduce','exclude'}:raise ValueError('All four directions must be checked')
  unresolved=[r for r in directions['add'].get('rows',[])if r.get('ready')is not True]
