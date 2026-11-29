@@ -53,3 +53,4 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(),old)
 
 if __name__=='__main__':unittest.main()
+

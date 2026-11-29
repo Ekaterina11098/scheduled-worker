@@ -1,0 +1,72 @@
+name: Synthetic handler cache isolation 29Nov
+on:
+  push:
+    branches: [isolated-handler-cache-20261129]
+permissions:
+  contents: read
+jobs:
+  correctness:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: isolated_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['55439:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install 'psycopg[binary]==3.2.10' cryptography==46.0.2
+      - run: |
+          python -m unittest test_cache_fix_pg.py test_fix_offline.py test_adversarial.py test_persistent_backup.py test_review_morning.py
+          python benchmark.py setup
+          python benchmark.py full | tee benchmark-full.json
+          python benchmark.py cold | tee benchmark-cold.json
+          python benchmark.py restored | tee benchmark-restored.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: synthetic-measurements
+          path: benchmark-*.json
+  seed:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        handler: [approval, morning]
+        cabinet: [token_1, token_2, token_3]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install cryptography==46.0.2
+      - run: python transport_test.py seed ${{ matrix.handler }} ${{ matrix.cabinet }}
+      - uses: actions/cache/save@v4
+        with:
+          path: synthetic-cache
+          key: synthetic-handler-29-${{ github.run_id }}-${{ matrix.handler }}-${{ matrix.cabinet }}
+  restore:
+    needs: seed
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        handler: [approval, morning]
+        cabinet: [token_1, token_2, token_3]
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install cryptography==46.0.2
+      - uses: actions/cache/restore@v4
+        id: transport
+        with:
+          path: synthetic-cache
+          key: synthetic-handler-29-${{ github.run_id }}-${{ matrix.handler }}-${{ matrix.cabinet }}
+          fail-on-cache-miss: true
+      - run: python transport_test.py restore ${{ matrix.handler }} ${{ matrix.cabinet }}
+

@@ -43,3 +43,4 @@ class MorningTests(unittest.TestCase):
         self.assertIn("if '/rpc/' in url:raise",text)
 if __name__=='__main__':unittest.main()
 
+

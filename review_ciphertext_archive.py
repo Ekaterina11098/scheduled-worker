@@ -3,6 +3,12 @@ import base64,hashlib,json,os,re,time,urllib.request,urllib.error
 from pathlib import Path
 
 class ArchiveTransient(Exception):pass
+def retryable_http(code,headers,body):
+    if code in (409,422,429,500,502,503,504):return True
+    if code!=403:return False
+    # Secondary/abuse limits may omit Retry-After and keep primary quota positive.
+    message=str(body.get('message','')).lower()
+    return bool(headers.get('Retry-After') or headers.get('X-RateLimit-Remaining')=='0' or 'secondary rate limit' in message or 'abuse detection' in message)
 def validate_ciphertext(raw):
     if len(raw)>90*1024*1024:raise ValueError('Ciphertext exceeds archive limit')
     obj=json.loads(raw)
@@ -35,7 +41,7 @@ def archive(raw,repository,run_id,request,sleep=time.sleep,attempts=6):
             raise ArchiveTransient('Archive readback not confirmed')
         except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError):
             if attempt+1==attempts:raise ArchiveTransient('Ciphertext archive retries exhausted') from None
-            sleep(min(30,2**(attempt+1)))
+            sleep(min(120,60*2**attempt))
     raise AssertionError('Unreachable')
 def main():
     target=Path(os.environ['RUNNER_TEMP'])/'review-approval-output'/'approval-supplement.aes.json'
@@ -52,10 +58,13 @@ def main():
             with urllib.request.urlopen(req,timeout=45) as response:return response.status,json.load(response)
         except urllib.error.HTTPError as exc:
             if exc.code==404:return 404,{}
-            if exc.code in (409,422,429,500,502,503,504) or (exc.code==403 and (exc.headers.get('Retry-After') or exc.headers.get('X-RateLimit-Remaining')=='0')):
+            try:details=json.loads(exc.read())
+            except (ValueError,UnicodeError):details={}
+            if retryable_http(exc.code,exc.headers,details):
                 raise ArchiveTransient('Archive HTTP '+str(exc.code)) from None
             raise RuntimeError('Archive denied HTTP '+str(exc.code)) from None
     result=archive(raw,os.environ['GITHUB_REPOSITORY'],os.environ['GITHUB_RUN_ID'],request)
     (target.parent/'archive-receipt.json').write_text(json.dumps(result),encoding='utf-8')
     print(json.dumps(result))
 if __name__=='__main__':main()
+
