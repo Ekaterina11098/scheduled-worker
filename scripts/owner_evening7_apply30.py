@@ -70,7 +70,7 @@ def run():
  def save():db('POST',ROOT+':execution',e)
  approve();prior=db('GET',ROOT+':execution')
  if prior and prior['status']=='blocked' and prior.get('wb_writes')==0:
-  db('POST',ROOT+':preflight_attempt1',prior,True)
+  db('POST',ROOT+':preflight_attempt:'+prior['created_at'],prior,True)
   prior=None;restart_verified_no_writes=True
  else:restart_verified_no_writes=False
  if prior:
@@ -82,7 +82,7 @@ def run():
  assert db('POST',ROOT+':execution',e,not restart_verified_no_writes),'Concurrent execution'
  try:
   source=db('GET',INPUT);assert source
-  economics=source['economics']
+  economics=source['economics']['rows'];assert all(str(s['nm_id']) in economics for s in SPECS)
   before=campaigns();e['before']=before
   cfg=wb('GET','/api/advert/v1/config');assert cfg['currency']=='CNY';e['config']=cfg
   minima={}
