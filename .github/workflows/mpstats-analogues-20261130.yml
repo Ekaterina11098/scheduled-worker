@@ -46,7 +46,7 @@ jobs:
               }, params={'on_conflict': 'cache_key'})
 
           dates = dict(d1='2026-10-31', d2='2026-11-29')
-          columns = set('id sku name brand seller supplier_id color sales purchase revenue subject thumb final_price_average package_width package_height package_length vendor_code article model'.split())
+          columns = set('id sku name brand seller supplier_id color sales purchase revenue subject thumb final_price_average package_width package_height package_length vendor_code article model description fields characteristics options'.split())
 
           def read_reports(call, checks, known):
               def read(label, name, args):
@@ -69,14 +69,16 @@ jobs:
                   except ProbeError as error:
                       save(label, {'status': error.status, 'detail': sanitize(error.detail)})
 
-              read('veschi', 'wb_brand', dict(name='VESCHI', report='products', fbs=1, limit=1000, **dates))
-              read('category', 'wb_category_stats', dict(path='Аксессуары/Сумки и рюкзаки/Сумки', report='products', fbs=1, limit=3000, **dates))
-              for brand in ('Mivan', 'KOTLAND'):
-                  read(brand, 'wb_brand', dict(name=brand, report='products', fbs=1, limit=100, **dates))
+              for sku in ('264708688', '506186804', '347405874', '491571633', '320251605'):
+                  for family in ('similar', 'identical_wb'):
+                      read(family + ':' + sku, 'wb_similar', dict(family=family, path_value=sku, report='products', fbs=1, limit=200, **dates))
+                  read('card:' + sku, 'wb_card_content', dict(sku=sku))
+              for offset in (0, 500, 1000):
+                  read('market:' + str(offset), 'wb_category', dict(path='Аксессуары/Сумки и рюкзаки/Сумки', fbs=1, limit=500, start_row=offset, **dates))
               return {'status': 'complete'}
 
           result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_reports)
-          save('connection', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
+          save('connection-v2', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
                {'schemas': [t for t in result.get('tools', []) if t['name'] in ('wb_category_stats', 'wb_brand', 'wb_sku') or 'search' in t['name']]})
           print('MPStats fetch status:', result['status'])
           if not result.get('connected'):
