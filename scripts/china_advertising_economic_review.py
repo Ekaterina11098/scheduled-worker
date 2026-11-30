@@ -118,6 +118,14 @@ def apply(bundle,source,minima):
    r['reason']=facts+' Экономика предварительная; ассоциированные заказы и неизвестные общие расходы не распределены.'
    if e.get('buyout_fallback'):r['reason']+=f" Нет завершённой собственной выборки: выкуп{e['buyout']*100:g}% — допущение, не факт."
    base=dict(id=str(c['id'])+':'+str(r['nm']),campaign_id=c['id'],nm_id=r['nm'],placement=zone,old_minor=old,article=r['article'])
+   # Ordered traffic with an unreliable buyout cohort is not proof of a loss.
+   # Keep uncertain tests; do not turn a fallback/immature cohort into exclusion.
+   if orders>0 and e.get('sample_reliable') is not True:
+    r['action']=None;r['candidate_for_manual_review']=True
+    r['decision']=f'Сохранить {old/100:g} ¥ без усиления: выкупная выборка недостаточна.'
+    r['reason']+=' Модельный минус при ненадёжной выборке не подтверждает убыток; снижение или исключение не готово.'
+    r['held_unreliable_ordered_economics']=True
+    continue
    own_model=e.get('sample_size',0)>=5 and not e.get('buyout_fallback') and not e.get('commission_policy_fallback')
    decision_days=(r.get('decision_window')or{}).get('days',(r.get('comparison')or{}).get('to_days')or out.get('days',[]))
    last_day=(out.get('days')or[None])[-1]
