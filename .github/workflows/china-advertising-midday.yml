@@ -112,3 +112,5 @@ jobs:
 #30Nov: test fixtures explicitly distinguish reliable cohorts from immature planned models.
 
 #30Nov: preserve exact semantic-conflict evidence before report publication.
+
+#30Nov: reliability/fallback flags are material decision facts; identical facts still reject conflicts.
