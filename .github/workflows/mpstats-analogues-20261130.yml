@@ -1,0 +1,84 @@
+name: MPStats catalogue comparison
+on:
+  push:
+    branches: [codex/mpstats-analogues-20261130]
+    paths: ['.github/workflows/mpstats-analogues-20261130.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-mpstats-data
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          sparse-checkout: analytics
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip -q install requests==2.32.5 python-dotenv==1.2.1
+      - name: Read MPStats and save to existing private cache
+        env:
+          PYTHONPATH: source
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          from datetime import datetime, timezone, timedelta
+          from analytics.mpstats_probe import discover, unpack_tool, sanitize, ProbeError
+          from analytics.collect import database
+
+          def save(label, payload):
+              database('POST', 'telegram_api_cache', body={
+                  'cache_key': 'owner:mpstats:analogues:20261130:' + label,
+                  'payload': payload,
+                  'updated_at': datetime.now(timezone.utc).isoformat(),
+                  'expires_at': (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
+              }, params={'on_conflict': 'cache_key'})
+
+          dates = dict(d1='2026-10-31', d2='2026-11-29')
+          columns = set('id sku name brand seller supplier_id color sales purchase revenue subject thumb final_price_average package_width package_height package_length vendor_code article model'.split())
+
+          def read_reports(call, checks, known):
+              def read(label, name, args):
+                  if name not in known:
+                      save(label, {'status': 'missing_tool'})
+                      return
+                  try:
+                      value = sanitize(unpack_tool(call('tools/call', dict(name=name, arguments=args))))
+                      rows = value.get('data') if isinstance(value, dict) else value
+                      if isinstance(rows, list):
+                          meta = {k: v for k, v in value.items() if k != 'data' and isinstance(v, (str, int, float, bool))} if isinstance(value, dict) else {}
+                          fields = sorted({k for row in rows[:10] if isinstance(row, dict) for k in row})
+                          for offset in range(0, len(rows), 250):
+                              save(label + ':' + str(offset), {'rows': [{k: v for k, v in row.items()
+                                  if k in columns or any(x in k for x in ('purchase', 'buyout', 'vendor', 'article', 'material', 'revenue', 'sale'))}
+                                  for row in rows[offset:offset+250] if isinstance(row, dict)]})
+                          save(label, {'status': 'received', 'count': len(rows), 'meta': meta, 'fields': fields})
+                      else:
+                          save(label, {'status': 'other_shape', 'value': value})
+                  except ProbeError as error:
+                      save(label, {'status': error.status, 'detail': sanitize(error.detail)})
+
+              read('veschi', 'wb_brand', dict(name='VESCHI', report='products', fbs=1, limit=1000, **dates))
+              read('category', 'wb_category_stats', dict(path='Аксессуары/Сумки и рюкзаки/Сумки', report='products', fbs=1, limit=3000, **dates))
+              for brand in ('Mivan', 'KOTLAND'):
+                  read(brand, 'wb_brand', dict(name=brand, report='products', fbs=1, limit=100, **dates))
+              return {'status': 'complete'}
+
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_reports)
+          save('connection', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
+               {'schemas': [t for t in result.get('tools', []) if t['name'] in ('wb_category_stats', 'wb_brand', 'wb_sku') or 'search' in t['name']]})
+          print('MPStats fetch status:', result['status'])
+          if not result.get('connected'):
+              raise SystemExit(1)
+          PY
