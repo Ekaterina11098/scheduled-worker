@@ -1,0 +1,80 @@
+name: Check daily SPP for the VESCHI spreadsheet
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-sheet-spp-probe.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-report-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Verify daily API history'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Read private MPStats buyer price fields
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import json, os
+          from analytics.mpstats_probe import discover, unpack_tool
+          from china_cloud_cost_control import Cache
+          
+          def read_daily(call, checks, seen):
+              if 'wb_sku' not in seen:
+                  return {'status': 'method_unavailable'}
+              reply = unpack_tool(call('tools/call', {'name': 'wb_sku', 'arguments': {
+                  'sku': 1473243442, 'report': 'sales', 'd1': '2026-11-21', 'd2': '2026-11-29', 'fbs': 1
+              }}))
+              def inspect(value, depth=0):
+                  if isinstance(value, list):
+                      return {'length': len(value), 'first': inspect(value[0], depth+1) if value and depth < 5 else None}
+                  if isinstance(value, dict):
+                      return {key: (inspect(item, depth+1) if isinstance(item, (dict, list)) and depth < 5 else item
+                                    if key.lower() in ('date', 'dt', 'spp', 'price_spp', 'discount', 'final_price', 'price', 'status') else type(item).__name__)
+                              for key, item in list(value.items())[:45]}
+                  return type(value).__name__
+              return {'status': 'received', 'shape': inspect(reply)}
+          
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_daily)
+          receipt = {k: result[k] for k in ('status', 'extra_reads', 'executed_data_tools') if k in result}
+          Cache().put('china_agent:sheet_dashboard:v1:spp_probe', receipt)
+          print(json.dumps({'status': receipt['status']}))
+          PY
