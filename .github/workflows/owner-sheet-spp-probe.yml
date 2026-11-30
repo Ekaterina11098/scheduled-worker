@@ -1,15 +1,17 @@
-name: Check daily SPP for the VESCHI spreadsheet
+name: Refresh VESCHI spreadsheet SPP
 on:
+  schedule:
+    - cron: '13 10 * * *'
   push:
     branches: [main]
     paths: [.github/workflows/owner-sheet-spp-probe.yml]
 permissions: {contents: read}
 concurrency:
-  group: china-owner-report-publication
+  group: bot-mpstats-data
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Verify own-cabinet SPP dates'
+    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[sheet-spp] Start daily SPP snapshots')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,43 +55,72 @@ jobs:
           CHINA_TELEGRAM_BOT_TOKEN: ""
         run: |
           python - <<'PY'
-          import json, os
-          from analytics.mpstats_probe import discover, unpack_tool, ProbeError
+          import json
+          import math
+          import os
+          from collections import defaultdict
+          from datetime import datetime, timedelta, timezone
+          from zoneinfo import ZoneInfo
+          from analytics.mpstats_probe import discover
           from analytics.mpstats_gaps import execute_reads
           from china_cloud_cost_control import Cache
           
-          def read_spp(call, checks, seen):
-              def tool(name, args):
-                  return unpack_tool(call('tools/call', {'name': name, 'arguments': args}))
-              dates = ['2026-11-25', '2026-11-29', '2026-11-30']
-              observations = []
-              def save(cabinet, obs):
-                  report = (obs.get('data') or {}).get('data') or {}
-                  row = next((x for x in report.get('data',[]) if str(x.get('nm_id')) == '1473243442'), {})
-                  observations.append({'date': obs['arguments']['date_from'], 'status': obs['status'],
-                                       'created_at': report.get('created_at'),
-                                       'price_spp': row.get('price_spp'),
-                                       'price_after_spp': row.get('price_after_spp'),
-                                       'price_after_discount': row.get('price_after_discount')})
-              tasks = [{'cabinet':'token_3','tool':'lk_wb_products','key':'sheet-spp-'+day,
-                        'arguments':{'date_from':day,'date_to':day,'start_row':0,'end_row':1000}} for day in dates]
-              execute_reads(call,checks,seen,tasks,{},save,max_requests=len(tasks))
-              tokens = tool('repricer_tokens', {})
-              token_rows = tokens if isinstance(tokens,list) else (tokens.get('data') or tokens.get('tokens') or [])
-              scoped = [x for x in token_rows if isinstance(x,dict) and str(x.get('name','')).strip() == 'VESCHI Гонконг']
-              history = {'status':'cabinet_mapping_not_unique','matching_tokens':len(scoped)}
-              if len(scoped) == 1 and type(scoped[0].get('id')) is int:
-                  try:
-                      value = tool('mine_products_history', {'nmid':1473243442,'user_token_id':scoped[0]['id'],'d1':'2026-11-21','d2':'2026-11-29'})
-                      items = value if isinstance(value,list) else value.get('data') or value.get('rows') or []
-                      history = {'status':'received','keys':list(value) if isinstance(value,dict) else [],'count':len(items),
-                                 'first_fields':list(items[0]) if isinstance(items,list) and items and isinstance(items[0],dict) else []}
-                  except ProbeError as exc:
-                      history = {'status':exc.status}
-              return {'products':observations,'history':history}
+          KEY = 'china_agent:sheet_dashboard:v1:spp'
+          TZ = ZoneInfo('Europe/Moscow')
+          now = datetime.now(timezone.utc)
+          today = now.astimezone(TZ).date()
+          date_arg = today.isoformat()
+          cache = Cache()
           
-          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_spp)
-          receipt = {k: result[k] for k in ('status', 'extra_reads', 'executed_data_tools') if k in result}
-          Cache().put('china_agent:sheet_dashboard:v1:spp_scope_probe', receipt)
-          print(json.dumps({'status': receipt['status']}))
+          def collect(call, checks, seen):
+              observations = []
+              def retain(cabinet, observation):
+                  observations.append(observation)
+              task = {'cabinet': 'token_3', 'tool': 'lk_wb_products', 'key': 'sheet-spp-'+date_arg,
+                      'arguments': {'date_from': date_arg, 'date_to': date_arg, 'start_row': 0, 'end_row': 1000}}
+              execute_reads(call, checks, seen, [task], {}, retain, max_requests=1)
+              if len(observations) != 1 or observations[0]['status'] != 'received' or not observations[0]['scope_verified']:
+                  return {'status': observations[0]['status'] if observations else 'no_report'}
+              report = observations[0]['data']['data']
+              source_time = report.get('created_at')
+              if type(source_time) not in (int, float) or not math.isfinite(source_time):
+                  return {'status': 'missing_source_timestamp'}
+              observed = datetime.fromtimestamp(source_time, timezone.utc)
+              if observed.astimezone(TZ).date() != today:
+                  return {'status': 'source_snapshot_not_from_today'}
+              variants = defaultdict(set)
+              for row in report['data']:
+                  nm = row.get('nm_id')
+                  spp = row.get('price_spp')
+                  if type(nm) is not int or nm <= 0:
+                      continue
+                  if type(spp) not in (int,float) or not math.isfinite(spp) or not 0 <= spp <= 100:
+                      variants[nm].add(None)
+                      continue
+                  before, after = row.get('price_after_discount'), row.get('price_after_spp')
+                  if (type(before) not in (int,float) or type(after) not in (int,float)
+                          or not 0 < after <= before or abs((1-after/before)*100 - spp) > 1.5):
+                      variants[nm].add(None)
+                      continue
+                  variants[nm].add(spp)
+              samples = [{'date': date_arg, 'nm': nm, 'spp_pct': next(iter(values))}
+                         for nm, values in sorted(variants.items()) if len(values) == 1 and None not in values]
+              if not samples:
+                  return {'status': 'no_confirmed_spp'}
+              return {'status': 'complete', 'rows': samples, 'asof': observed.isoformat()}
+          
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=collect)
+          snapshot = result.get('extra_reads') or {'status': result['status']}
+          if snapshot['status'] == 'complete':
+              old = cache.get(KEY) or {}
+              cutoff = (today-timedelta(days=44)).isoformat()
+              merged = {(row['date'],row['nm']):row for row in old.get('rows',[]) if row['date'] >= cutoff}
+              merged.update({(row['date'],row['nm']):row for row in snapshot['rows']})
+              cache.put(KEY, {'status': 'complete', 'source': 'MPStats lk_wb_products', 'cabinet': 10026946,
+                              'asof': snapshot['asof'], 'rows': list(merged.values())})
+          receipt = {'status': snapshot['status'], 'asof': now.isoformat(), 'count': len(snapshot.get('rows',[]))}
+          cache.put(KEY+':last_attempt', receipt)
+          print(json.dumps(receipt))
+          if snapshot['status'] != 'complete':
+              raise SystemExit('No confirmed MPStats snapshot for this date')
           PY
