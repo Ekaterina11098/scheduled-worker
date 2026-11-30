@@ -325,6 +325,8 @@ def validate_addition(io,item,before):
  return current_evidence
 
 def enrich(io,s,bundle):
+ from china_advertising_target import resolve
+ s=copy.deepcopy(s);s['target_drr_pct']=resolve(io,bundle,s)
  from china_advertising_growth import merge
  actions,unready=proposed_actions(s)
  for a in actions:a['growth_evidence']['source_key']=s['full_growth_review']['input_key']
