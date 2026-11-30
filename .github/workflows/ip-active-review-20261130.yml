@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 9a2e11b5ed87fd4b7e32a436f5e15fe210bb9248
+          ref: a3da5c2bb3aba36729a332674efbe942a3ffa691
           persist-credentials: false
           filter: blob:none
           sparse-checkout-cone-mode: false
