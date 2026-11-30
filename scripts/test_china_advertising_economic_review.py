@@ -5,7 +5,7 @@ from china_morning_readiness import current_prices
 
 def fixture(spend=50,orders=0,amount=0,clicks=180,bid=28):
  at=datetime.now(timezone.utc).isoformat()
- e=dict(observed_at=at,stock_observed_at=at,price_observed_at=at,stock_free=8,own_cogs_rub=120,seller_price_cny=100,expected_margin_before_ads_cny=20)
+ e=dict(observed_at=at,stock_observed_at=at,price_observed_at=at,stock_free=8,own_cogs_rub=120,seller_price_cny=100,expected_margin_before_ads_cny=20,sample_size=20,sample_reliable=True,buyout_fallback=False,commission_policy_fallback=False)
  row=dict(nm=10,article='bag',period=dict(spend=spend,orders=orders,amount=amount,clicks=clicks,views=1000),decision='old',action=None)
  b=dict(campaigns=[dict(id=1,status=9,payment='cpc',focus=[row])])
  s=dict(economics=dict(rows={'10':e}),batches={'0':dict(campaigns=dict(adverts=[dict(id=1,settings=dict(placements=dict(search=True)),nm_settings=[dict(nm_id=10,bids_kopecks=dict(search=bid)),dict(nm_id=11)],restrictions=dict(can_change_nms=True))]))})
@@ -19,9 +19,9 @@ class Review(unittest.TestCase):
  def test_above_minimum_reduces_before_exclusion(self):
   b,s,m=fixture(bid=34);r=apply(b,s,m)['campaigns'][0]['focus'][0]
   self.assertEqual(r['action']['target_minor'],28)
- def test_minor_exceedance_is_explicit_separate_exception_not_automatic_test(self):
+ def test_minor_exceedance_with_positive_reliable_model_is_retained(self):
   b,s,m=fixture(spend=5.1,orders=1,amount=100);r=apply(b,s,m)['campaigns'][0]['focus'][0]
-  self.assertIsNone(r['action']);self.assertIn('отдельно согласованный',r['decision'])
+  self.assertIsNone(r['action']);self.assertIn('экономика положительна',r['decision'])
  def test_first_complete_day_after_latest_change_is_required(self):
   b,s,m=fixture();b['campaigns'][0]['focus'][0]['pending_first_day']=True
   self.assertIsNone(apply(b,s,m)['campaigns'][0]['focus'][0]['action'])
@@ -46,14 +46,14 @@ class Review(unittest.TestCase):
   for spend in (59.9,60.3,100):
    for bid in (28,34):
     b,s,m=fixture(spend=spend,orders=10,amount=1000,bid=bid)
-    s['economics']['rows']['10'].update(sample_size=12,buyout_fallback=False,commission_policy_fallback=False)
+    s['economics']['rows']['10'].update(sample_size=12,sample_reliable=False,buyout_fallback=False,commission_policy_fallback=False)
     row=apply(b,s,m)['campaigns'][0]['focus'][0]
     self.assertIsNone(row['action'])
     self.assertGreater(row['model_profit_for_attributed_orders_cny'],0)
- def test_loss_still_allows_exclusion_with_orders(self):
+ def test_immature_ordered_loss_model_does_not_prove_exclusion(self):
   b,s,m=fixture(spend=250,orders=10,amount=1000)
-  s['economics']['rows']['10'].update(sample_size=12,buyout_fallback=False)
-  self.assertEqual('ad_exclude_sku',apply(b,s,m)['campaigns'][0]['focus'][0]['action']['kind'])
+  s['economics']['rows']['10'].update(sample_size=12,sample_reliable=False,buyout_fallback=False)
+  r=apply(b,s,m)['campaigns'][0]['focus'][0];self.assertIsNone(r['action']);self.assertTrue(r['held_unreliable_ordered_economics'])
 
  def test_small_zero_order_exposure_above_minimum_is_not_automatic_cut(self):
   b,s,m=fixture(spend=13.33,orders=0,clicks=43,bid=31)
