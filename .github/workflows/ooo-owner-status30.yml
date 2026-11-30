@@ -1,0 +1,25 @@
+name: OOO November 30 post-start status verification
+on:
+  push:
+    branches: [main]
+    paths: ['scripts/ooo_owner_status30.py']
+permissions: {contents: read}
+concurrency:
+  group: ooo-owner-status30-read
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Verify accepted actions with read-only WB status markers
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+        run: python -u scripts/ooo_owner_status30.py
