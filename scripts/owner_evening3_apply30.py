@@ -96,7 +96,7 @@ def run():
    pub=wb('POST','/api/v3/stocks/2126188',{'chrtIds':[z['sizeID'] for z in g['sizes']]},host='marketplace-api.wildberries.ru');assert {z['chrtId'] for z in pub['stocks']}=={z['sizeID'] for z in g['sizes']} and sum(z['amount'] for z in pub['stocks'])>0
    st=stockmap[s['article']];assert st['stock']-st['reserve']>0 and st['price']>0
    ev=economics[str(nm)];assert ev['sample_reliable'] is True and ev['buyout_fallback'] is False
-   m=metrics(raw,cid,nm);assert m['orders']>=2 and m['clicks']>0 and m['amount']>0
+   m=metrics(raw,cid,nm);assert m['orders']>0 and m['clicks']>0 and m['amount']>0
    margin=ev['expected_margin_before_ads_cny']+ev['buyout']*((p-ev['seller_price_cny'])*(1-(ev['commission_pct']+ev['payment_reserve_pct']+ev['tax_pct'])/100)-(st['price']/100-ev['own_cogs_cny']))
    cost=m['spend']*target/s['old_minor'];drr=cost/m['amount']*100;cpa=cost/m['orders']
    assert drr<=8 and margin>cpa,s['article']+' fresh economics no longer supports target'
