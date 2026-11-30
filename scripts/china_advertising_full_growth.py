@@ -236,6 +236,11 @@ def proposed_actions(s):
    ev=dict(e,cabinet='token_3',currency='CNY',article=price[nm]['article'],observed_at=v['observed_at'],prices_observed_at=e['price_observed_at'],buyout_observed_at=v['own']['observed_at'],price_cny=e['seller_price_cny'],minimum_minor=vals[0],expected_margin_before_ads_cny=margin,stress_margin_before_ads_cny=stress,shipping_reserve_cny=delivery,observed_reverse_cost_per_created_order_cny=reverse,period_from=days[0],period_to=days[-1],decision_days=days,metrics=m,modeled_cpa_same_cr=cpa,margin_after_target_same_cr=margin-cpa,small_sample=m['orders']<10 or e['sample_size']<20,preliminary=True,unknown_costs=True,source_key=ROOT+str(today)+':v1:inputs',manual_strategy_proposal=True)
    actions.append(dict(id=str(cid)+':'+str(nm),kind='ad_set_bid',direction='raise',campaign_id=cid,nm_id=nm,article=price[nm]['article'],placement=zone,old_minor=old,target_minor=target,growth_evidence=ev,manual_experiment=True))
  # Keep best-supported placement per SKU. No simultaneous increases in different campaigns.
+ from china_advertising_target import target_pct
+ target_ratio=target_pct({},s)/100
+ # Reject an over-target placement BEFORE one-placement-per-SKU selection.
+ # Otherwise a high-volume expensive placement hides an eligible cheaper one.
+ actions=[a for a in actions if a['growth_evidence']['metrics']['spend']/a['growth_evidence']['metrics']['amount']*a['target_minor']/a['old_minor']<=target_ratio]
  actions.sort(key=lambda a:(-a['growth_evidence']['metrics']['orders'],a['growth_evidence']['modeled_cpa_same_cr']))
  result=[];seen=set()
  for a in actions:
