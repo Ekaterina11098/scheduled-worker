@@ -1,0 +1,111 @@
+name: Apply privately authorized isolated payment correction
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-isolated-a7f3-fix.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ms-cny-selected-chain
+  cancel-in-progress: false
+jobs:
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Journal verify and correct authorized payments only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,time,urllib.request,urllib.parse,urllib.error,datetime,copy
+          root="ms_payment_fix:20261130:isolated:a7f3:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          st=os.environ["SUPABASE_SECRET_KEY"]
+          sh={"Authorization":"Bearer "+st,"apikey":st,"Content-Type":"application/json"}
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Content-Type":"application/json","Accept":"application/json;charset=utf-8"}
+          def req(url,h,method="GET",body=None):
+              q=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=h,method=method)
+              with urllib.request.urlopen(q,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+          def read(k):
+              rows=req(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+root+k,"select":"payload"}),sh)
+              return rows[0]["payload"] if rows else None
+          def save(k,p,claim=False):
+              h=dict(sh,Prefer=("resolution=ignore-duplicates,return=representation" if claim else "resolution=merge-duplicates,return=minimal"))
+              out=req(sb+"?on_conflict=cache_key",h,"POST",{"cache_key":root+k,"payload":p,"updated_at":now(),"expires_at":"2027-11-28T00:00:00Z"})
+              if claim:assert out and len(out)==1,"Existing intent; never replay"
+              assert read(k)==p,"Journal readback mismatch"
+          def href(x):return x.get("meta",{}).get("href","").split("?")[0]
+          def ms(url,method="GET",body=None):
+              assert url.startswith(base)
+              if method!="GET":assert url in allowed and method=="PUT"
+              return req(url,mh,method,body)
+          allowed=set()
+          def rate(d):
+              return (href(d["rate"]["currency"]), d["rate"].get("value",1))
+          def payment_signature(p):
+              return (p["sum"], p.get("applicable"), [(href(x),x.get("linkedSum")) for x in p.get("operations",[])])
+          try:
+              cfg=read("config:v1")
+              b=cfg["order"]
+              target=cfg["target_paid"]
+              url=base+"entity/purchaseorder/"+b["id"]
+              order=ms(url)
+              assert (order["name"],order["moment"][:16],order["sum"],order["shippedSum"]) == (b["name"],b["moment"][:16],b["sum"],b["received"]), "Order identity or totals changed"
+              new=rate(order)
+              assert new[1]==1 and ms(new[0])["isoCode"]=="CNY", "Order currency mismatch"
+              expected={p["id"]:p["sum"] for p in b["payments"]}
+              links=[href(x) for x in order.get("payments",[])]
+              assert len(links)==3 and {x.rsplit("/",1)[-1] for x in links}==set(expected), "Payment set changed"
+              assert all(x.startswith(base+"entity/paymentout/") or x.startswith(base+"entity/cashout/") for x in links), "Unexpected payment entity"
+              payments={x:ms(x) for x in links}
+              total=0
+              pending=[]
+              for u,p in payments.items():
+                  amount,posted,ops=payment_signature(p)
+                  assert amount==expected[p["id"]] and posted, "Payment amount or status changed"
+                  assert len(ops)==1 and ops[0][0]==url and isinstance(ops[0][1],(int,float)) and ops[0][1]==int(ops[0][1]) and 0<=ops[0][1]<=amount, "Payment has unexpected allocation"
+                  total+=ops[0][1]
+                  old=rate(p)
+                  if old!=new:
+                      assert old[0]!=new[0] and old[1]==12 and ms(old[0])["isoCode"]=="CNY", "Unexpected prior currency"
+                      pending.append(u)
+              assert total==target, "Allocations do not match authorized total"
+              assert order["payedSum"] in (b["paid"],target), "Paid amount changed"
+              if pending:
+                  assert len(pending)==3 and order["payedSum"]==b["paid"], "Partially changed state requires reconciliation"
+                  save("snapshot:v1",{"payments":payments,"order":order},claim=True)
+                  allowed=set(pending)
+                  for u in pending:
+                      p=payments[u]
+                      live=ms(u)
+                      assert live["updated"]==p["updated"] and payment_signature(live)==payment_signature(p) and rate(live)==rate(p), "Concurrent payment change"
+                      ms(u,"PUT",{"rate":{"currency":order["rate"]["currency"],"value":1},"sum":p["sum"],"operations":[{"meta":o["meta"],"linkedSum":o["linkedSum"]} for o in p["operations"]]})
+                      after=ms(u)
+                      assert payment_signature(after)==payment_signature(p) and rate(after)==new, "Payment readback differs"
+              for step in range(10):
+                  final=ms(url)
+                  if final.get("payedSum")==target:
+                      break
+                  time.sleep(3)
+              assert (final["sum"],final["payedSum"],final["shippedSum"],rate(final))==(b["sum"],target,b["received"],new), "Final order totals differ"
+              for u,p in payments.items():
+                  after=ms(u)
+                  assert payment_signature(after)==payment_signature(p) and rate(after)==new, "Final payment readback differs"
+              save("result:v1",{"status":"verified","sum":final["sum"],"paid":final["payedSum"],"received":final["shippedSum"],"payments_verified":len(payments),"payments_updated":len(pending)})
+              print("Payment references and order totals verified.")
+          except Exception as e:
+              reason=str(e) if isinstance(e,AssertionError) else ("HTTP_"+str(e.code) if isinstance(e,urllib.error.HTTPError) else type(e).__name__)
+              try:
+                  save("retry_error:v1",{"status":"stopped","reason":reason})
+              except Exception:
+                  pass
+              print("Stopped. See private result.")
+              raise SystemExit(1)
