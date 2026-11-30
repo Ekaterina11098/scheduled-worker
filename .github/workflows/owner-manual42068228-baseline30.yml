@@ -1,0 +1,24 @@
+name: Owner30Nov manual42068228 baseline readonly
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-manual42068228-baseline30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-manual42068228-baseline30, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read manual42068228 test baseline without changes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read campaign and day statistics only
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_manual42068228_baseline30.py
