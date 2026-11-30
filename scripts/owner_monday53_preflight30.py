@@ -5,6 +5,7 @@ import requests
 from china_moysklad_read import read_stock
 ROOT='china_agent:owner_monday53_preflight:2026-11-30:v1'
 TARGETS={"1473243898":"119-NoelBag-darkblack","1473243906":"51-NoelBag-green","1473243910":"58-NoelBag-brown","1473243915":"63-NoelBag-zdarkblue","1473244337":"177-AngelaBag-brown","1473244338":"208-AngelaBag-black"}
+TARGETS={int(k):v for k,v in TARGETS.items()}
 def now():return datetime.now(timezone.utc).isoformat()
 def main():
  assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
