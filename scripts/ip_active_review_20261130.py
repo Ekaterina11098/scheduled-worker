@@ -30,21 +30,26 @@ def call(label,host,path,method='GET',params=None,body=None):
   return data
  raise RuntimeError('Bounded429retries exhausted')
 
-if db.get(ROOT):raise SystemExit('Existing review retained; no replay')
-if not db.put(ROOT,state,once=True):raise SystemExit('Review already claimed')
+previous=db.get(ROOT)
+if previous:
+ state=previous
+ if state.get('status')=='complete':raise SystemExit('Already complete')
+else:
+ if not db.put(ROOT,state,once=True):raise SystemExit('Review already claimed')
 try:
  wb.identity()
- inv=call('catalog',HOST,'/adv/v1/promotion/count')
+ inv=state['catalog']['data'] if 'catalog'in state else call('catalog',HOST,'/adv/v1/promotion/count')
  active=sorted({r['advertId']for g in inv.get('adverts',[])if g['status']==9 for r in g.get('advert_list',[])})
  if not active or len(active)>50:raise ValueError('Active scope bounds')
  state['active_ids']=active;save()
- cfg=call('configs',HOST,'/api/advert/v3/adverts',params={'advertIds':','.join(map(str,active))})
+ cfg=state['configs']['data'] if 'configs'in state else call('configs',HOST,'/api/advert/v3/adverts',params={'advertIds':','.join(map(str,active))})
  if {c['advertId']for c in cfg['adverts']}!=set(active)or cfg.get('next'):raise ValueError('Configuration coverage')
  nms=sorted({n['nmId']for c in cfg['adverts']for n in c['nms']})
  if len(nms)>1000:raise ValueError('Stock scope bound')
- stock=call('stock','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products','POST',body={'selectedPeriod':{'start':'2026-11-30','end':'2026-11-30'},'pastPeriod':{'start':'2026-11-29','end':'2026-11-29'},'nmIds':nms,'skipDeletedNm':False,'limit':1000,'offset':0})
+ stock=state['stock']['data'] if 'stock'in state else call('stock','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products','POST',body={'selectedPeriod':{'start':'2026-11-30','end':'2026-11-30'},'pastPeriod':{'start':'2026-11-29','end':'2026-11-29'},'nmIds':nms,'skipDeletedNm':False,'limit':1000,'offset':0})
  state['missing_stock_ids']=sorted(set(nms)-{r['product']['nmId']for r in stock['data']['products']});save()
  for c in cfg['adverts']:
+  if 'minimum_'+str(c['advertId']) in state:continue
   places=['recommendation'if x=='recommendations'else x for x in c['settings']['placements']]
   call('minimum_'+str(c['advertId']),HOST,'/api/advert/v1/bids/min','POST',body={'advert_id':c['advertId'],'nm_ids':[n['nmId']for n in c['nms']],'payment_type':c['settings']['paymentType'],'placement_types':places})
  state.update(status='complete',finished_at=stamp());save()
