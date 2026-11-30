@@ -212,7 +212,9 @@ def finalize(io,bundle,source,minima):
       def instruction(text):return text.strip().split('. ',1)[0].rstrip('.') if isinstance(text,str) else None
       waiting=not row.get('action') and not old.get('action') and r.get('pending_first_day') is True and not window.get('days')
       if not waiting and (not row.get('action') or not instruction(old.get('decision')) or instruction(old.get('decision'))!=instruction(row.get('decision'))):
-       raise ValueError('Same verified facts produced conflicting recommendation text: '+key)
+       error=ValueError('Same verified facts produced conflicting recommendation text: '+key)
+       error.decision_conflict=dict(status='blocked',old=old,candidate=row,facts=facts,economic_flags={k:e.get(k)for k in ('sample_reliable','buyout_fallback','commission_policy_fallback','planned_buyout_source')},wb_writes=0)
+       raise error
       r['decision']=row['decision']=old.get('decision')
       r['reason']=row['reason']=old.get('reason')
     ledger[key]=row
