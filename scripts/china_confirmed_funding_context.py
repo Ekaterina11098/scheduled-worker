@@ -52,7 +52,36 @@ def reconcile(io,evidence,before):
    needed=['seller_price_cny','own_cogs_rub','fx_rub_per_cny','stock_free','published_stock']
    if any(type(e.get(k))not in(int,float)for k in needed)or e.get('expected_margin_before_ads_cny',0)<=0:raise ValueError('Confirmed addition economics missing')
    out['member_inputs'][nm]=dict(article=item['article'],price=e['seller_price_cny'],cost=e['own_cogs_rub'],buyout=e.get('buyout'),fx=e['fx_rub_per_cny'],stock_free=e['stock_free'],published_stock=e['published_stock'])
+ followup=None
+ if expected!=bids(before):expected,followup=verified_owner044_followup(io,expected,bids(before),before,p,a)
  if expected!=bids(before):raise ValueError('Current composition is not the exact verified companion result')
  out['expected_bids']=expected
  out['confirmed_state_reconciliation']=dict(budget_parent_plan_id=p.get('parent_plan_id')or p.get('plan_id'),companion_parent_plan_id=parent['plan_id'],companion_parent_plan_sha256=parent['plan_sha256'],execution_key=key,verified_item_ids=list(items),original_report_model_unchanged=True,no_new_attributed_profit_credit=True)
+ if followup:out['confirmed_state_reconciliation']['verified_owner_followup_receipt']=followup
  return out
+
+def verified_owner044_followup(io,expected,actual,before,plan,approval):
+ """Exact already verified same-owner044 follow-up; no permission or money added."""
+ root='china_agent:owner_growth044_apply:2026-11-30:v1'
+ if before.get('id')!=41298169 or plan.get('family')!='budgets' or plan.get('report_generation')!='daily-2026-11-30-owner-r4-budgets':return expected,None
+ owner=io.get(root+':approval')or{};receipt=io.get(root+':execution')or{}
+ spec=dict(kind='ad_set_bid',campaign_id=41298169,nm_id=1473243894,article='044-NoelBag-black',placement='search',old_minor=28,target_minor=30)
+ body=dict(bids=[dict(advert_id=41298169,nm_bids=[dict(nm_id=1473243894,bid_kopecks=30,placement='search')])])
+ if (owner.get('status')!='approved'or owner.get('owner_id')!=approval.get('sender_id')or owner.get('owner_id')!=5122667182
+     or owner.get('source_channel')!='codex'or owner.get('execution_authorized')is not True or owner.get('scope')!=spec
+     or receipt.get('status')!='verified'or receipt.get('spec')!=spec or receipt.get('approval_key')!=root+':approval'
+     or receipt.get('request')!=dict(path='/api/advert/v1/bids',method='PATCH',body=body)
+     or receipt.get('wb_writes')!=1 or receipt.get('price_writes')!=0 or receipt.get('budget_writes')!=0):return expected,None
+ def projection(v):return {k:v.get(k)for k in ('id','status','bid_type','currency','settings','nm_settings')}
+ if projection(receipt.get('after',{}))!=receipt.get('expected')or receipt.get('after',{}).get('id')!=41298169:return expected,None
+ nm='1473243894'
+ rb={str(n['nm_id']):n['bids_kopecks']for n in receipt.get('before',{}).get('nm_settings',[])}
+ ra={str(n['nm_id']):n['bids_kopecks']for n in receipt.get('after',{}).get('nm_settings',[])}
+ if rb.get(nm,{}).get('search')!=28 or ra.get(nm,{}).get('search')!=30:return expected,None
+ check=copy.deepcopy(rb);check[nm]['search']=30
+ if check!=ra:return expected,None
+ wanted=copy.deepcopy(expected)
+ if wanted.get(nm,{}).get('search')!=28:return expected,None
+ wanted[nm]['search']=30
+ if wanted!=actual:return expected,None
+ return wanted,root+':execution'
