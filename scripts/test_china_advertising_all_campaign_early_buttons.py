@@ -29,7 +29,7 @@ def case(cid=1,zone='search',bid=28,planned=False,single=False,spend=8,orders=1,
  for n in c['nm_settings']:n['bids_kopecks']={zone:bid}
  if single:c['nm_settings']=c['nm_settings'][:1]
  b['campaigns'][0]['zone']='поиск'if zone=='search'else'рекомендации'
- e=s['economics']['rows']['10'];e.update(expected_margin_before_ads_cny=6,sample_size=0 if planned else 20,buyout_fallback=planned,commission_policy_fallback=planned,buyout=.3,planned_buyout_source='approved-plan'if planned else None)
+ e=s['economics']['rows']['10'];e.update(expected_margin_before_ads_cny=6,sample_size=0 if planned else 20,sample_reliable=not planned,buyout_fallback=planned,commission_policy_fallback=planned,buyout=.3,planned_buyout_source='approved-plan'if planned else None)
  return b,s,{str(cid)+':10':28}
 class AllCampaigns(unittest.TestCase):
  def setUp(self):self.guard=patch.object(socket.socket,'connect',side_effect=AssertionError('No live network'));self.guard.start()
@@ -43,6 +43,8 @@ class AllCampaigns(unittest.TestCase):
        b,s,m=case(zone=zone,bid=bid,planned=planned)
        for n in s['batches']['a']['campaigns']['adverts'][0]['nm_settings']:n['subject']=dict(id=sid)
        out=apply(b,s,m);r=out['campaigns'][0]['focus'][0]
+       if planned:
+        self.assertIsNone(r['action']);self.assertTrue(r['held_unreliable_ordered_economics']);continue
        self.assertEqual(r['action']['kind'],'ad_exclude_sku'if bid==28 else'ad_set_bid')
        self.assertEqual(r['comparison']['to_days'],['2026-11-14'])
        io=IO();out=review(io,attach(out,s),s)
