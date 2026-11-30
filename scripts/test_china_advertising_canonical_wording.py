@@ -34,6 +34,17 @@ class CanonicalWording(unittest.TestCase):
  def test_new_facts_can_change_recommendation(self):
   io=IO();self.run_final(io,bundle());b=bundle(dict(kind='ad_exclude_sku'));b['campaigns'][0]['focus'][0]['current_bid_minor']=28
   self.assertEqual('ad_exclude_sku',self.run_final(io,b)['campaigns'][0]['attention'][0]['action']['kind'])
+ def test_buyout_reliability_change_is_a_material_fact(self):
+  io=IO();b=bundle();b['campaigns'][0]['focus'][0]['economics']=dict(sample_size=13)
+  first=self.run_final(io,b);b['campaigns'][0]['focus'][0]['economics']['sample_reliable']=False
+  b['campaigns'][0]['focus'][0]['decision']='Hold without scaling: cohort unreliable'
+  second=self.run_final(io,b)
+  self.assertNotEqual(first['decision_contract']['rows'][0]['facts_sha256'],second['decision_contract']['rows'][0]['facts_sha256'])
+  self.assertIsNone(second['decision_contract']['rows'][0]['action'])
+ def test_same_reliability_still_blocks_unexplained_verdict(self):
+  io=IO();b=bundle();b['campaigns'][0]['focus'][0]['economics']=dict(sample_size=13,sample_reliable=False)
+  self.run_final(io,b);b['campaigns'][0]['focus'][0]['decision']='Opposite judgment'
+  with self.assertRaises(ValueError):self.run_final(io,b)
 class CurrentStateIdentity(unittest.TestCase):
  def evaluate(self,io,b,bid):
   source=dict(batches={'0':dict(campaigns=dict(adverts=[dict(id=10,status=9,settings=dict(placements=dict(recommendations=True,search=False)),nm_settings=[dict(nm_id=1,bids_kopecks=dict(recommendations=bid,search=0))])]))})
