@@ -34,7 +34,7 @@ def main():
   if ns and c['status']==9 and c['id']!=42088552:
    zones=['search' if z=='search' else 'recommendation' for z,on in c['settings']['placements'].items() if on]
    out['minimums'][str(c['id'])]=wb('POST','/api/advert/v1/bids/min',{'advert_id':c['id'],'nm_ids':ns,'payment_type':'cpc','placement_types':zones})
- out['budgets']={str(c['id']):wb('GET','/adv/v1/budget',params={'id':c['id']}) for c in camps if c['status']==9 and any(n['nm_id']==1473244338 for n in c['nm_settings'])};out['stock_cogs']=read_stock(list(TARGETS.values()));out['economics']=source['economics'];out['completed_at']=now()
+ out['budgets']={'status':'unavailable','reason':'budget endpoint returned404; no budget mutation permitted'};out['stock_cogs']=read_stock(list(TARGETS.values()));out['economics']=source['economics'];out['completed_at']=now()
  h=dict(headers,Prefer='resolution=ignore-duplicates,return=representation')
  r=session.post(base+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,json={'cache_key':ROOT,'payload':out,'updated_at':now(),'expires_at':'2027-11-30T00:00:00Z'},timeout=(10,60));r.raise_for_status()
  print(json.dumps({'status':'complete','wb_writes':0,'telegram_calls':0,'observed_at':out['completed_at']}))
