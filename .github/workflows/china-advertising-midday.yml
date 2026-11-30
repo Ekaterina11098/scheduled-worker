@@ -108,3 +108,5 @@ jobs:
 # Failed SKU consistency checks withhold that action; unrelated verified rows can still be reported.
 
 # Verified published-stock counters are economic inputs, not timestamp-only refreshes.
+
+#30Nov: test fixtures explicitly distinguish reliable cohorts from immature planned models.
