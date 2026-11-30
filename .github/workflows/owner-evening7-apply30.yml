@@ -1,0 +1,39 @@
+name: Owner30Nov seven evening CPC raises
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-evening7-apply30.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-owner-evening7-apply30
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply exact seven evening raises without Telegram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Compile and validate exact owner scope
+        run: |
+          python -m py_compile scripts/owner_evening7_apply30.py
+          PYTHONPATH=scripts python - <<'PY'
+          from owner_evening7_apply30 import SPECS,bid_body,CIDS
+          assert len(SPECS)==7 and len({(s['campaign_id'],s['nm_id'],s['placement']) for s in SPECS})==7
+          assert CIDS==[40933588,40945478,41270309]
+          assert all(s['placement']=='recommendations' and s['target_minor']>s['old_minor'] for s in SPECS)
+          assert sum(len(b['nm_bids']) for b in bid_body(SPECS)['bids'])==7
+          assert bid_body([])=={'bids':[]}
+          print('Exact seven scope and empty-replay guard validated')
+          PY
+      - name: Fresh preflight exact seven CPC raises and full WB readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_evening7_apply30.py
