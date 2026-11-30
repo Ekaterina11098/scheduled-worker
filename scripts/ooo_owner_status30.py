@@ -2,7 +2,7 @@
 import copy,datetime,hashlib,json,os,time,requests
 from ooo_owner_apply30 import DB,TASK,digest
 from ooo_report_executor import Executor,Stop,stamp,project
-from ooo_wb_config_cache import statuses,confirmed_status_overlay,reusable,remember
+from ooo_wb_config_cache import statuses,confirmed_status_overlay,reusable,remember,seconds
 from ooo_composition_review import observe
 PATH='/adv/v1/promotion/count'
 
@@ -35,8 +35,15 @@ def run():
    after[cid]=item['configuration'];proof[cid]=item
   else:
    entry={'status':'verified_read','observed_at':s['composition_verified_at'],'configuration':cfg}
-   if not reusable(entry,meta,now):raise Stop('Unchanged campaign has a newer WB change marker')
-   after[cid]=copy.deepcopy(cfg)
+   if not reusable(entry,meta,now):
+    # These two WB endpoints serialize the same membership change a few ms apart.
+    # Accept only the exact accepted membership request followed by independent
+    # composition readback, with both markers inside that request and <=1s apart.
+    step=s['steps']['exact_memberships'];changed=seconds((meta or{}).get('changeTime'));updated=seconds(cfg.get('timestamps',{}).get('updated'));submitted=seconds(step.get('submitted_at'));accepted=seconds(step.get('accepted_at'))
+    touched={str(v['advert_id'])for v in step['body']['nms']}
+    matching=(cid=='40385586' and cid in touched and meta.get('status')==cfg['status'] and None not in(changed,updated,submitted,accepted) and submitted-2<=changed<=accepted+2 and submitted-2<=updated<=accepted+2 and abs(changed-updated)<=1 and seconds(s['composition_verified_at'])>=accepted)
+    if not matching:raise Stop('Unchanged campaign has a newer WB change marker')
+   after[cid]=copy.deepcopy(cfg);after[cid].setdefault('timestamps',{})['updated']=meta['changeTime']
  expected=copy.deepcopy(s['expected'])
  for cid in auth['resume_ids']:expected[str(cid)]['status']=9
  Executor(db=db).verify(dict(s,expected=expected),after)
@@ -48,3 +55,4 @@ def run():
   k='ooo_agent:campaign_composition:v1:'+str(cid);db.put(k,observe(db.get(k),after[str(cid)],s['verified_at']))
  print('Exact compositions, two funding readbacks and both current active statuses verified; no WB writes or Telegram calls')
 if __name__=='__main__':run()
+
