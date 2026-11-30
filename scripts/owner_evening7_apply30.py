@@ -45,7 +45,7 @@ def run():
   nonlocal writes
   allowed=method=='GET' and host=='advert-api.wildberries.ru' and path in ['/api/advert/v2/adverts','/api/advert/v1/config','/adv/v3/fullstats']
   allowed|=method=='GET' and host=='discounts-prices-api.wildberries.ru' and path=='/api/v2/list/goods/filter' and params['filterNmID'] in [s['nm_id'] for s in SPECS]
-  allowed|=method=='POST' and host=='advert-api.wildberries.ru' and path=='/api/advert/v1/bids/min' and body['advert_id'] in CIDS and body['nm_ids']==[s['nm_id'] for s in SPECS if s['campaign_id']==body['advert_id']] and body['payment_type']=='cpc' and body['placement_types']==['recommendations']
+  allowed|=method=='POST' and host=='advert-api.wildberries.ru' and path=='/api/advert/v1/bids/min' and body['advert_id'] in CIDS and body['nm_ids']==[s['nm_id'] for s in SPECS if s['campaign_id']==body['advert_id']] and body['payment_type']=='cpc' and body['placement_types']==['recommendation']
   allowed|=method=='POST' and host=='marketplace-api.wildberries.ru' and path=='/api/v3/stocks/2126188' and set(body)=={'chrtIds'}
   if method=='PATCH':
    assert host=='advert-api.wildberries.ru' and path=='/api/advert/v1/bids' and body==allowed_body and writes==0
@@ -69,13 +69,17 @@ def run():
   return g
  def save():db('POST',ROOT+':execution',e)
  approve();prior=db('GET',ROOT+':execution')
+ if prior and prior['status']=='blocked' and prior.get('wb_writes')==0:
+  db('POST',ROOT+':preflight_attempt1',prior,True)
+  prior=None;restart_verified_no_writes=True
+ else:restart_verified_no_writes=False
  if prior:
   assert prior['status']=='verified','Existing journal: inspect, never replay uncertain writes'
   cs=campaigns()
   assert all(member(cs[str(s['campaign_id'])],s['nm_id'])['bids_kopecks'][s['placement']]==s['target_minor'] for s in SPECS)
   print(json.dumps({'status':'verified_already','count':7,'wb_writes':0,'telegram_calls':0}));return
  e={'status':'preflight','created_at':now(),'approval_key':ROOT+':approval','specs':SPECS,'items':[],'wb_writes':0,'price_writes':0,'budget_writes':0,'telegram_calls':0,'early_test_exception':True}
- assert db('POST',ROOT+':execution',e,True),'Concurrent execution'
+ assert db('POST',ROOT+':execution',e,not restart_verified_no_writes),'Concurrent execution'
  try:
   source=db('GET',INPUT);assert source
   economics=source['economics']
@@ -85,9 +89,9 @@ def run():
   for cid in CIDS:
    c=before[str(cid)];assert c['status']==9 and c['currency']=='CNY' and c['bid_type']=='manual' and c['settings']['payment_type']=='cpc' and c['settings']['placements']['recommendations'] is True
    ns=[s['nm_id'] for s in SPECS if s['campaign_id']==cid]
-   q=wb('POST','/api/advert/v1/bids/min',{'advert_id':cid,'nm_ids':ns,'payment_type':'cpc','placement_types':['recommendations']})
+   q=wb('POST','/api/advert/v1/bids/min',{'advert_id':cid,'nm_ids':ns,'payment_type':'cpc','placement_types':['recommendation']})
    for n in q['bids']:
-    vals=[b['value'] for b in n['bids'] if b['type']=='recommendations' and b['currency']=='CNY'];assert len(vals)==1;minima[(cid,n['nm_id'])]=vals[0]
+    vals=[b['value'] for b in n['bids'] if b['type']=='recommendation' and b['currency']=='CNY'];assert len(vals)==1;minima[(cid,n['nm_id'])]=vals[0]
   raw=wb('GET','/adv/v3/fullstats',params={'ids':','.join(map(str,CIDS)),'beginDate':'2026-11-28','endDate':'2026-11-30'});assert sorted(c['advertId'] for c in raw)==CIDS;e['historical_and_today_statistics']=raw
   stock=read_stock([s['article'] for s in SPECS]);assert stock['coverage_complete'] and stock['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a' and stock['cost_currency']=='CNY';e['stock_cogs']=stock
   stockmap={r['article']:r for r in stock['rows']};assert set(stockmap)=={s['article'] for s in SPECS}
