@@ -51,12 +51,6 @@ class Runner:
   d=self.call('/api/advert/v3/adverts',params={'advertIds':','.join(map(str,sorted(ids)))})
   if d.get('next')or {c['advertId']for c in d['adverts']}!=set(ids):raise ValueError('Configuration coverage')
   return {str(c['advertId']):c for c in d['adverts']}
- def verify_new(self,c,require_rate=True):
-  if c['status']not in(4,11)or c['currency']!='RUB'or c['settings']!={'name':self.a['name'],'placements':['search'],'paymentType':'cpc'}:raise ValueError('New draft is not exact search-only CPC configuration')
-  if {n['nmId']for n in c['nms']}!={a['nm']for a in self.a['items']}or any(n['subject']['id']!=756 for n in c['nms']):raise ValueError('New membership/category mismatch')
-  if require_rate and any(n['bids']!=[{'type':'search','value':175}]for n in c['nms']):raise ValueError('Exact175search bids not verified')
-
-
  def budget(self):
   d=self.call('/api/advert/v2/budget','POST',{'advertIds':[42139004]})
   if len(d['adverts'])!=1 or d['adverts'][0]['advertId']!=42139004 or d['adverts'][0]['currency']!='RUB':raise ValueError('Budget coverage/currency mismatch')
@@ -66,7 +60,7 @@ class Runner:
   if any(n['bids']!=self.a['bids_before'][str(n['nmId'])]for n in c['nms']):raise ValueError('Existing bid differs from owner approved unchanged rates')
  def execute(self):
   self.guard();self.wb.identity()
-  ids=[35653441,36514081,37155100,37363108,37757330,39410834,39343230,39634287,40192945,40428505,40428689,41519685,41519741,42139004,42197035,42197457,42139004,42215760,42292345]
+  ids=[35654841,36514081,37155100,37363108,37757330,39410834,39483230,39634287,40192945,40428505,40428689,41519685,41519741,42139004,42197035,42197457,42215512,42215760,42292485]
   before=self.configs(ids);members=set(self.a['members_before']);remaining=members-set(self.a['remove']);self.validate(before['42139004'],members,11)
   self.s.update(before=before,before_at=stamp(),planned={},expected_members=sorted(remaining));self.save()
   if len(remaining)!=34:raise ValueError('Expected34members')
