@@ -69,14 +69,12 @@ jobs:
                   except ProbeError as error:
                       save(label, {'status': error.status, 'detail': sanitize(error.detail)})
 
-              ids = [1143980992, 1143990885, 837610465, 996265063]
-              read('dorce-seller', 'wb_seller', dict(supplier_id=123663, report='products', fbs=1, limit=500, **dates))
-              for sku in ids:
-                  read('dorce-item:' + str(sku), 'wb_sku', dict(sku=sku, report='by_period', **dates))
+              read('luigi-seller', 'wb_seller', dict(supplier_id=257702, report='products', fbs=1, limit=500, **dates))
+              read('luigi-item', 'wb_sku', dict(sku=1189749940, report='by_period', **dates))
               return {'status': 'complete'}
 
           result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_reports)
-          save('connection-dorce', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
+          save('connection-luigi', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
                {'schemas': [t for t in result.get('tools', []) if t['name'] in ('wb_category_stats', 'wb_brand', 'wb_sku') or 'search' in t['name']]})
           print('MPStats fetch status:', result['status'])
           if not result.get('connected'):
