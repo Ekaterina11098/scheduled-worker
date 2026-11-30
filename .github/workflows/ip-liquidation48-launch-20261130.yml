@@ -1,0 +1,31 @@
+name: Execute exact owner restrictions 30Nov
+on:
+  push:
+    paths: ['.github/workflows/ip-liquidation48-launch-20261130.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-advertising-agent
+  cancel-in-progress: false
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f6cedb1a56fd458bbbe34902ffe887a074e601c
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_liquidation48_launch_20261130.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_liquidation48_launch_20261130.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
