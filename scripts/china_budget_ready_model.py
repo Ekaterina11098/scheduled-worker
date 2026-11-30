@@ -106,6 +106,9 @@ def attach(bundle,source,changes):
 
 def validate_funding(io,item,before):
  """Fresh price, own COGS/availability and exact bid composition before an explicitly approved deposit."""
+ if item.get('owner_cash30_contract'):
+  from china_owner_cash30_contract import validate as validate_cash30
+  return validate_cash30(io,item,before)
  if item.get('owner_cash25_contract'):
   from china_owner_cash25_contract import validate as validate_cash25
   return validate_cash25(io,item,before)
