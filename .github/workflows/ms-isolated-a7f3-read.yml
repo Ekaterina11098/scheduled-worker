@@ -1,0 +1,60 @@
+name: Apply privately authorized isolated payment correction
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-isolated-a7f3-read.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ms-cny-selected-chain
+  cancel-in-progress: false
+jobs:
+  correct:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Journal verify and correct authorized payments only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,time,urllib.request,urllib.parse,urllib.error,datetime,copy
+          root="ms_payment_fix:20261130:isolated:a7f3:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          st=os.environ["SUPABASE_SECRET_KEY"]
+          sh={"Authorization":"Bearer "+st,"apikey":st,"Content-Type":"application/json"}
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Content-Type":"application/json","Accept":"application/json;charset=utf-8"}
+          def req(url,h,method="GET",body=None):
+              q=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=h,method=method)
+              with urllib.request.urlopen(q,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+          def read(k):
+              rows=req(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+root+k,"select":"payload"}),sh)
+              return rows[0]["payload"] if rows else None
+          def save(k,p,claim=False):
+              h=dict(sh,Prefer=("resolution=ignore-duplicates,return=representation" if claim else "resolution=merge-duplicates,return=minimal"))
+              out=req(sb+"?on_conflict=cache_key",h,"POST",{"cache_key":root+k,"payload":p,"updated_at":now(),"expires_at":"2027-11-28T00:00:00Z"})
+              if claim:assert out and len(out)==1,"Existing intent; never replay"
+              assert read(k)==p,"Journal readback mismatch"
+          def href(x):return x.get("meta",{}).get("href","").split("?")[0]
+          def ms(url,method="GET",body=None):
+              assert url.startswith(base)
+              if method!="GET":assert url in allowed and method=="PUT"
+              return req(url,mh,method,body)
+          allowed=set()
+          def rate(d):
+              return (href(d["rate"]["currency"]), d["rate"].get("value",1))
+          cfg=read("config:v1")
+          url=base+"entity/purchaseorder/"+cfg["order"]["id"]
+          o=ms(url)
+          result=[]
+          for ref in o.get("payments",[]):
+              p=ms(href(ref))
+              result.append({"name":p["name"],"id":p["id"],"sum":p["sum"],"rate":rate(p),"ops":[{"target":href(x),"amount":x.get("linkedSum"),"type":x["meta"].get("type")} for x in p.get("operations",[])]})
+          save("diagnostic:v1",{"paid":o["payedSum"],"rate":rate(o),"payments":result})
