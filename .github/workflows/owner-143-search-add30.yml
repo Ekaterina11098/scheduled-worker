@@ -1,0 +1,25 @@
+name: Owner30Nov 143 search addition28
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-143-search-add30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-143-search-add30, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Add owner approved 143 search only with GUA checks'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Current price GUA stock economics minimum addition and readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_143_search_add30.py
