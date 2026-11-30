@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Verify daily API history'
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Inspect dated price fields'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,10 +68,14 @@ jobs:
                       return {'length': len(value), 'first': inspect(value[0], depth+1) if value and depth < 5 else None}
                   if isinstance(value, dict):
                       return {key: (inspect(item, depth+1) if isinstance(item, (dict, list)) and depth < 5 else item
-                                    if key.lower() in ('date', 'dt', 'spp', 'price_spp', 'discount', 'final_price', 'price', 'status') else type(item).__name__)
-                              for key, item in list(value.items())[:45]}
+                                    if key.lower() in ('date', 'dt', 'spp', 'price_spp', 'discount', 'final_price', 'price', 'status', 'spp_avg', 'spp_percent', 'price_after_spp') else type(item).__name__)
+                              for key, item in list(value.items())[:100]}
                   return type(value).__name__
-              return {'status': 'received', 'shape': inspect(reply)}
+              return {'status': 'received', 'shape': inspect(reply),
+            'keys': list(reply) if isinstance(reply, dict) else [],
+            'balance': inspect(unpack_tool(call('tools/call', {'name': 'wb_sku', 'arguments': {
+                'sku': 1473243442, 'report': 'balance_by_day', 'd1': '2026-11-21', 'd2': '2026-11-29', 'fbs': 1
+            }})))}
           
           result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_daily)
           receipt = {k: result[k] for k in ('status', 'extra_reads', 'executed_data_tools') if k in result}
