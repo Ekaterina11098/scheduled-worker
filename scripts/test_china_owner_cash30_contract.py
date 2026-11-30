@@ -1,7 +1,10 @@
 import unittest,sys,types,hashlib,json,copy
 from datetime import datetime,timezone,timedelta
 def digest(v):return hashlib.sha256(json.dumps(v,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
-sys.modules['china_loss_control']=types.SimpleNamespace(digest=digest)
+try:
+ from china_loss_control import digest
+except ModuleNotFoundError:
+ sys.modules['china_loss_control']=types.SimpleNamespace(digest=digest)
 import china_owner_cash30_contract as c
 class IO:
  def __init__(self):
