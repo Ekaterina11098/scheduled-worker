@@ -1,0 +1,48 @@
+name: Owner30Nov two adds eleven trial raises
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-screen13-apply30.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-owner-screen13-apply30
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply owner exact two adds eleven raises without Telegram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Compile and check authorized scope and membership preservation
+        run: |
+          python -m py_compile scripts/owner_screen13_apply30.py
+          PYTHONPATH=scripts python - <<'PY'
+          import copy
+          from owner_screen13_apply30 import SPECS,addbody,bidbody,exact_membership,proj
+          assert len(SPECS)==13 and sum(s['kind']=='ad_add_sku' for s in SPECS)==2 and sum(s['kind']=='ad_set_bid' for s in SPECS)==11
+          assert len({(s['campaign_id'],s['nm_id'],s['placement']) for s in SPECS})==13
+          prior={1535337770,1535337769,1473243912,1473243904,1473243894,1473243900,1535337773,1473244342,1473243827,1473243901,1560345290,1473243913,1473243825}
+          assert not prior.intersection(s['nm_id'] for s in SPECS)
+          adds=[s for s in SPECS if s['kind']=='ad_add_sku']
+          assert {(s['campaign_id'],s['nm_id'],s['target_minor']) for s in adds}=={(41055480,1473243452,28),(40933588,1473242587,28)}
+          assert all(addbody(s)['nms'][0]['nms']['delete']==[] for s in adds)
+          assert bidbody([])=={'bids':[]}
+          s=adds[0];before={'id':s['campaign_id'],'status':9,'bid_type':'manual','currency':'CNY','settings':{'x':1},'nm_settings':[{'nm_id':1,'subject':{'id':50},'bids_kopecks':{'search':0,'recommendations':28}}]}
+          after=copy.deepcopy(before);after['nm_settings'].append({'nm_id':s['nm_id'],'subject':{'id':50},'bids_kopecks':{'search':0,'recommendations':28}})
+          assert exact_membership(before,after,s)
+          bad=copy.deepcopy(after);bad['nm_settings'][0]['bids_kopecks']['recommendations']=30
+          assert not exact_membership(before,bad,s)
+          print('13-item exact scope, no prior13 overlap, membership preservation checks passed')
+          PY
+      - name: Fresh preflight, scoped two additions and eleven bids, full WB readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_screen13_apply30.py
