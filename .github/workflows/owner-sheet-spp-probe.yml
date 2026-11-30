@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[sheet-spp] Start daily SPP snapshots')
+    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[sheet-spp] Import MPStats reported SPP')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -97,17 +97,12 @@ jobs:
                   if type(spp) not in (int,float) or not math.isfinite(spp) or not 0 <= spp <= 100:
                       variants[nm].add(None)
                       continue
-                  before, after = row.get('price_after_discount'), row.get('price_after_spp')
-                  if (type(before) not in (int,float) or type(after) not in (int,float)
-                          or not 0 < after <= before or abs((1-after/before)*100 - spp) > 1.5):
-                      variants[nm].add(None)
-                      continue
                   variants[nm].add(spp)
               samples = [{'date': date_arg, 'nm': nm, 'spp_pct': next(iter(values))}
                          for nm, values in sorted(variants.items()) if len(values) == 1 and None not in values]
               if not samples:
                   return {'status': 'no_confirmed_spp'}
-              return {'status': 'complete', 'rows': samples, 'asof': observed.isoformat()}
+              return {'status': 'complete', 'rows': samples, 'asof': observed.isoformat(), 'report_skus': len(variants)}
           
           result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=collect)
           snapshot = result.get('extra_reads') or {'status': result['status']}
@@ -118,7 +113,7 @@ jobs:
               merged.update({(row['date'],row['nm']):row for row in snapshot['rows']})
               cache.put(KEY, {'status': 'complete', 'source': 'MPStats lk_wb_products', 'cabinet': 10026946,
                               'asof': snapshot['asof'], 'rows': list(merged.values())})
-          receipt = {'status': snapshot['status'], 'asof': now.isoformat(), 'count': len(snapshot.get('rows',[]))}
+          receipt = {'status': snapshot['status'], 'asof': now.isoformat(), 'count': len(snapshot.get('rows',[])), 'report_skus': snapshot.get('report_skus')}
           cache.put(KEY+':last_attempt', receipt)
           print(json.dumps(receipt))
           if snapshot['status'] != 'complete':
