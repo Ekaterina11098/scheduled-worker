@@ -1,0 +1,32 @@
+name: Owner30Nov replace advertising and budgets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-replace-reports30.yml']
+permissions:
+  contents: read
+concurrency:
+  group: china-owner-replace-reports30
+  cancel-in-progress: false
+jobs:
+  replace:
+    if: github.event.head_commit.message == 'Replace both China reports30 with corrected buttons without WB changes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5
+      - name: Verify frozen cash confirmation guards
+        run: python -m unittest discover -s scripts -p test_china_owner_cash30_contract.py
+      - name: Edit existing two reports and bind corrected callbacks
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          CHINA_TELEGRAM_BOT_TOKEN: ${{ secrets.CHINA_TELEGRAM_BOT_TOKEN }}
+        run: python scripts/owner_replace_reports30.py
