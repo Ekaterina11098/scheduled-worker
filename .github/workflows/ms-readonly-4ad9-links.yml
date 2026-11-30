@@ -1,0 +1,72 @@
+name: Audit all supplier payment links read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-readonly-4ad9-links.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read reverse payment links
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,urllib.request,urllib.parse,urllib.error,datetime
+          root="ms_access_probe:20261130:f361:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          token=os.environ["SUPABASE_SECRET_KEY"]
+          def request(url,headers,method="GET",body=None):
+              req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
+              with urllib.request.urlopen(req,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip": raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          sh={"Authorization":"Bearer "+token,"apikey":token,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
+          def save(payload):
+              at=datetime.datetime.now(datetime.timezone.utc).isoformat()
+              request(sb+"?on_conflict=cache_key",sh,"POST",{"cache_key":root+"result:v1","payload":dict(payload,at=at),"updated_at":at,"expires_at":"2027-11-28T00:00:00Z"})
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Accept":"application/json;charset=utf-8","Content-Type":"application/json"}
+          result_key=root
+          def read(key):
+              rows=request(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+key,"select":"payload"}),sh)
+              return rows[0]["payload"] if rows else None
+          def href(d):
+              return d["meta"]["href"].split("?")[0]
+          def ms(url):
+              assert url.startswith(base)
+              return request(url,mh)
+          def signature(p):
+              return (p["sum"],p["applicable"],p.get("rate"),[(href(x),x["linkedSum"]) for x in p["operations"]])
+          root="ms_payment_recalc:20261130:reverse:"
+          try:
+              b=read(result_key+"result:v1")
+              url=base+"entity/purchaseorder/"+b["order_id"]
+              o=ms(url)
+              agent=href(o["agent"])
+              links=[]
+              totals={}
+              for entity in ("paymentout","cashout","paymentin","cashin"):
+                  offset=0
+                  while True:
+                      query=urllib.parse.urlencode({"filter":"agent="+agent,"limit":100,"offset":offset})
+                      page=ms(base+"entity/"+entity+"?"+query)
+                      for p in page["rows"]:
+                          matches=[x["linkedSum"] for x in p.get("operations",[]) if href(x)==url]
+                          if matches:
+                              links.append({"type":entity,"id":p["id"],"name":p["name"],"sum":p["sum"],"rate":p.get("rate"),"applicable":p["applicable"],"linked":matches})
+                      offset+=len(page["rows"])
+                      if offset>=page["meta"]["size"] or not page["rows"]:
+                          break
+                  totals[entity]=offset
+              save({"status":"read_verified","links":links,"scanned":totals,"paid":o["payedSum"],"order_fields":sorted(o.keys())})
+          except Exception as e:
+              reason="HTTP_"+str(e.code) if isinstance(e,urllib.error.HTTPError) else type(e).__name__
+              save({"status":"stopped","reason":reason})
+              raise SystemExit(1)
