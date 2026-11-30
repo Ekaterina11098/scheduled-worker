@@ -1,12 +1,10 @@
 name: Owner read-only active campaign review 30Nov
 on:
-  push:
-    paths: ['.github/workflows/ip-active-review-20261130.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   read:
     runs-on: ubuntu-latest
