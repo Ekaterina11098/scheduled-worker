@@ -64,3 +64,12 @@ console.log('PASS: separate funding confirmation waits for WB-verified ad prepar
  await w.click('gadd');await w.click('review');const r2=w.cache.get(ROOT+'review_message:1001');await w.click('confirm'+r2.selection_hash,7,1001);assert.equal(w.jobs.length,1);
 }
 console.log('PASS: all preparation items require one complete, explicit ad selection; partial selection makes no job or claim');
+
+{
+ const w=fixture();const o=w.cache.get('china_agent:loss_plan:v1:test'),b=w.cache.get(ROOT+'message:10');
+ o.visible_from='2026-11-11T07:30:00Z';b.receipt.date=Date.parse('2026-11-11T07:00:00Z')/1000;b.receipt.edit_date=Date.parse(o.visible_from)/1000;
+ assert.match((await w.click('gup')).text,/Выбрано: 1/);assert.equal(w.jobs.length,0);
+ delete b.receipt.edit_date;assert.match((await w.click('gadd')).text,/после создания/);assert.equal(w.jobs.length,0);
+ b.receipt.edit_date=Date.parse(o.visible_from)/1000-1;assert.match((await w.click('gadd')).text,/после создания/);
+}
+console.log('PASS: verified edited report accepts selection; original or stale receipt rejects; no execution');
