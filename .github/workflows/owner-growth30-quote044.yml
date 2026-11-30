@@ -1,0 +1,22 @@
+name: Owner30Nov extra search minimum read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-growth30-quote044.yml']
+permissions: {contents: read}
+jobs:
+  quote:
+    if: github.event.head_commit.message == 'Verify044 search minimum without changing campaigns'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/owner_growth30_quote044.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
