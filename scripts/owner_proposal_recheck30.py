@@ -56,7 +56,7 @@ def run():
   nm=next(n['nm_id']for n in cp['nm_settings']if n['subject']['id']==(61 if cid==42068186 else 50))
   time.sleep(2)
   out['minimums'][str(cid)]=req('POST','https://advert-api.wildberries.ru/api/advert/v1/bids/min',{'advert_id':cid,'nm_ids':[nm],'payment_type':'cpc','placement_types':[typ]})
- out.update(status='complete',completed_at=now(),calls=calls)
+ out.update(status='complete',completed_at=now(),calls=list(calls))
  req('POST',sb+'/rest/v1/telegram_api_cache',{'cache_key':ROOT+':reads','payload':out,'updated_at':now(),'expires_at':'2036-11-30T00:00:00Z'},params={'on_conflict':'cache_key'})
  saved=get(ROOT+':reads');assert saved==out,'Saved audit mismatch'
  print(json.dumps({'status':'complete','completed_at':out['completed_at'],'campaigns':len(out['campaigns']['adverts']),'prices':len(rows),'wb_writes':0,'ms_writes':0,'telegram_calls':0}))
