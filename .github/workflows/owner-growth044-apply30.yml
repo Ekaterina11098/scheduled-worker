@@ -1,0 +1,27 @@
+name: Owner30Nov044 search bid exact change
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-growth044-apply30.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-owner-growth044-apply30
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply owner044 search030 only without Telegram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Fresh preflight exact one bid and independent WB readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_growth044_apply30.py
