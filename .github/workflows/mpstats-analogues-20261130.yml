@@ -27,88 +27,58 @@ jobs:
       - name: Read MPStats and save to existing private cache
         env:
           PYTHONPATH: source
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           python - <<'PY'
-          import re, requests
-          from concurrent.futures import ThreadPoolExecutor
+          import os
           from datetime import datetime, timezone, timedelta
+          from analytics.mpstats_probe import discover, unpack_tool, sanitize, ProbeError
           from analytics.collect import database
 
-          root = 'owner:mpstats:analogues:20261130:'
-          cache = database('GET', 'telegram_api_cache', params={
-              'cache_key': 'like.' + root + '*', 'select': 'cache_key,payload', 'limit': 300
-          })
-          own, market, refs = {}, {}, {}
-          for record in cache:
-              key, payload = record['cache_key'][len(root):], record['payload']
-              if key.startswith('card:'):
-                  data = payload.get('value', {})
-                  if data.get('vendor_code'):
-                      refs[key.split(':')[1]] = data['vendor_code']
-              for row in payload.get('rows', []):
-                  ident = row.get('id')
-                  if not ident or not row.get('thumb'):
-                      continue
-                  if key.startswith('veschi:'):
-                      if 'сумк' in row.get('name', '').lower():
-                          own[ident] = row
-                  elif key.startswith(('market:', 'similar:', 'Mivan:', 'KOTLAND:')) and row.get('brand', '').lower() != 'veschi':
-                      market[ident] = row
-
-          def dims(row):
-              return sorted(int(row.get('package_' + dim) or 0) for dim in ('width', 'length', 'height'))
-
-          def eligible(row):
-              name = row.get('name', '').lower()
-              if row.get('revenue', 0) < 100000 or not 2200 <= (row.get('final_price_average') or 0) <= 14000:
-                  return False
-              if re.search(r'шоппер|рюкзак|дорожн|поясн|искусствен|эко.?кож|косметич|пляжн|авоськ|a4|а4', name):
-                  return False
-              return 'сумк' in name or 'клатч' in name
-
-          def rank(row, target):
-              name = row.get('name', '').lower()
-              distance = sum(abs(x-y) for x,y in zip(dims(row), target))
-              if re.search(r'кож|кросс|через плечо|клатч', name):
-                  distance -= 4
-              if re.search(r'замш|тоут|большая', name):
-                  distance += 5
-              return distance, -row['revenue']
-
-          candidates = {}
-          for target in ([9, 16, 22], [9, 21, 25], [12, 24, 31]):
-              for row in sorted(filter(eligible, market.values()), key=lambda r: rank(r, target))[:65]:
-                  candidates[row['id']] = row
-          data = dict(own)
-          data.update(candidates)
-
-          def read_card(item):
-              ident, row = item
-              match = re.fullmatch(r'(https://basket-[\d]+\.wbbasket\.ru/vol\d+/part\d+/\d+)/images/[^?]+', row['thumb'])
-              if not match:
-                  return {'id': ident, 'error': 'invalid_photo_path'}
-              try:
-                  response = requests.get(match.group(1) + '/info/ru/card.json', timeout=9)
-                  if response.status_code != 200:
-                      return {'id': ident, 'error': str(response.status_code)}
-                  body = response.json()
-                  opts = {o.get('name'):o.get('value') for o in body.get('options', [])
-                          if re.search(r'состав|предмета|фактура|застеж|особенности|модель', o.get('name', ''), re.I)}
-                  return {'id': ident, 'code': body.get('vendor_code'), 'desc': (body.get('description') or '')[:1200],
-                          'options': opts, 'colors': body.get('colors', []), 'thumb': row['thumb'],
-                          'itemid': body.get('imt_id')}
-              except (requests.RequestException, ValueError):
-                  return {'id': ident, 'error': 'request_failed'}
-
-          with ThreadPoolExecutor(max_workers=12) as executor:
-              cards = list(executor.map(read_card, data.items()))
-          now = datetime.now(timezone.utc)
-          for offset in range(0, len(cards), 100):
+          def save(label, payload):
               database('POST', 'telegram_api_cache', body={
-                  'cache_key': root + 'wb-cards:' + str(offset), 'payload': {'rows': cards[offset:offset+100]},
-                  'updated_at': now.isoformat(), 'expires_at': (now + timedelta(days=7)).isoformat()
+                  'cache_key': 'owner:mpstats:analogues:20261130:' + label,
+                  'payload': payload,
+                  'updated_at': datetime.now(timezone.utc).isoformat(),
+                  'expires_at': (datetime.now(timezone.utc) + timedelta(days=7)).isoformat()
               }, params={'on_conflict': 'cache_key'})
-          print('Completed public product-card lookups:', sum('error' not in card for card in cards))
+
+          dates = dict(d1='2026-10-31', d2='2026-11-29')
+          columns = set('id itemid sku name brand seller supplier_id color sales purchase revenue subject thumb final_price_average package_width package_height package_length vendor_code article model'.split())
+
+          def read_reports(call, checks, known):
+              def read(label, name, args):
+                  if name not in known:
+                      save(label, {'status': 'missing_tool'})
+                      return
+                  try:
+                      value = sanitize(unpack_tool(call('tools/call', dict(name=name, arguments=args))))
+                      rows = value.get('data') if isinstance(value, dict) else value
+                      if isinstance(rows, list):
+                          meta = {k: v for k, v in value.items() if k != 'data' and isinstance(v, (str, int, float, bool))} if isinstance(value, dict) else {}
+                          fields = sorted({k for row in rows[:10] if isinstance(row, dict) for k in row})
+                          for offset in range(0, len(rows), 250):
+                              save(label + ':' + str(offset), {'rows': [{k: v for k, v in row.items()
+                                  if k in columns or any(x in k for x in ('purchase', 'buyout', 'vendor', 'article', 'material', 'revenue', 'sale'))}
+                                  for row in rows[offset:offset+250] if isinstance(row, dict)]})
+                          save(label, {'status': 'received', 'count': len(rows), 'meta': meta, 'fields': fields})
+                      else:
+                          save(label, {'status': 'other_shape', 'value': value})
+                  except ProbeError as error:
+                      save(label, {'status': error.status, 'detail': sanitize(error.detail)})
+
+              for supplier in (3927474, 250111691, 250184767):
+                  read('seller-own:' + str(supplier), 'wb_seller', dict(supplier_id=supplier, report='products', fbs=1, limit=500, **dates))
+              for brand in ('5Sumok', 'Igermann', 'GERSHAN', 'RE PERFECT', 'LANOTTI', 'Mivan', 'KOTLAND'):
+                  read('brand-verify:' + brand, 'wb_brand', dict(name=brand, report='products', fbs=1, limit=250, **dates))
+              return {'status': 'complete'}
+
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_reports)
+          save('connection-v4', {k: result.get(k) for k in ('status', 'connected', 'executed_data_tools')} |
+               {'schemas': [t for t in result.get('tools', []) if t['name'] in ('wb_category_stats', 'wb_brand', 'wb_sku') or 'search' in t['name']]})
+          print('MPStats fetch status:', result['status'])
+          if not result.get('connected'):
+              raise SystemExit(1)
           PY
