@@ -1,0 +1,25 @@
+name: Owner30Nov 208 search bounded test
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-monday208-apply30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-monday208-apply30, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply owner approved 208 search test only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Recheck exact bid stock price economics then one write
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_monday208_apply30.py
