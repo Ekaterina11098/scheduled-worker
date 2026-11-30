@@ -43,7 +43,8 @@ def main():
  out['addition_quotes']={}
  for cid,nms in [(40933588,[1473242587]),(41055480,[1473243452,1473243094]),(41967612,[1473243890]),(41270309,[1473243444])]:
   zone='search' if cid==41967612 else 'recommendation'
-  out['addition_quotes'][str(cid)]=wb('POST','/api/advert/v1/bids/min',{'advert_id':cid,'nm_ids':nms,'payment_type':'cpc','placement_types':[zone]})
+  try:out['addition_quotes'][str(cid)]=wb('POST','/api/advert/v1/bids/min',{'advert_id':cid,'nm_ids':nms,'payment_type':'cpc','placement_types':[zone]})
+  except RuntimeError as ex:out['addition_quotes'][str(cid)]={'status':'unavailable_before_addition','error':str(ex),'nm_ids':nms,'placement':zone}
  out['stock_cogs']=read_stock(list(TARGETS.values()));out['economics']=source['economics'];out['completed_at']=now()
  h=dict(headers,Prefer='resolution=ignore-duplicates,return=representation')
  r=session.post(base+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,json={'cache_key':ROOT,'payload':out,'updated_at':now(),'expires_at':'2027-11-30T00:00:00Z'},timeout=(10,60));r.raise_for_status()
