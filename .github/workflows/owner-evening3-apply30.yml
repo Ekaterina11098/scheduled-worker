@@ -1,0 +1,41 @@
+name: Owner30Nov three additional evening CPC raises
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-evening3-apply30.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-owner-evening3-apply30
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply exact three evening raises without Telegram'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false,sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Compile and validate exact owner scope
+        run: |
+          python -m py_compile scripts/owner_evening3_apply30.py
+          PYTHONPATH=scripts python - <<'PY'
+          from owner_evening3_apply30 import SPECS,bid_body,CIDS
+          assert len(SPECS)==3 and len({(s['campaign_id'],s['nm_id'],s['placement']) for s in SPECS})==3
+          assert CIDS==[40933588,41967612]
+          assert {(s['campaign_id'],s['nm_id'],s['placement'],s['target_minor']) for s in SPECS}=={(41967612,1473244342,'search',30),(40933588,1473243827,'recommendations',30),(40933588,1473243901,'recommendations',36)}
+          assert sum(len(b['nm_bids']) for b in bid_body(SPECS)['bids'])==3
+          assert bid_body([])=={'bids':[]}
+          print('Exact three scope and empty-replay guard validated')
+          PY
+      - name: Fresh preflight exact three CPC raises and full WB readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_evening3_apply30.py
+# Fresh minimum quote enum corrected; previous preflight made zero WB writes.
+# Validate economics row envelope before any WB mutation.
