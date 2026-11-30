@@ -1,0 +1,92 @@
+name: Reconcile a verified supplier order payment total
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-recalculate-4ad9-order.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Refresh existing allocations and verify calculated total
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,gzip,urllib.request,urllib.parse,urllib.error,datetime
+          root="ms_access_probe:20261130:f361:"
+          sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          token=os.environ["SUPABASE_SECRET_KEY"]
+          def request(url,headers,method="GET",body=None):
+              req=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
+              with urllib.request.urlopen(req,timeout=45) as res:
+                  raw=res.read()
+                  if res.headers.get("Content-Encoding")=="gzip": raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          sh={"Authorization":"Bearer "+token,"apikey":token,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
+          def save(payload):
+              at=datetime.datetime.now(datetime.timezone.utc).isoformat()
+              request(sb+"?on_conflict=cache_key",sh,"POST",{"cache_key":root+"result:v1","payload":dict(payload,at=at),"updated_at":at,"expires_at":"2027-11-28T00:00:00Z"})
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Accept":"application/json;charset=utf-8","Content-Type":"application/json"}
+          result_key=root
+          def read(key):
+              rows=request(sb+"?"+urllib.parse.urlencode({"cache_key":"eq."+key,"select":"payload"}),sh)
+              return rows[0]["payload"] if rows else None
+          def href(d):
+              return d["meta"]["href"].split("?")[0]
+          def ms(url):
+              assert url.startswith(base)
+              return request(url,mh)
+          def signature(p):
+              return (p["sum"],p["applicable"],p.get("rate"),[(href(x),x["linkedSum"]) for x in p["operations"]])
+          root="ms_payment_recalc:20261130:order:"
+          try:
+              b=read(result_key+"result:v1")
+              assert b["status"]=="read_verified" and b["ms_mutations"]==0
+              url=base+"entity/purchaseorder/"+b["order_id"]
+              order=ms(url)
+              target=b["sum"]
+              assert order["name"]==b["name"] and order["moment"]==b["order_moment"]
+              assert order["sum"]==order["shippedSum"]==b["received"]==target
+              assert order["payedSum"] in (b["paid"],target)
+              baseline={p["id"]:p for p in b["payments"]}
+              links=[href(x) for x in order["payments"]]
+              assert len(links)==len(baseline)==2
+              assert all(u.startswith(base+"entity/paymentout/") or u.startswith(base+"entity/cashout/") for u in links)
+              current={u:ms(u) for u in links}
+              assert {p["id"] for p in current.values()}==set(baseline)
+              for p in current.values():
+                  old=baseline[p["id"]]
+                  assert p["sum"]==old["sum"] and p["applicable"]
+                  assert href(p["rate"]["currency"])==href(order["rate"]["currency"])
+                  assert p["rate"].get("value") in (None,1)
+                  assert [(href(x),x["linkedSum"]) for x in p["operations"]]==[(url,p["sum"])]
+              assert sum(p["sum"] for p in current.values())==target
+              assert not read(root+"result:v1"),"Prior result exists"
+              refreshed=0
+              if order["payedSum"]!=target:
+                  save({"status":"before_write","before_paid":order["payedSum"],"target":target})
+                  latest=ms(url)
+                  assert latest["updated"]==order["updated"] and latest["payedSum"]==order["payedSum"],"Order changed concurrently"
+                  request(url,mh,"PUT",{"rate":order["rate"]})
+                  refreshed=1
+              import time
+              for attempt in range(6):
+                  final=ms(url)
+                  if final["payedSum"]==target:
+                      break
+                  time.sleep(3)
+              assert final["sum"]==final["shippedSum"]==target and final["rate"]==order["rate"]
+              for u,p in current.items():
+                  assert signature(ms(u))==signature(p)
+              save({"status":"verified" if final["payedSum"]==target else "total_still_incorrect","paid":final["payedSum"],"sum":final["sum"],"received":final["shippedSum"],"refreshed":refreshed})
+              print("Payment refresh checked.")
+          except Exception as e:
+              reason=str(e) if isinstance(e,AssertionError) else ("HTTP_"+str(e.code) if isinstance(e,urllib.error.HTTPError) else type(e).__name__)
+              save({"status":"stopped","reason":reason,"refreshed":locals().get("refreshed",0)})
+              raise SystemExit(1)
