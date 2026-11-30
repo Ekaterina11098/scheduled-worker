@@ -1,7 +1,7 @@
 """Exact owner-reviewed cash reserve publication. Not an economic approval or auto funding."""
 import copy
 from datetime import datetime, timezone
-ROOT='china_agent:owner_report_replace:2026-11-30:r3'
+ROOT='china_agent:owner_report_replace:2026-11-30:r4'
 AMOUNTS={40933588:150,41155909:100,41298169:500,41325622:200,41332083:100,41779660:100,42068228:150}
 
 def check(io,item,before):
@@ -43,6 +43,7 @@ def check(io,item,before):
 
 def validate(io,item,before):
  record,e=check(io,item,before)
+ cid=item['campaign_id']
  # The owner reviews a cash reserve with disclosed risk, not a fabricated positive model.
  # Fresh prices and the exact verified composition still have to match the visible plan.
  from china_morning_readiness import current_prices
