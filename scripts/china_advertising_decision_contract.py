@@ -179,7 +179,7 @@ def finalize(io,bundle,source,minima):
    if not window:continue
    # Timestamp refresh alone must not create a new economic decision identity.
    e=r.get('economics',{})
-   facts=dict(cid=cp['id'],nm=r['nm'],window=window,cumulative=r.get('completed_exposure_guard'),status=cp.get('status'),blocker=r.get('data_blocker'),pending=r.get('pending_first_day'),current_bid=r.get('current_bid_minor'),minimum=r.get('minimum_bid_minor'),economics={k:e.get(k)for k in ('seller_price_cny','stock_free','published_stock','own_cogs_rub','buyout','sample_size','logistics_cny','commission_pct','expected_margin_before_ads_cny')})
+   facts=dict(cid=cp['id'],nm=r['nm'],window=window,cumulative=r.get('completed_exposure_guard'),status=cp.get('status'),blocker=r.get('data_blocker'),pending=r.get('pending_first_day'),current_bid=r.get('current_bid_minor'),minimum=r.get('minimum_bid_minor'),economics={k:e.get(k)for k in ('seller_price_cny','stock_free','published_stock','own_cogs_rub','buyout','sample_size','sample_reliable','buyout_fallback','commission_policy_fallback','planned_buyout_source','logistics_cny','commission_pct','expected_margin_before_ads_cny')})
    growth_inputs=source.get('full_growth_inputs')or{}
    published=(growth_inputs.get('published_stock')or{}).get('amounts')or{}
    if str(r['nm'])in published:
