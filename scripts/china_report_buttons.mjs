@@ -46,7 +46,7 @@ export async function handleReportButtons(config,cb,updateId,deps){
   if(review.actor_id!==actor.id)return answer('Это выбор другого участника. Под исходным PNG соберите свой выбор и нажмите «Посмотреть выбранное».',true);
  }
  if(!onReport&&!onReview)return answer('Откройте свой выбор кнопкой «Посмотреть выбранное» под исходным PNG.',true);
- if(original.visible_from&&Date.parse(original.visible_from)>Date.parse(binding?.receipt?.date?new Date(binding.receipt.date*1000).toISOString():review?.created_at||'')){
+ if(original.visible_from&&Date.parse(original.visible_from)>Date.parse(binding?.receipt?.date?new Date(Math.max(binding.receipt.date,Number.isSafeInteger(binding.receipt.edit_date)?binding.receipt.edit_date:0)*1000).toISOString():review?.created_at||'')){
   if(onReport)return answer('Отчёт обновлён после создания кнопок.',true);
  }
  const confirmationKey=ROOT+'confirmation:'+token+'-'+actor.id;
