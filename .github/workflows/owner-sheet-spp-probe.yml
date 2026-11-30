@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Verify daily client discount'
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[sheet-spp] Verify own-cabinet SPP dates'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,22 +54,42 @@ jobs:
         run: |
           python - <<'PY'
           import json, os
-          from datetime import date
-          from analytics.mpstats_probe import discover, unpack_tool
+          from analytics.mpstats_probe import discover, unpack_tool, ProbeError
+          from analytics.mpstats_gaps import execute_reads
           from china_cloud_cost_control import Cache
           
-          def read_daily(call, checks, seen):
-              if 'wb_sku' not in seen:
-                  return {'status': 'method_unavailable'}
-              reply = unpack_tool(call('tools/call', {'name': 'wb_sku', 'arguments': {
-                  'sku': 1473243442, 'report': 'balance_by_day', 'd1': '2026-11-21', 'd2': '2026-11-29', 'fbs': 1
-              }}))
-              rows = [{k: x.get(k) for k in ('data','client_sale','basic_sale','promo_sale','price','client_price','final_price','wallet_price')} for x in reply]
-              limits = checks['account_limits']
-              return {'status': 'received', 'rows': rows, 'quota': {key: limits.get(key) for key in ('available','use')}}
+          def read_spp(call, checks, seen):
+              def tool(name, args):
+                  return unpack_tool(call('tools/call', {'name': name, 'arguments': args}))
+              dates = ['2026-11-25', '2026-11-29', '2026-11-30']
+              observations = []
+              def save(cabinet, obs):
+                  report = (obs.get('data') or {}).get('data') or {}
+                  row = next((x for x in report.get('data',[]) if str(x.get('nm_id')) == '1473243442'), {})
+                  observations.append({'date': obs['arguments']['date_from'], 'status': obs['status'],
+                                       'created_at': report.get('created_at'),
+                                       'price_spp': row.get('price_spp'),
+                                       'price_after_spp': row.get('price_after_spp'),
+                                       'price_after_discount': row.get('price_after_discount')})
+              tasks = [{'cabinet':'token_3','tool':'lk_wb_products','key':'sheet-spp-'+day,
+                        'arguments':{'date_from':day,'date_to':day,'start_row':0,'end_row':1000}} for day in dates]
+              execute_reads(call,checks,seen,tasks,{},save,max_requests=len(tasks))
+              tokens = tool('repricer_tokens', {})
+              token_rows = tokens if isinstance(tokens,list) else (tokens.get('data') or tokens.get('tokens') or [])
+              scoped = [x for x in token_rows if isinstance(x,dict) and str(x.get('name','')).strip() == 'VESCHI Гонконг']
+              history = {'status':'cabinet_mapping_not_unique','matching_tokens':len(scoped)}
+              if len(scoped) == 1 and type(scoped[0].get('id')) is int:
+                  try:
+                      value = tool('mine_products_history', {'nmid':1473243442,'user_token_id':scoped[0]['id'],'d1':'2026-11-21','d2':'2026-11-29'})
+                      items = value if isinstance(value,list) else value.get('data') or value.get('rows') or []
+                      history = {'status':'received','keys':list(value) if isinstance(value,dict) else [],'count':len(items),
+                                 'first_fields':list(items[0]) if isinstance(items,list) and items and isinstance(items[0],dict) else []}
+                  except ProbeError as exc:
+                      history = {'status':exc.status}
+              return {'products':observations,'history':history}
           
-          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_daily)
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=read_spp)
           receipt = {k: result[k] for k in ('status', 'extra_reads', 'executed_data_tools') if k in result}
-          Cache().put('china_agent:sheet_dashboard:v1:spp_probe', receipt)
+          Cache().put('china_agent:sheet_dashboard:v1:spp_scope_probe', receipt)
           print(json.dumps({'status': receipt['status']}))
           PY
