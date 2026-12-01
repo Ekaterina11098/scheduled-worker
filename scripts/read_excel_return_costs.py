@@ -28,8 +28,23 @@ try:
   assert len(ps)==1 and ps[0]["article"].casefold()==a.casefold()
   p=ps[0];s=stocks.get(norm(p),{})
   v=Decimal(str(s.get("price") or 0))
-  assert v>0,"Current warehouse unit cost missing"
-  out["costs"][a.casefold()]={"product_id":p["id"],"unit_minor":str(v),"CK":int((v/100).to_integral_value(rounding=ROUND_FLOOR)),"source":"current FBO stock","store_id":st["id"],"currency":"CNY","at":m.now()}
+  source="current FBO stock"
+  if v<=0:
+   for dem in w.ms_rows("entity/demand",{"filter":"store="+norm(st)+";moment>=2026-01-01 00:00:00","order":"moment,desc"}):
+    if not dem.get("applicable"):continue
+    offset=0
+    while True:
+     data=t.request(m.MS,"entity/demand/"+dem["id"]+"/positions",params={"expand":"assortment","fields":"stock","limit":100,"offset":offset})
+     page=data["rows"]
+     for pos in page:
+      if norm(pos["assortment"])==norm(p) and (pos.get("stock",{}).get("cost") or 0)>0:
+       v=Decimal(str(pos["stock"]["cost"]))/Decimal(str(pos["quantity"]));source="historical demand "+dem["name"]+" ("+dem["moment"]+")";break
+     offset+=len(page)
+     if v>0 or offset>=data["meta"]["size"]:break
+     assert page
+    if v>0:break
+  assert v>0,"Verified unit cost missing"
+  out["costs"][a.casefold()]={"product_id":p["id"],"unit_minor":str(v),"CK":int((v/100).to_integral_value(rounding=ROUND_FLOOR)),"source":source,"store_id":st["id"],"currency":"CNY","at":m.now()}
   save()
  out["status"]="complete";save();print("Read-only Excel costs saved privately.")
 except Exception as e:
