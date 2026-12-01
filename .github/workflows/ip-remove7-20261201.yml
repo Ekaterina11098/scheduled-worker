@@ -1,8 +1,5 @@
 name: Owner seven exclusions 1Dec
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-remove7-20261201.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
