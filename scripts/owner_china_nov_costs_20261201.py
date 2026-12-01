@@ -46,11 +46,11 @@ def main():
   assert codes
   dates=scope['dates']if phase=='full' else [scope['dates'][0],'2026-11-02','2026-11-29']
   for dt in dates:
-   if io.db('stock:'+dt):continue
+   if io.db('stock2:'+dt):continue
    params=dict(moment=dt+' 23:59:59',stockMode='all',quantityMode='all')
    rows=io.pages('/report/stock/all',params)
-   matched=[r for r in rows if r.get('meta',{}).get('href')in codes]
-   io.db('stock:'+dt,dict(date=dt,requested_parameters=params,total_rows=len(rows),rows=matched,observed_at=now(),note='Historical stock-average cost, not per-sale FIFO batch identification'))
+   matched=[r for r in rows if r.get('meta',{}).get('href')in codes or r.get('article','').casefold().replace(' ','')in wanted_articles]
+   io.db('stock2:'+dt,dict(date=dt,requested_parameters=params,total_rows=len(rows),schema_sample=rows[:2],rows=matched,observed_at=now(),note='Historical stock-average cost, not per-sale FIFO batch identification'))
   io.db(key,dict(status='complete',dates=dates,matched_products=len(codes),observed_at=now(),ms_writes=0,wb_writes=0))
   print('Historical read completed; dates',len(dates))
  except Exception as e:
