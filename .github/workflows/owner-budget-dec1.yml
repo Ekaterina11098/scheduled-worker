@@ -22,3 +22,5 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
         run: python scripts/owner_budget_dec1.py
+
+# Recover only the verified zero-write preflight journal.

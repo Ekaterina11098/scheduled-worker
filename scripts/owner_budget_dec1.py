@@ -29,11 +29,16 @@ def budgets(w,ids):
 def run():
  assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main'
  c=Cache();a=get_approval(c)
- if c.get(ROOT+':execution'):print('Existing execution; no replay');return
+ prior=c.get(ROOT+':execution')
+ if prior:
+  if prior.get('status')!='blocked' or prior.get('wb_writes')!=0 or prior.get('steps'):print('Existing execution; no replay');return
+  if not c.create(ROOT+':preflight_recovery1',dict(at=stamp(),reason='Normalize integer JSON keys; prior zero writes')):return
+  c.create(ROOT+':preflight_original',prior)
  w=NarrowWB();validate_identity(c,w)
  e=dict(status='preflight',approval_key=ROOT+':approval',created_at=stamp(),wb_writes=0,steps={},items=[],price_writes=0,bid_writes=0,status_writes=0,telegram_calls=0)
- assert c.create(ROOT+':execution',e),'Concurrent execution'
- def save():c.put(ROOT+':execution',e)
+ if prior:c.put(ROOT+':execution',e)
+ else:assert c.create(ROOT+':execution',e),'Concurrent execution'
+ def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  try:
   ids=[i['campaign_id'] for i in a['items']]
   cs=w.campaigns(ids);bb=budgets(w,ids);cfg=w.req('/api/advert/v1/config');wallet=w.req('/adv/v1/balance')
