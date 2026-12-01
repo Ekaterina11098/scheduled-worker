@@ -1,4 +1,4 @@
-name: Read Excel return unit costs
+name: Read Excel return unit costs with historical fallback
 on:
   push:
     branches: [main]
