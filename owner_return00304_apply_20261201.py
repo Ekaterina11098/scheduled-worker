@@ -3,6 +3,7 @@ import os,time,json,math
 import stock_deploy_support as support,tg_agent_new as g
 import stock_regular_service as service
 from stock_live_capacity import refresh_manual_source,fresh,LiveCapacity
+from stock_card_evidence import absent_confirmed,active_total
 from stock_operation_store import Store,canonical,digest,Stopped
 from stock_execution_fence import cloud_writer,require_cloud_lease,require_article_allowed
 from stock_shared_requests import SharedRequests
@@ -53,9 +54,11 @@ with cloud_writer(support.runtime_db()):
   def all_actual():
    actual={art:[] for art in TARGETS}
    for cab in range(3):
-    ids=[locations[art][cab]['chrtId'] for art in TARGETS]
-    values=g.get_real_wb_stocks(g.cabinet_tokens()[cab],ids,WAREHOUSES[cab])
+    ids=[locations[art][cab]['chrtId'] for art in TARGETS if locations[art][cab] is not None]
+    values=g.get_real_wb_stocks(g.cabinet_tokens()[cab],ids,WAREHOUSES[cab]) if ids else {}
     for art in TARGETS:
+     if locations[art][cab] is None:
+      actual[art].append(None);continue
      q=values.get(locations[art][cab]['chrtId'])
      if type(q) not in (int,float) or not math.isfinite(q) or q<0 or int(q)!=q:raise Stopped('Exact batched owner FBS unknown')
      actual[art].append(int(q))
@@ -68,6 +71,8 @@ with cloud_writer(support.runtime_db()):
     require_article_allowed(art);locs=[]
     for i in range(3):
      ids=g.article_size_ids(cards[i]).get(art,set())
+     if not ids and i!=2 and absent_confirmed(cards[i],art,g.cabinet_tokens()[i]):
+      locs.append(None);continue
      if len(ids)!=1 or source['warehouses'][i]!=[WAREHOUSES[i]]:raise Stopped('Exact owner location changed')
      if i==2 and art not in g.eligible_articles(cards[i]):raise Stopped('Owner card is not eligible')
      locs.append(dict(warehouse=WAREHOUSES[i],chrtId=next(iter(ids))))
@@ -89,8 +94,8 @@ with cloud_writer(support.runtime_db()):
     if any(type(v) not in (int,float) for v in (physical,available,pending,native)):raise Stopped('Complete reserve quantities required')
     cap=min(available,max(0,physical-pending-native))
     oz=(fact[0]['source'].get('ozon') or {}).get('stocks',{}).get(art,0)
-    if oz is None or sum(target)+oz>cap:raise Stopped('Owner table exceeds current free stock: '+art)
-    if target[1]!=0:raise Stopped('IP FBS prohibited')
+    if oz is None or active_total(target)+oz>cap:raise Stopped('Owner table exceeds current free stock: '+art)
+    if target[1] not in (None,0):raise Stopped('IP FBS prohibited')
     caps[art]=dict(physical=physical,available=available,pending=pending,native=native,capacity=cap)
    return caps
   def load():
@@ -120,8 +125,8 @@ with cloud_writer(support.runtime_db()):
     backup=all_actual()
     expected_preview={r['article']:r['before'] for r in RETURN_PREVIEW['rows']}
     if backup!=expected_preview:raise Stopped('WB stock changed since return preview; regenerate unsent preview')
-    if any(TARGETS[art][0]!=backup[art][0] or TARGETS[art][1]!=0 or not 0<=TARGETS[art][2]-backup[art][2]<=RETURN_COUNTS[art] for art in TARGETS):raise Stopped('Only approved China return increment is allowed')
-    if any(v[1]!=0 for v in backup.values()):raise Stopped('IP must be zero; no IP write')
+    if any(TARGETS[art][0]!=backup[art][0] or TARGETS[art][1] not in (None,0) or not 0<=TARGETS[art][2]-backup[art][2]<=RETURN_COUNTS[art] for art in TARGETS):raise Stopped('Only approved China return increment is allowed')
+    if any(v[1] not in (None,0) for v in backup.values()):raise Stopped('IP must be zero; no IP write')
     root=dict(approval=APPROVAL,seller_scope=seller_scope(g),started_at=time.time(),status='prepared',execution_complete=False,backup=backup,backup_digest=digest(backup),locations={a:{str(i):v for i,v in enumerate(locations[a])} for a in locations},facts=caps)
     from stock_return_credit import document as return_document,read_ledger,save_ledger
     from stock_unposted_source import href
