@@ -1,0 +1,66 @@
+name: Read posted return00304 composition
+on:
+  push:
+    paths: ['.github/workflows/return00304-readonly-20261201.yml']
+permissions:
+  contents: read
+concurrency:
+  group: return00304-readonly
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: f1dfe11fefa2273ae0a6ce73e20698f34f3ad248
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - name: Read exact posted return document and quantities
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time,collections
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store,canonical,digest
+          g.RUN_DEADLINE=time.monotonic()+450
+          docs=g.ms_rows(g.MS_API+'/entity/move',filter='name=00304;moment>=2026-12-01 00:00:00;moment<=2026-12-01 23:59:59')
+          assert len(docs)==1,'Expected exactly one return00304 today'
+          doc=docs[0];assert doc['applicable'] is True
+          src=g.api('GET',doc['sourceStore']['meta']['href'],g.MS_TOKEN,wb=False)
+          dst=g.api('GET',doc['targetStore']['meta']['href'],g.MS_TOKEN,wb=False)
+          assert src['name']=='Гонконг WB FBO' and dst['id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          parts=g.ms_rows(doc['meta']['href']+'/positions',expand='assortment')
+          counts=collections.Counter();positions=[]
+          for p in parts:
+              obj=p['assortment'];art=g.norm(obj.get('article'));q=p['quantity']
+              assert art and type(q) in (int,float) and q>0 and int(q)==q
+              counts[art]+=int(q)
+              positions.append(dict(article=art,quantity=int(q),product_id=obj['id'],product_href=obj['meta']['href'],name=obj.get('name')))
+          result=dict(complete=True,business_writes=0,created=time.time(),document={k:doc.get(k) for k in ('id','name','moment','updated','applicable')},source_store=dict(id=src['id'],name=src['name']),target_store=dict(id=dst['id'],name=dst['name']),counts=dict(counts),positions=positions)
+          root='technical:owner-return00304:2026-12-01:document'
+          with support.runtime_db() as db:
+              s=Store(db,postgres=True)
+              with s.transaction():s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(root,canonical(result),'{}',digest({}),'owner-preview',time.time()))
+          print(json.dumps(result,ensure_ascii=False),flush=True)
+          PY
