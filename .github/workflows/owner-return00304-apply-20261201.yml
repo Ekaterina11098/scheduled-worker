@@ -83,3 +83,5 @@ jobs:
                   if attempt==59:raise
                   time.sleep(30)
           PY
+
+# Confirmed absent non-target cabinets stay not applicable; China identity and capacity remain mandatory.
