@@ -113,7 +113,7 @@ def main():
      app['nms']=[x for x in app['nms']if x['nmId']in members or x.get('sum',0)==0 and x.get('clicks',0)==0]
      for k in('sum','sum_price','orders','clicks','views'):app[k]=sum(x.get(k,0)for x in app['nms'])
     for k in('sum','sum_price','orders','clicks','views'):day[k]=sum(x.get(k,0)for x in day['apps'])
-   ev=assess_campaign(cp,cpraw,dict(rows=models),{},[dict(cid=cid,nm=n['nm_id'],kind='bid',at=stamp())for n in cp['nm_settings']],['2026-11-28','2026-11-29','2026-11-30'],stamp())
+   ev=assess_campaign(cp,cpraw,dict(rows=models),{},[dict(cid=None,nm=n['nm_id'],kind='price',at=stamp(),source='same-day price observation differs from dated morning model')for n in cp['nm_settings']if prices[str(n['nm_id'])]['sizes'][0]['discountedPrice']!=(source['economics']['rows'].get(str(n['nm_id']),{}).get('seller_price_cny'))],['2026-11-28','2026-11-29','2026-11-30'],stamp())
    assert ev['status']=='positive'and ev['ready'],ev.get('reason','Funding model unavailable');e['economics_checks'][str(cid)]=ev
   e['preflight_completed_at']=stamp();save()
   fresh=campaigns(allids);assert all(norm(fresh[k])==norm(v)for k,v in allc.items()),'Campaign state changed during preflight'
