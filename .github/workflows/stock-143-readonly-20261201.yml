@@ -1,0 +1,65 @@
+name: Read current WB stock for article143
+on:
+  push:
+    paths: ['.github/workflows/stock-143-readonly-20261201.yml']
+permissions:
+  contents: read
+concurrency:
+  group: stock-143-readonly
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: f1dfe11fefa2273ae0a6ce73e20698f34f3ad248
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - name: Read current143 WB FBS and warehouse stock without stock writes
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_FINANCE_TOKEN_3 }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g
+          g.RUN_DEADLINE=time.monotonic()+480
+          original=g.api
+          def readonly(method,url,token,**kw):
+              assert method=='GET' or (method=='POST' and ('/api/v3/stocks/' in url or '/stocks-report/wb-warehouses' in url))
+              return original(method,url,token,**kw)
+          g.api=readonly
+          art='143-reginabag-black'
+          for cab,wh,nm,size in [(0,1863255,851316021,1280289308),(1,854652,320251605,482086996),(2,2126188,1473245494,2205272030)]:
+              token=g.cabinet_tokens()[cab]
+              amounts=g.get_real_wb_stocks(token,[size],wh)
+              assert size in amounts,'Missing stock identity is unknown'
+              print(json.dumps({'cabinet':cab,'warehouse':wh,'fbs':amounts[size],'observed_at':time.time(),'stock_writes':0}),flush=True)
+              cards=[{'vendorCode':art,'nmID':nm,'sizes':[{'chrtID':size,'skus':['2042639118433']}]}]
+              try:
+                  totals=g.load_cabinet_fbo(token,cards)
+                  print(json.dumps({'cabinet':cab,'wb_warehouse_stock':cards[0]['_fbo_quantity'],'observed_at':cards[0]['_fbo_observed_at']}),flush=True)
+              except Exception as exc:
+                  print(json.dumps({'cabinet':cab,'wb_warehouse_stock':None,'error_type':type(exc).__name__}),flush=True)
+          PY
