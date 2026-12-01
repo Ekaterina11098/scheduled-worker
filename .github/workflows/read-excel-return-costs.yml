@@ -1,0 +1,27 @@
+name: Read Excel return unit costs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/read-excel-return-costs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: excel-return-costs-read
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read current costs privately
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          EXCEL_COST_ROOT: excel_return_costs:china:2001338845:20261201:
+        run: python scripts/read_excel_return_costs.py
