@@ -7,7 +7,7 @@ from stock_execution_fence import cloud_writer,require_article_allowed
 from stock_shared_requests import SharedRequests
 from stock_approved_warehouses import install
 from stock_unposted_source import collect
-from stock_card_evidence import CardCatalog,catalog_evidence
+from stock_card_evidence import CardCatalog,catalog_evidence,absent_confirmed,active_total
 from stock_ozon_source import collect as ozcollect
 ROOT='technical:owner-return00304:2026-12-01:preview'
 DOC='technical:owner-return00304:2026-12-01:document'
@@ -59,17 +59,19 @@ with cloud_writer(support.runtime_db()):
    before=[];locations=[]
    for cab in range(3):
     sizes=g.article_size_ids(cards[cab]).get(art,set());q=source['fbs'][cab].get(art)
+    if not sizes and cab!=2 and absent_confirmed(cards[cab],art,g.cabinet_tokens()[cab]):
+     before.append(None);locations.append(None);continue
     if len(sizes)!=1 or type(q) not in (int,float) or not math.isfinite(q) or int(q)!=q or q<0:raise Stopped('Exact three-cabinet identity/quantity missing: '+art)
     before.append(int(q));locations.append(dict(warehouse=WAREHOUSES[cab],chrtId=next(iter(sizes))))
-   if before[1]!=0:raise Stopped('IP FBS must already be zero; owner task cannot write IP')
+   if before[1] not in (None,0):raise Stopped('IP FBS must already be zero; owner task cannot write IP')
    if art not in g.eligible_articles(cards[2]):raise Stopped('China card not eligible: '+art)
    p=proof['physical_moscow'].get(art);available=proof['available_moscow'].get(art);pending=proof.get('pending',{}).get(art,0);native=proof.get('native_reserves',{}).get(art)
    if any(type(v) not in (int,float) or not math.isfinite(v) for v in (p,available,pending,native)):raise Stopped('Reserve capacity missing: '+art)
    cap=min(available,max(0,p-pending-native))
    oz=(source.get('ozon') or {}).get('stocks',{}).get(art,0)
    if type(oz) not in (int,float):raise Stopped('Ozon stock unknown: '+art)
-   room=max(0,math.floor(cap)-sum(before)-int(oz));add=min(returned,room);target=before.copy();target[2]+=add
-   if sum(target)+oz>cap:raise Stopped('Existing FBS exceeds fresh capacity: '+art)
+   room=max(0,math.floor(cap)-active_total(before)-int(oz));add=min(returned,room);target=before.copy();target[2]+=add
+   if active_total(target)+oz>cap:raise Stopped('Existing FBS exceeds fresh capacity: '+art)
    targets[art]=target
    rows.append(dict(article=art,returned=returned,physical=p,pending=pending,native_reserve=native,capacity=cap,ozon_fbs=oz,before=before,target=target,add_china=add,reserved_or_unavailable=returned-add,locations=locations))
   result=dict(complete=True,created=time.time(),business_writes=0,document_proof=docproof,source=source,reserve_proof=proof,targets=targets,rows=rows,quantity_requested=100,quantity_planned=sum(r['add_china'] for r in rows),quantity_withheld=sum(r['reserved_or_unavailable'] for r in rows),source_type='fresh_owner_fixed_delta_no_demand_recalculation')
