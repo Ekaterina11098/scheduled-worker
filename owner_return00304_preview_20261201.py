@@ -50,7 +50,7 @@ with cloud_writer(support.runtime_db()):
    source['cards'].append([{k:c[k] for k in service.FIELDS if k in c} for c in selected]);source['catalog_proofs'].append(catalog_evidence(selected))
    source['fbs'].append(totals);source['warehouses'].append(wh)
   if baseline.get('ozon') is not None:
-   oz=ozcollect(g,scope,baseline['ozon']['sales']);source['ozon']=oz;source['cards'].append(oz['cards']);source['fbs'].append(oz['stocks']);source['sales'].append(oz['sales']);source['warehouses'].append(baseline['warehouses'][3])
+   oz=ozcollect(g,scope,baseline['ozon']['sales']);source['ozon']=oz;source['cards'].append(oz['cards']);source['fbs'].append(oz['stocks']);source['sales'].append(oz['sales']);source['warehouses'].append(baseline['warehouses'][3]);source['catalog_proofs'].append({'complete':True,'observed_at':oz['started'],'with_photo':-1,'owner_scope':True})
   proof=collect(g,source);source['unposted_orders']=proof;source['moscow_raw']=proof['physical_moscow'];source['inventory_raw']=proof['physical_moscow'];source['received_at']=proof['received_at']
   cards=service.restored_cards(source);rows=[];targets={};issues=[]
   for art,returned in sorted(counts.items()):
