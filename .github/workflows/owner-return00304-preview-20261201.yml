@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: bot-stock
+  group: owner-return00304
   cancel-in-progress: false
 jobs:
   stock:
@@ -64,13 +64,14 @@ jobs:
           python warehouse_id_patch.py private-source
           python - <<'PY'
           import runpy,time,psycopg
-          for attempt in range(12):
+          from stock_execution_fence import WriterUnavailable
+          for attempt in range(60):
               try:
                   runpy.run_path('owner_return00304_preview_20261201.py',run_name='__main__')
                   break
-              except psycopg.OperationalError:
-                  print('Database connection unavailable; retained journal, retry '+str(attempt+1),flush=True)
-                  if attempt==11:raise
+              except (psycopg.OperationalError,WriterUnavailable):
+                  print('Stock writer busy or database unavailable; no concurrent collection, retry '+str(attempt+1),flush=True)
+                  if attempt==59:raise
                   time.sleep(30)
           PY
 
