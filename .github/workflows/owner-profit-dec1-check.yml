@@ -1,0 +1,79 @@
+name: Verify VESCHI product profit report
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-profit-dec1-check.yml]
+permissions: {contents: read}
+concurrency:
+  group: bot-mpstats-data
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[profit-dec1] Read product report for reconciliation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Read private MPStats product finance fields
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os, json
+          from analytics.mpstats_probe import discover
+          from analytics.mpstats_gaps import execute_reads
+          from china_cloud_cost_control import Cache
+          
+          wanted={1473243908,1473245510,1473244339,1473245492,1473242754,1473245498,1473245508,1535337775,1473243091,1473245495,1473246049,1535337773,1473245499}
+          periods=[('2026-11-23','2026-11-29'),('2026-11-24','2026-11-30'),('2026-11-25','2026-12-01'),('2026-11-30','2026-11-30')]
+          fields=set('nm_id sa_name profit avg_profit sales_count returns_count sales_sum returns_sum orders_count order_count orders_sum buyout buyout_percent buyout_percentage sales_cost returns_cost cost_price logistic_all commission acquiring storage_fee acceptance advert_stats penalty shtraf_sum deduction taxes cashback for_pay price_spp revenue spp_compensation adv_cost advertising'.split())
+          def read(call, checks, known):
+              reports=[]
+              def save(cabinet, obs):
+                  body=(obs.get('data') or {}).get('data') or {}
+                  rows=[x for x in body.get('data',[]) if x.get('nm_id') in wanted]
+                  reports.append({'period':[obs['arguments']['date_from'],obs['arguments']['date_to']],
+                      'status':obs['status'],'summary':{k:v for k,v in (body.get('summary') or {}).items() if k in fields} if isinstance(body.get('summary'),dict) else None,
+                      'rows':[{k:v for k,v in x.items() if k in fields} for x in rows],
+                      'keys':sorted({k for x in rows for k in x})})
+              tasks=[{'cabinet':'token_3','tool':'lk_wb_products','key':'check-profit-'+start,'arguments':{'date_from':start,'date_to':end,'start_row':0,'end_row':1000}} for start,end in periods]
+              execute_reads(call,checks,known,tasks,{},save,max_requests=len(tasks))
+              return reports
+          result=discover(os.environ.get('MPSTATS_API_TOKEN',''),read_checks=True,extra_reader=read)
+          Cache().put('china_agent:owner_profit_check:2026-12-01:v1',{'status':result['status'],'reports':result.get('extra_reads',[])})
+          print(json.dumps({'status':result['status']}))
+          PY
