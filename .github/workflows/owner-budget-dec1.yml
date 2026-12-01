@@ -1,0 +1,24 @@
+name: Owner1Dec three exact budget deposits
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-budget-dec1.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-budget-dec1, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply owner approved Dec1 three budget deposits only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Exact financial preflight deposits and WB readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_budget_dec1.py
