@@ -57,8 +57,20 @@ jobs:
           rows=read_store_report(g,store,goods);keys={path(p) for p in selected}
           ms=[r for r in rows if path(r) in keys]
           print(json.dumps({'observed_at':time.time(),'ms_store':store['name'],'store_id':store_id,'products':[{'id':p['id'],'article':p.get('article'),'name':p.get('name'),'archived':p.get('archived'),'type':p['meta']['type']} for p in selected],'ms_rows':[{'id':path(r).rsplit('/',1)[-1],'stock':r['stock'],'reserve':r['reserve'],'quantity':r.get('quantity'),'inTransit':r.get('inTransit')} for r in ms]},ensure_ascii=False),flush=True)
+          from datetime import datetime,timedelta,timezone
+          now=datetime.now(timezone(timedelta(hours=3)))
+          start=(now-timedelta(days=7)).strftime('%Y-%m-%d %H:%M:%S')
+          href=selected[0]['meta']['href']
+          ops=g.ms_rows(g.MS_API+'/report/turnover/byoperations',filter='product='+href+';store='+store['meta']['href'],momentFrom=start,momentTo=now.strftime('%Y-%m-%d %H:%M:%S'))
+          for row in ops:
+              op=row.get('operation',{});url=op.get('meta',{}).get('href')
+              print(json.dumps({'turnover_row':{k:v for k,v in row.items() if k not in ('agent','operation','assortment')},'operation':{'name':op.get('name'),'type':op.get('meta',{}).get('type'),'href':url}},ensure_ascii=False),flush=True)
+              if url:
+                  doc=g.api('GET',url,g.MS_TOKEN,wb=False)
+                  parts=g.ms_rows(url+'/positions')
+                  match=[p for p in parts if p.get('assortment',{}).get('meta',{}).get('href')==href]
+                  print(json.dumps({'movement':{'id':doc.get('id'),'type':doc['meta']['type'],'name':doc.get('name'),'moment':doc.get('moment'),'updated':doc.get('updated'),'applied':doc.get('applicable'),'store':doc.get('store',{}).get('meta',{}).get('href'),'sourceStore':doc.get('sourceStore',{}).get('meta',{}).get('href'),'targetStore':doc.get('targetStore',{}).get('meta',{}).get('href'),'positions':[{'quantity':p.get('quantity'),'reserve':p.get('reserve'),'correctionAmount':p.get('correctionAmount')} for p in match]}},ensure_ascii=False),flush=True)
           for cab,wh,ident in [(0,1863255,1299694139),(1,854652,483209210),(2,2126188,2205269277),(2,2373413,2205269277)]:
               stock=g.get_real_wb_stocks(g.cabinet_tokens()[cab],[ident],wh)
-              assert ident in stock,'WB omitted exact size identity'
-              print(json.dumps({'cabinet':cab,'warehouse':wh,'article':art,'fbs':stock[ident],'observed_at':time.time(),'stock_writes':0}),flush=True)
+              print(json.dumps({'cabinet':cab,'warehouse':wh,'article':art,'fbs':stock.get(ident),'identity_confirmed':ident in stock,'observed_at':time.time(),'stock_writes':0}),flush=True)
           PY
