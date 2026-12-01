@@ -23,5 +23,5 @@ jobs:
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          EXCEL_COST_ROOT: excel_return_costs:china:2001338845:20261201:
+          EXCEL_COST_ROOT: 'excel_return_costs:china:2001338845:20261201:'
         run: python scripts/read_excel_return_costs.py
