@@ -1,0 +1,124 @@
+name: Remove one authorized China promotion item
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-remove-emma-ginger-dec1.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-advertising-write
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[emma-ginger-dec1] Remove only authorized item from promotion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Remove only the specified product and verify
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os,time,requests
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache
+          
+          KEY='china_agent:owner_remove_emma_ginger:2026-12-01:v1'
+          SKU=1473242754
+          BASE='https://advert-api.wildberries.ru'
+          headers={'Authorization':os.environ['WB_TOKEN_3'],'Cache-Control':'no-cache,no-store'}
+          cache=Cache()
+          receipt={'status':'preflight','sku':SKU,'campaigns':[],'wb_writes':0}
+          if not cache.create(KEY,receipt):
+              raise SystemExit('Existing receipt, no replay')
+          
+          def read(path,params=None):
+              response=requests.get(BASE+path,params=params,headers=headers,timeout=(10,45),allow_redirects=False)
+              response.raise_for_status()
+              return response.json()
+          
+          def get_campaigns(ids):
+              result=[]
+              for i in range(0,len(ids),50):
+                  batch=ids[i:i+50]
+                  time.sleep(1)
+                  result.extend(read('/api/advert/v2/adverts',{'ids':','.join(map(str,batch)),'owner_read':time.time_ns()})['adverts'])
+              if {x['id'] for x in result}!=set(ids):
+                  raise ValueError('Incomplete current campaign list')
+              return result
+          
+          def active():
+              groups=read('/adv/v1/promotion/count')['adverts']
+              ids=sorted({a['advertId'] for g in groups if g['status']==9 for a in g['advert_list']})
+              return get_campaigns(ids)
+          
+          def members(campaign):
+              return {x['nm_id']:x for x in campaign['nm_settings']}
+          
+          try:
+              matches=[c for c in active() if c['status']==9 and SKU in members(c)]
+              if not matches:
+                  receipt.update(status='verified_already_absent',verified_at=datetime.now(timezone.utc).isoformat())
+              else:
+                  if any(c['currency']!='CNY' or len(members(c))<2 for c in matches):
+                      raise ValueError('Unexpected currency or single-product campaign')
+                  ids=[c['id'] for c in matches]
+                  if len(ids)>20:
+                      raise ValueError('Too many matching campaigns')
+                  expected={c['id']:{k:v for k,v in members(c).items() if k!=SKU} for c in matches}
+                  body={'nms':[{'advert_id':cid,'nms':{'add':[],'delete':[SKU]}} for cid in ids]}
+                  receipt.update(status='submitting',campaigns=ids)
+                  cache.put(KEY,receipt)
+                  response=requests.patch(BASE+'/adv/v0/auction/nms',headers=headers,json=body,timeout=(10,50),allow_redirects=False)
+                  receipt['patch_http']=response.status_code
+                  response.raise_for_status()
+                  receipt.update(status='accepted',wb_writes=1)
+                  cache.put(KEY,receipt)
+                  for _ in range(9):
+                      time.sleep(4)
+                      current=get_campaigns(ids)
+                      if all(c['status']==9 and members(c)==expected[c['id']] for c in current):
+                          if not any(SKU in members(c) for c in active() if c['status']==9):
+                              receipt.update(status='verified',verified_at=datetime.now(timezone.utc).isoformat())
+                              break
+                  if receipt['status']!='verified':
+                      raise ValueError('Readback has not confirmed the exact removal')
+          except Exception as error:
+              receipt.update(status='attention_required',error=type(error).__name__+': '+str(error)[:220])
+              raise
+          finally:
+              cache.put(KEY,receipt)
+          PY
