@@ -1,0 +1,26 @@
+name: Owner Dec1 archive GUA and fund exact500
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-evening-archive-fund-dec1.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-evening-archive-fund-dec1, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply owner pause archive41779660 and exact three deposits500CNY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_evening_archive_fund_dec1.py
+      - name: Fresh checks pause archive exact deposits and WB verification
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_evening_archive_fund_dec1.py
