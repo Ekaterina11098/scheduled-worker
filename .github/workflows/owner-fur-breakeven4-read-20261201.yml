@@ -1,0 +1,37 @@
+name: Read current four fur prices 1Dec2026
+on:
+  push:
+    paths: ['.github/workflows/owner-fur-breakeven4-read-20261201.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read exact live seller prices to private evidence
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          CHINA_TELEGRAM_BOT_TOKEN: disabled
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          from china_price_apply import IO,now
+          io=IO();key='china_agent:owner_fur_breakeven4:20261201:v1'
+          a=io.get(key);ids=[str(x['nmID']) for x in a['selections']]
+          p=dict(rows=list(io.prices(ids).values()),observed_at=now().isoformat(),wb_writes=0)
+          k=key+':fresh'
+          if io.get(k):io.put(k,p)
+          else:assert io.create(k,p)
+          print('Read-only exact-price evidence saved')
+          PY
