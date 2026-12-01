@@ -1,0 +1,28 @@
+name: Inspect requested Kyrgyz weekly report after currency migration
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-ooo-weekly-20261123-29.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: weekly-report-accounting-ms
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          filter: blob:none
+      - name: Read current accounting currency, source products and stock
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          REQUESTED_WEEKLY_ROOT: 'weekly_report_review:ooo:20261123_20261129:'
+        run: python scripts/inspect_requested_kyrgyz_week.py
