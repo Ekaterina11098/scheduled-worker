@@ -1,0 +1,130 @@
+name: Reconcile weekly low-buyout losses
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-wb-low-buyout-dec1.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-finance-read
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[weekly-low-buyout] Reconcile WB and MPStats'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Reconcile weekly order logistics
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os,json,time,requests
+          from collections import defaultdict
+          from decimal import Decimal
+          from china_cloud_cost_control import Cache
+          
+          key='china_agent:owner_wb_low_buyout:2026-12-01:v1'
+          cache=Cache()
+          url='https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed'
+          base={'dateFrom':'2026-11-23','dateTo':'2026-11-29','period':'weekly','limit':100000}
+          headers={'Authorization':os.environ['WB_TOKEN_3']}
+          cursor=0
+          rows=[]
+          status='partial'
+          for attempt in range(3):
+              r=requests.post(url,headers=headers,json=dict(base,rrdId=cursor),timeout=65,allow_redirects=False)
+              if r.status_code==204:
+                  status='complete'
+                  break
+              if r.status_code!=200:
+                  status='http_'+str(r.status_code)
+                  break
+              page=r.json()
+              if not isinstance(page,list) or not page or any(str(x.get('currency','')).upper()!='CNY' for x in page):
+                  status='invalid_page'
+                  break
+              ids=[int(x['rrdId']) for x in page]
+              if ids!=sorted(set(ids)) or ids[0]<=cursor:
+                  status='invalid_cursor'
+                  break
+              rows.extend(page)
+              cursor=ids[-1]
+              if attempt<2:
+                  time.sleep(62)
+          from analytics.mpstats_probe import discover
+          from analytics.mpstats_gaps import execute_reads
+          
+          logistics=defaultdict(lambda:defaultdict(lambda:{'amount':Decimal(0),'orders':set(),'lines':0,'older':set(),'missing':0}))
+          for row in rows:
+              nm=row.get('nmId')
+              fee=Decimal(str(row.get('deliveryService') or 0))+Decimal(str(row.get('rebillLogisticCost') or 0))
+              if not nm or not fee:
+                  continue
+              reason=row.get('bonusTypeName') or row.get('sellerOperName') or ''
+              order=str(row.get('srid') or '')
+              group=logistics[nm][reason]
+              group['amount']+=fee
+              group['lines']+=1
+              if order:
+                  group['orders'].add(order)
+                  if str(row.get('orderDt') or '')[:10]<'2026-11-23':
+                      group['older'].add(order)
+              else:
+                  group['missing']+=1
+          
+          weekly=[]
+          fields='nm_id sa_name profit avg_profit sales_count returns_count sales_sum returns_sum orders_count finished_orders not_finished_orders is_payed is_not_payed is_payed_percent is_payed_percent_after_returns logistic_all deduction advertisement compensation_spp'.split()
+          def mpstats(call, checks, known):
+              def save(cabinet, observation):
+                  if observation['status']!='received':
+                      return
+                  body=observation['data']['data']
+                  for row in body['data']:
+                      if isinstance(row.get('profit'),(int,float)) and row['profit']<0:
+                          weekly.append({k:row.get(k) for k in fields})
+              task={'cabinet':'token_3','tool':'lk_wb_products','key':'weekly-low-buyout','arguments':{'date_from':'2026-11-23','date_to':'2026-11-29','start_row':0,'end_row':1000}}
+              return execute_reads(call,checks,known,[task],{},save,max_requests=1)
+          
+          result=discover(os.environ.get('MPSTATS_API_TOKEN',''),read_checks=True,extra_reader=mpstats)
+          for item in weekly:
+              groups=logistics.get(item['nm_id'],{})
+              item['wb']=[{'reason':reason,'amount':str(g['amount']),'orders':len(g['orders']),'older':len(g['older']),'lines':g['lines'],'unmatched':g['missing']} for reason,g in sorted(groups.items())]
+              item['wb_unique_orders']=len(set().union(*(g['orders'] for g in groups.values())))
+          cache.put(key,{'finance_status':status,'finance_rows':len(rows),'mpstats_status':result.get('extra_reads') or result['status'],'losses':weekly})
+          print(json.dumps({'finance_status':status,'weekly_losses':len(weekly)}))
+          PY
