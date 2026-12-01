@@ -123,7 +123,18 @@ with cloud_writer(support.runtime_db()):
     if any(TARGETS[art][0]!=backup[art][0] or TARGETS[art][1]!=0 or not 0<=TARGETS[art][2]-backup[art][2]<=RETURN_COUNTS[art] for art in TARGETS):raise Stopped('Only approved China return increment is allowed')
     if any(v[1]!=0 for v in backup.values()):raise Stopped('IP must be zero; no IP write')
     root=dict(approval=APPROVAL,seller_scope=seller_scope(g),started_at=time.time(),status='prepared',execution_complete=False,backup=backup,backup_digest=digest(backup),locations={a:{str(i):v for i,v in enumerate(locations[a])} for a in locations},facts=caps)
+    from stock_return_credit import document as return_document,read_ledger,save_ledger
+    from stock_unposted_source import href
+    latest=g.api('GET',g.MS_API+'/entity/move/'+DOCUMENT['id'],g.MS_TOKEN,wb=False)
+    if latest.get('updated')!=DOCUMENT['updated'] or latest.get('applicable') is not True:raise Stopped('Return document changed before durable claim')
+    names={href(latest['sourceStore']):'Гонконг WB FBO'}
+    claimed=return_document(g,latest,names,href(latest['targetStore']))
+    if not claimed or claimed['quantities']!=RETURN_COUNTS:raise Stopped('Return composition differs before durable claim')
+    claimed.update(scope=ROOT,owner_authorized=True,quantity_planned=RETURN_PREVIEW['quantity_planned'],quantity_withheld=RETURN_PREVIEW['quantity_withheld'])
     with s.transaction():
+     ledger=read_ledger(s);old=ledger['documents'].get(DOCUMENT['id'])
+     if old and (old.get('scope')!=ROOT or old.get('fingerprint')!=claimed['fingerprint']):raise Stopped('Return already claimed by another stock scope; do not add again')
+     ledger['documents'][DOCUMENT['id']]=claimed;save_ledger(s,ledger)
      s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?)',(ROOT,canonical(root),canonical(APPROVAL),digest(APPROVAL),'cloud-owner-fixed',root['started_at']))
      seq=0
      for art,target in TARGETS.items():
