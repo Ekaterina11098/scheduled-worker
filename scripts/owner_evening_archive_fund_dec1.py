@@ -22,9 +22,13 @@ def main():
   assert datetime.now(timezone.utc)<datetime.fromisoformat(auth['expires_at'])
  authority();validate_identity(c,WB())
  previous=c.get(ROOT+':execution')
- if previous:print(json.dumps(dict(status=previous['status'],existing=True,no_replay=True)));return
+ if previous and previous['status']=='verified':print(json.dumps(dict(status=previous['status'],existing=True,no_replay=True)));return
+ if previous:
+  assert previous['status']=='blocked'and previous['wb_writes']==0 and not previous['steps'],'Prior write or ambiguity: no replay'
+  audit=c.get(ROOT+':preflight:first-blocked');assert audit and audit['wb_writes']==0 and not audit['steps']
  e=dict(status='preflight',approval_key=ROOT+':approval',created_at=stamp(),steps={},funding=[],wb_writes=0,price_writes=0,bid_writes=0,stock_writes=0,telegram_calls=0)
- assert c.create(ROOT+':execution',e)
+ if previous:e['prior_preflight_key']=ROOT+':preflight:first-blocked';c.put(ROOT+':execution',e)
+ else:assert c.create(ROOT+':execution',e)
  def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  allowed=None;original=requests.sessions.Session.request
  def guard(session,method,url,*args,**kw):
@@ -87,7 +91,7 @@ def main():
   for cid,amount in FUND.items():
    row=next(z for z in proposal['rows']if z['campaign_id']==cid)
    assert bal[str(cid)]<=row['balance_cny']+2,'Possible funding since proposal; do not repeat'
-  nmids={n['nm_id']for cid in FUND for n in allc[str(cid)]['nm_settings']}
+  nmids={n['nm_id']for cid in FUND for n in allc[str(cid)]['nm_settings']}|{1535337771,1535337778} # Read associated products too; their current prices affect downside reserve.
   prices=goods(nmids);e['prices_before']=prices
   assert all(x['currencyIsoCode4217']=='CNY'for x in prices.values())
   stock=read_stock([x['vendorCode']for x in prices.values()],'msk');assert stock['coverage_complete']and stock['cost_currency']=='CNY'and stock['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a';e['stock_preflight']=stock
