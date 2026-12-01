@@ -1,0 +1,66 @@
+"""Owner requested Nov30 cabinet growth review. Strict read-only WB/MS and exact candidate stock."""
+import json,os,time
+from urllib.parse import urlparse
+import requests
+from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+from china_moysklad_read import read_stock
+KEY='china_agent:owner_yesterday_growth:2026-12-01:v1'
+def main():
+ assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main'
+ c=Cache();scope=c.get(KEY+':request')['scope'];ids={r['nm_id']for r in scope};assert 1<len(ids)<=20
+ if c.get(KEY+':collection'):print('Existing read-only collection; no repeated polling');return
+ validate_identity(c,WB());e=dict(status='reading',started_at=stamp(),data={},errors={},wb_writes=0,moysklad_writes=0,telegram_calls=0);assert c.create(KEY+':collection',e)
+ original=requests.sessions.Session.request
+ def guard(s,m,url,*a,**kw):
+  u=urlparse(url);m=m.upper()
+  private=url.startswith(c.url)and m in('GET','POST','PATCH')
+  ms=u.hostname=='api.moysklad.ru'and m=='GET'and u.path in('/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/entity/currency','/api/remap/1.2/report/stock/all')
+  wb=(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/adv/v3/fullstats')or m=='POST'and u.path in('/api/advert/v1/bids/min','/api/advert/v2/budget')))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='marketplace-api.wildberries.ru'and(m=='GET'and u.path=='/api/v3/warehouses'or m=='POST'and u.path.startswith('/api/v3/stocks/')))
+  assert private or ms or wb,'Read-only scope';return original(s,m,url,*a,**kw)
+ requests.sessions.Session.request=guard
+ def save():c.put(KEY+':collection',json.loads(json.dumps(e)))
+ def stage(k,fn):
+  try:e['data'][k]=fn()
+  except Exception as ex:e['errors'][k]=str(ex)[:220]if isinstance(ex,(ValueError,RuntimeError,AssertionError))else type(ex).__name__
+  save()
+ def api(host,path,method='GET',params=None,body=None):
+  time.sleep(1);r=requests.request(method,'https://'+host+path,params=params,json=body,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,55));assert r.ok,path+' HTTP '+str(r.status_code);return r.json()
+ def prices():
+  rows=[]
+  for offset in range(0,4000,1000):
+   pp=api('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter',params=dict(limit=1000,offset=offset))['data']['listGoods'];rows.extend(z for z in pp if z['nmID']in ids)
+   if len(pp)<1000:break
+  assert {z['nmID']for z in rows}==ids;return dict(observed_at=stamp(),rows=rows)
+ stage('prices',prices)
+ stage('campaign_catalogue',lambda:dict(observed_at=stamp(),**api('advert-api.wildberries.ru','/adv/v1/promotion/count')))
+ def campaigns():
+  groups=e['data']['campaign_catalogue']['adverts'];wanted=sorted({n['advertId']for g in groups if g['status']in(9,11)for n in g['advert_list']});rows=[]
+  for start in range(0,len(wanted),50):rows+=api('advert-api.wildberries.ru','/api/advert/v2/adverts',params={'ids':','.join(map(str,wanted[start:start+50]))})['adverts']
+  assert {c['id']for c in rows}==set(wanted);return dict(observed_at=stamp(),adverts=rows)
+ stage('campaigns',campaigns)
+ def stats():
+  known=c.get(KEY+':request')['historical_campaign_ids'];active=[z['id']for z in e['data']['campaigns']['adverts']];wanted=sorted(set(known)|set(active));rows=[]
+  for start in range(0,len(wanted),50):rows+=api('advert-api.wildberries.ru','/adv/v3/fullstats',params=dict(ids=','.join(map(str,wanted[start:start+50])),beginDate='2026-11-30',endDate='2026-11-30'))
+  return dict(observed_at=stamp(),period_from='2026-11-30',period_to='2026-11-30',requested_campaigns=wanted,rows=rows)
+ stage('yesterday_stats',stats)
+ stage('stock_msk',lambda:read_stock([z['article']for z in scope],'msk'))
+ stage('stock_gua_new366',lambda:read_stock(['366-SamantaBag-black'],'guangzhou'))
+ stage('warehouses',lambda:dict(observed_at=stamp(),rows=api('marketplace-api.wildberries.ru','/api/v3/warehouses')))
+ def published():
+  chars=sorted({z['sizeID']for g in e['data']['prices']['rows']for z in g['sizes']});out=[]
+  for w in e['data']['warehouses']['rows']:
+   if w.get('isDeleting'):continue
+   out.append(dict(warehouse_id=w['id'],observed_at=stamp(),**api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(w['id']),'POST',body={'chrtIds':chars})))
+  return out
+ stage('published',published)
+ def quotes():
+  out=[]
+  for cid,zone in [(40933588,'recommendations'),(41055480,'recommendations'),(42068186,'search')]:
+   cp=next(z for z in e['data']['campaigns']['adverts']if z['id']==cid);peer=cp['nm_settings'][0]['nm_id'];kind='search'if zone=='search'else'recommendation'
+   try:out.append(dict(campaign_id=cid,peer_nm_id=peer,placement=zone,observed_at=stamp(),**api('advert-api.wildberries.ru','/api/advert/v1/bids/min','POST',body=dict(advert_id=cid,nm_ids=[peer],payment_type='cpc',placement_types=[kind]))))
+   except Exception as ex:out.append(dict(campaign_id=cid,peer_nm_id=peer,error=str(ex)[:180]))
+  return out
+ stage('peer_minimums',quotes)
+ e.update(status='complete'if not e['errors']else'partial',completed_at=stamp());save();print(json.dumps(dict(status=e['status'],parts=list(e['data']),errors=e['errors'],wb_writes=0,moysklad_writes=0,telegram_calls=0)))
+if __name__=='__main__':main()
+
