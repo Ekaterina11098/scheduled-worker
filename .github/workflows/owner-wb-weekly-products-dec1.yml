@@ -1,0 +1,123 @@
+name: Read official weekly WB settlement by SKU
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-wb-weekly-products-dec1.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-finance-read
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[weekly-products] Read official WB settlement by SKU'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Aggregate official WB weekly settlement
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os,json,time,requests
+          from collections import defaultdict
+          from decimal import Decimal
+          from china_cloud_cost_control import Cache
+          
+          key='china_agent:owner_wb_weekly_products:2026-12-01:v1'
+          cache=Cache()
+          url='https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed'
+          base={'dateFrom':'2026-11-23','dateTo':'2026-11-29','period':'weekly','limit':100000}
+          headers={'Authorization':os.environ['WB_TOKEN_3']}
+          cursor=0
+          rows=[]
+          status='partial'
+          for attempt in range(3):
+              r=requests.post(url,headers=headers,json=dict(base,rrdId=cursor),timeout=65,allow_redirects=False)
+              if r.status_code==204:
+                  status='complete'
+                  break
+              if r.status_code!=200:
+                  status='http_'+str(r.status_code)
+                  break
+              page=r.json()
+              if not isinstance(page,list) or not page or any(str(x.get('currency','')).upper()!='CNY' for x in page):
+                  status='invalid_page'
+                  break
+              ids=[int(x['rrdId']) for x in page]
+              if ids!=sorted(set(ids)) or ids[0]<=cursor:
+                  status='invalid_cursor'
+                  break
+              rows.extend(page)
+              cursor=ids[-1]
+              if attempt<2:
+                  time.sleep(62)
+          from collections import Counter
+          
+          amount_fields=['forPay','retailAmount','deliveryService','rebillLogisticCost','deduction','additionalPayment','penalty','paidAcceptance','paidStorage','cashbackAmount','cashbackDiscount','cashbackCommissionChange','paymentSchedule']
+          def zero():
+              return {'operations':0,'sale_units':0,'return_units':0,'payout_sales':Decimal(0),'payout_returns':Decimal(0),'cancel_delivery':Decimal(0),'non_sale_forpay':Decimal(0),**{k:Decimal(0) for k in amount_fields}}
+          def amount(row,field):
+              return Decimal(str(row.get(field) or 0))
+          products=defaultdict(zero)
+          common=defaultdict(zero)
+          operations=Counter()
+          for row in rows:
+              nm=int(row.get('nmId') or 0)
+              doc=str(row.get('docTypeName') or '')
+              operation=str(row.get('sellerOperName') or '')
+              reason=str(row.get('bonusTypeName') or '')
+              group=products[nm] if nm else common[reason or operation or '(empty)']
+              group['operations']+=1
+              operations[(doc,operation)]+=1
+              for field in amount_fields:
+                  group[field]+=amount(row,field)
+              if doc in ('Продажа','销售') and operation in ('Продажа','销售'):
+                  group['sale_units']+=int(row.get('quantity') or 0)
+                  group['payout_sales']+=amount(row,'forPay')
+              elif doc in ('Возврат','退货','退款') and operation in ('Возврат','退货','退款'):
+                  group['return_units']+=int(row.get('quantity') or 0)
+                  group['payout_returns']+=amount(row,'forPay')
+              else:
+                  group['non_sale_forpay']+=amount(row,'forPay')
+              if '取消' in reason or 'отмен' in reason.lower():
+                  group['cancel_delivery']+=amount(row,'deliveryService')
+          def encode(d):
+              return {str(k):{field:str(v) if isinstance(v,Decimal) else v for field,v in values.items()} for k,values in d.items()}
+          receipt={'status':status,'currency':'CNY','covered_rows':len(rows),'report_ids':sorted({x.get('reportId') for x in rows if x.get('reportId')}),'ops':[[d,o,n] for (d,o),n in operations.most_common()],'products':encode(products),'common':encode(common)}
+          cache.put(key,receipt)
+          print(json.dumps({'status':status,'sku_count':len(products)}))
+          PY
