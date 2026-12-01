@@ -38,20 +38,27 @@ def main():
     decision=evaluate(due,status,runs,now)
     print(json.dumps(dict(stock_watchdog=decision,scope=due['scope'],workflow_state=state['state'])),flush=True)
     if decision['action'] in ('healthy','running','wait'):return decision
-    resolve_destination()
     if state['state']!='active':
+        resolve_destination()
         notify(due['scope'],'schedule_disabled','Обновление остатков '+due['label']+' не запущено: расписание GitHub отключено. Нужна проверка планировщика.')
         return dict(action='blocked',reason='workflow_disabled')
     cached=load_cache();last=cached.get('last_dispatch',{})
     if last.get('scope')==due['scope'] and now-last.get('at',0)<600:return dict(action='wait',reason='dispatch_already_requested')
     text=('Пропущен запуск обновления остатков '+due['label']+'. Контроль обнаружил пропуск и запускает восстановление.' if decision['reason']=='missing_start' else
         'Обновление остатков '+due['label']+' ещё не завершено. Контроль запускает продолжение с сохранённого места; подтверждённые записи повторяться не будут.')
-    receipt=notify(due['scope'],'watchdog:'+decision['reason'],text)
+    # Recovery dispatch must not depend on database-backed destination lookup
+    # or Telegram availability. A lost dispatch response remains durably uncertain.
+    receipt={'state':'deferred'}
     cached=load_cache();cached['last_dispatch']=dict(scope=due['scope'],at=now,state='claimed');save_cache(cached)
     try:github('/actions/workflows/'+WORKFLOW+'/dispatches','POST',dict(ref='main',inputs=dict(slot=due['slot'])))
     except Exception:
         cached['last_dispatch']['state']='uncertain';save_cache(cached);raise
     cached['last_dispatch']['state']='requested';save_cache(cached)
+    try:
+        resolve_destination()
+        receipt=notify(due['scope'],'watchdog:'+decision['reason'],text)
+    except Exception as exc:
+        print(json.dumps(dict(stock_recovery_alert='deferred',error_type=type(exc).__name__)),flush=True)
     print(json.dumps(dict(stock_recovery_dispatch='requested',scope=due['scope'],alert=receipt.get('state'))),flush=True)
     return decision
 if __name__=='__main__':
