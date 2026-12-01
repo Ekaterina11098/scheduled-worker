@@ -98,8 +98,10 @@ def comparable_action(action):
    value['growth_evidence'].pop('budget_forecast',None)
  return value
 
-# Explicit owner instruction, 21Nov2026; applies to this campaign ID only.
-OWNER_UNCHANGED_CAMPAIGNS={42088552}
+# Owner revoked the 21Nov hold on 1Dec2026 and included renamed campaign42088552.
+# Source: china_agent:owner_optimization5:2026-12-01:v1:request.
+# This changes review scope only; it grants no marketplace execution permission.
+OWNER_UNCHANGED_CAMPAIGNS=set()
 def apply_owner_unchanged(bundle):
  """Keep statistics and budget proposals; suppress advertising changes only."""
  out=copy.deepcopy(bundle)
