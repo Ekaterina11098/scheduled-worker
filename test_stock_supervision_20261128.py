@@ -89,3 +89,29 @@ class EntryTests(unittest.TestCase):
    e.main('/tmp/stock_job.py')
    self.assertIn('обновлены',send.call_args.args[2]);self.assertNotIn('не завершено',send.call_args.args[2])
 if __name__=='__main__':unittest.main()
+
+class RecoveryDispatchIsolationTests(unittest.TestCase):
+ def test_database_destination_failure_does_not_prevent_same_scope_dispatch(self):
+  due=s.latest_due(datetime(2026,12,1,17,20,tzinfo=timezone.utc));cache={}
+  calls=[]
+  def api(path,method='GET',payload=None):
+   calls.append((path,method,payload))
+   if path.endswith('/runs?per_page=50'):return {'workflow_runs':[]}
+   if method=='POST':return None
+   return {'state':'active'}
+  with patch.object(w,'latest_due',return_value=due),patch.object(w.time,'time',return_value=due['opened_at']+1200),patch.object(w,'github',side_effect=api),patch.object(w,'load_cache',side_effect=lambda:cache),patch.object(w,'save_cache',side_effect=lambda v:cache.update(v)),patch.object(w,'read_status',return_value=None),patch.object(w,'resolve_destination',side_effect=RuntimeError('database unavailable')),patch.object(w,'notify') as notify:
+   self.assertEqual(w.main()['action'],'dispatch')
+  dispatch=[c for c in calls if c[1]=='POST']
+  self.assertEqual(len(dispatch),1)
+  self.assertEqual(dispatch[0][2],{'ref':'main','inputs':{'slot':'1630'}})
+  self.assertEqual(cache['last_dispatch']['scope'],due['scope'])
+  self.assertEqual(cache['last_dispatch']['state'],'requested')
+  notify.assert_not_called()
+ def test_successful_dispatch_precedes_optional_alert(self):
+  due=s.latest_due(datetime(2026,12,1,17,20,tzinfo=timezone.utc));order=[];cache={}
+  def api(path,method='GET',payload=None):
+   if method=='POST':order.append('dispatch');return
+   return {'workflow_runs':[]} if '/runs?' in path else {'state':'active'}
+  with patch.object(w,'latest_due',return_value=due),patch.object(w.time,'time',return_value=due['opened_at']+1200),patch.object(w,'github',side_effect=api),patch.object(w,'load_cache',side_effect=lambda:cache),patch.object(w,'save_cache',side_effect=lambda v:cache.update(v)),patch.object(w,'read_status',return_value=None),patch.object(w,'resolve_destination',side_effect=lambda:order.append('destination')),patch.object(w,'notify',side_effect=lambda *a:order.append('alert') or {'state':'confirmed'}):
+   w.main()
+  self.assertEqual(order,['dispatch','destination','alert'])
