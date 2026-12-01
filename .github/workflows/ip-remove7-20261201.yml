@@ -1,0 +1,32 @@
+name: Owner seven exclusions 1Dec
+on:
+  push:
+    paths:
+      - '.github/workflows/ip-remove7-20261201.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-advertising-agent
+  cancel-in-progress: false
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ccf25bca87afc86e76563431f1055bc9266fa6dd
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_remove7_20261201.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_remove7_20261201.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
