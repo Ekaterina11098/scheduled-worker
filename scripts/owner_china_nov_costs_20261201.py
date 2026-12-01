@@ -45,12 +45,14 @@ def main():
   codes={r['meta']['href'] for r in io.db('catalog')['rows']if r.get('article','').casefold().replace(' ','')in wanted_articles or any(str(v)in {b for x in scope['items']for b in x['barcodes']}for d in r.get('barcodes',[])for v in d.values())}
   assert codes
   dates=scope['dates']if phase=='full' else [scope['dates'][0],'2026-11-02','2026-11-29']
-  for dt in dates:
-   if io.db('stock2:'+dt):continue
-   params=dict(moment=dt+' 23:59:59',stockMode='all',quantityMode='all')
+  def read_date(dt):
+   if io.db('historical:'+dt):return
+   params=dict(filter='moment='+dt+' 23:59:59;stockMode=all;quantityMode=all')
    rows=io.pages('/report/stock/all',params)
    matched=[r for r in rows if r.get('meta',{}).get('href')in codes or r.get('article','').casefold().replace(' ','')in wanted_articles]
-   io.db('stock2:'+dt,dict(date=dt,requested_parameters=params,total_rows=len(rows),schema_sample=rows[:2],rows=matched,observed_at=now(),note='Historical stock-average cost, not per-sale FIFO batch identification'))
+   io.db('historical:'+dt,dict(date=dt,requested_parameters=params,total_rows=len(rows),rows=[{k:r[k]for k in ['meta','code','name','article','stock','price','sumTotal']if k in r}for r in matched],observed_at=now(),note='Historical stock-average cost, not per-sale FIFO batch identification'))
+  from concurrent.futures import ThreadPoolExecutor
+  with ThreadPoolExecutor(max_workers=3)as pool:list(pool.map(read_date,dates))
   io.db(key,dict(status='complete',dates=dates,matched_products=len(codes),observed_at=now(),ms_writes=0,wb_writes=0))
   print('Historical read completed; dates',len(dates))
  except Exception as e:

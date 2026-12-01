@@ -30,3 +30,5 @@ jobs:
         run: python scripts/owner_china_nov_costs_20261201.py
 
 # Inspect historical stock report article identity before full read.
+
+# Historical moment must be in filter; collect all owner-requested dates.
