@@ -1,0 +1,102 @@
+name: Verify WB weekly deductions
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-wb-deductions-dec1.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-finance-read
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[deductions-dec1] Read weekly WB settlement'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Read weekly deductions
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os,json,time,requests
+          from collections import defaultdict
+          from decimal import Decimal
+          from china_cloud_cost_control import Cache
+          
+          key='china_agent:owner_wb_deductions:2026-12-01:v1'
+          cache=Cache()
+          url='https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed'
+          base={'dateFrom':'2026-11-23','dateTo':'2026-11-29','period':'weekly','limit':100000}
+          headers={'Authorization':os.environ['WB_TOKEN_3']}
+          cursor=0
+          rows=[]
+          status='partial'
+          for attempt in range(3):
+              r=requests.post(url,headers=headers,json=dict(base,rrdId=cursor),timeout=65,allow_redirects=False)
+              if r.status_code==204:
+                  status='complete'
+                  break
+              if r.status_code!=200:
+                  status='http_'+str(r.status_code)
+                  break
+              page=r.json()
+              if not isinstance(page,list) or not page or any(str(x.get('currency','')).upper()!='CNY' for x in page):
+                  status='invalid_page'
+                  break
+              ids=[int(x['rrdId']) for x in page]
+              if ids!=sorted(set(ids)) or ids[0]<=cursor:
+                  status='invalid_cursor'
+                  break
+              rows.extend(page)
+              cursor=ids[-1]
+              if attempt<2:
+                  time.sleep(62)
+          totals=defaultdict(lambda:[0,Decimal(0)])
+          for row in rows:
+              nm=row.get('nmId')
+              for field in ('deduction','additionalPayment','penalty','acceptance'):
+                  value=Decimal(str(row.get(field) or 0))
+                  if not value:
+                      continue
+                  description=row.get('bonusTypeName') or row.get('supplierOperName') or ''
+                  identity=(field,description,str(nm) if nm in (1473245510,1473245492) else 'other_sku' if nm else 'store')
+                  totals[identity][0]+=1
+                  totals[identity][1]+=value
+          receipt={'status':status,'currency':'CNY','row_count':len(rows),'report_ids':sorted({x.get('realizationReportId') for x in rows if x.get('realizationReportId') is not None}),'keys':sorted({k for x in rows[:1] for k in x}),'items':[{'field':f,'reason':reason,'scope':scope,'rows':n,'amount':str(v)} for (f,reason,scope),(n,v) in sorted(totals.items())]}
+          cache.put(key,receipt)
+          print(json.dumps({'status':status,'row_count':len(rows)}))
+          PY
