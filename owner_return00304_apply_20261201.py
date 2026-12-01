@@ -31,7 +31,7 @@ os.environ['STOCK_STORAGE_PROOF_FILE']=os.path.join(os.environ['RUNNER_TEMP'],'o
 os.environ['STOCK_STORAGE_PROOF_SCOPE']=ROOT
 with cloud_writer(support.runtime_db()):
  with support.runtime_db() as db:
-  s=Store(db,postgres=True);shared=SharedRequests(s,budget=g.check_run_budget)
+  s=Store(db,postgres=True);g.STOCK_CANCELLATION_STORE=s;shared=SharedRequests(s,budget=g.check_run_budget)
   g.STOCK_SHARED_ORDERS=shared;g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
   original_budget=g.check_run_budget;last=[0]
   key=ROOT+':storage'
