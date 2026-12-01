@@ -65,23 +65,21 @@ jobs:
           python warehouse_id_patch.py private-source
           python -m py_compile owner_return00304_preview_20261201.py owner_return00304_apply_20261201.py
           python - <<'PY'
-          import runpy,time,psycopg,json
+          import subprocess,sys,time,json
           import stock_deploy_support as support
-          from stock_execution_fence import WriterUnavailable
-          for attempt in range(60):
-              try:
-                  with support.runtime_db() as db:
-                      applied=db.execute('SELECT 1 FROM stock_runs WHERE id=%s',('technical:owner-return00304:2026-12-01:apply',)).fetchone()
-                      row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:owner-return00304:2026-12-01:preview',)).fetchone()
-                      preview=json.loads(row[0]) if row else {}
-                  if not applied and (not preview.get('complete') or time.time()-preview.get('created',0)>300):
-                      runpy.run_path('owner_return00304_preview_20261201.py',run_name='__main__')
-                  runpy.run_path('owner_return00304_apply_20261201.py',run_name='__main__')
-                  break
-              except (psycopg.OperationalError,WriterUnavailable):
-                  print('Waiting for the durable stock writer lease or database; no parallel collection, retry '+str(attempt+1),flush=True)
-                  if attempt==59:raise
-                  time.sleep(30)
+          for attempt in range(4):
+              with support.runtime_db() as db:
+                  applied=db.execute('SELECT 1 FROM stock_runs WHERE id=%s',('technical:owner-return00304:2026-12-01:apply',)).fetchone()
+                  row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:owner-return00304:2026-12-01:preview',)).fetchone()
+                  preview=json.loads(row[0]) if row else {}
+              if not applied and (not preview.get('complete') or time.time()-preview.get('created',0)>900):
+                  code=subprocess.run([sys.executable,'owner_return00304_preview_20261201.py']).returncode
+                  if code:
+                      if attempt==3:raise SystemExit(code)
+                      time.sleep(30);continue
+              code=subprocess.run([sys.executable,'owner_return00304_apply_20261201.py']).returncode
+              if code==0:break
+              if attempt==3:raise SystemExit(code)
+              print('Fresh process retry: saved journal is reconciled; confirmed and uncertain PUTs are never resent',flush=True)
+              time.sleep(30)
           PY
-
-# Confirmed absent non-target cabinets stay not applicable; China identity and capacity remain mandatory.
