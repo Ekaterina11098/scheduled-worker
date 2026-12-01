@@ -8,11 +8,13 @@ KEY='china_agent:owner_yesterday_growth:2026-12-01:v1'
 def main():
  assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main'
  c=Cache();scope=c.get(KEY+':request')['scope'];ids={r['nm_id']for r in scope};assert 1<len(ids)<=20
- if c.get(KEY+':collection'):print('Existing read-only collection; no repeated polling');return
- validate_identity(c,WB());e=dict(status='reading',started_at=stamp(),data={},errors={},wb_writes=0,moysklad_writes=0,telegram_calls=0);assert c.create(KEY+':collection',e)
+ prior=c.get(KEY+':collection')
+ if prior and prior['status']=='complete':print('Existing completed collection; no repeated polling');return
+ validate_identity(c,WB());e=prior or dict(status='reading',started_at=stamp(),data={},errors={},wb_writes=0,moysklad_writes=0,telegram_calls=0)
+ if not prior:assert c.create(KEY+':collection',e)
  original=requests.sessions.Session.request
- def guard(s,m,url,*a,**kw):
-  u=urlparse(url);m=m.upper()
+ def guard(s,method,url,*a,**kw):
+  u=urlparse(url);m=method.upper()
   private=url.startswith(c.url)and m in('GET','POST','PATCH')
   ms=u.hostname=='api.moysklad.ru'and m=='GET'and u.path in('/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/entity/currency','/api/remap/1.2/report/stock/all')
   wb=(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/adv/v3/fullstats')or m=='POST'and u.path in('/api/advert/v1/bids/min','/api/advert/v2/budget')))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='marketplace-api.wildberries.ru'and(m=='GET'and u.path=='/api/v3/warehouses'or m=='POST'and u.path.startswith('/api/v3/stocks/')))
@@ -20,7 +22,8 @@ def main():
  requests.sessions.Session.request=guard
  def save():c.put(KEY+':collection',json.loads(json.dumps(e)))
  def stage(k,fn):
-  try:e['data'][k]=fn()
+  if k in e['data']:return
+  try:e['data'][k]=fn();e['errors'].pop(k,None)
   except Exception as ex:e['errors'][k]=str(ex)[:220]if isinstance(ex,(ValueError,RuntimeError,AssertionError))else type(ex).__name__
   save()
  def api(host,path,method='GET',params=None,body=None):
