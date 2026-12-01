@@ -50,6 +50,12 @@ def main():
  out['currency']=t.request(m.MS,norm(prior['rate']['currency'])[len(m.MS):]);out['rate']=prior['rate']
  try:out['company_settings']=t.request(m.MS,'context/companysettings')
  except Exception as e:out['company_settings_error']=str(e)
+ base=out.get('company_settings',{}).get('currency',{})
+ assert base.get('isoCode')=='CNY' and base.get('default') is True and base.get('rate')==1,'Current base accounting CNY must be confirmed'
+ out['legacy_document_rate_not_inherited']=out['rate']
+ out['currency']=base;out['rate']={'currency':m.meta(base),'value':1}
+ out['stock_cost_currency']='CNY';out['external_rub_per_cny']='12'
+ out['accounting_currency_policy']='live default base CNY at value1; do not inherit nonsystem currency rate12'
  db.put(ROOT+'prepare:v1',out)
  flt=';'.join(k+'='+norm(out[k]) for k in ('organization','agent','store'))
  for typ in ('customerorder','demand','salesreturn'):
