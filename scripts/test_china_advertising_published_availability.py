@@ -6,7 +6,7 @@ class PublishedAvailability(unittest.TestCase):
  def run_case(self,amount=0,missing=False,stale=False):
   stamp=(datetime.now(timezone.utc)-timedelta(hours=25 if stale else 0)).isoformat()
   s={'batches':{'x':{'campaigns':{'adverts':[{'id':1,'status':9,'settings':{'placements':{'search':False}},'nm_settings':[{'nm_id':10,'bids_kopecks':{'recommendations':28}},{'nm_id':11,'bids_kopecks':{'recommendations':28}}],'restrictions':{'can_change_nms':True}}]}}},
-   'economics':{'rows':{}},'full_growth_inputs':{'published_stock':{'amounts':{} if missing else {'10':amount},'missing_nm_ids':['10'] if missing else [],'observed_at':stamp},'prices':{'observed_at':stamp,'rows':[{'nm_id':10,'currency':'CNY','seller_price':354.5}]}}}
+   'economics':{'rows':{}},'full_growth_inputs':{'published_stock':{'availability_scope':'all_sellable_routes','amounts':{} if missing else {'10':amount},'missing_nm_ids':['10'] if missing else [],'observed_at':stamp},'prices':{'observed_at':stamp,'rows':[{'nm_id':10,'currency':'CNY','seller_price':354.5}]}}}
   b={'campaigns':[{'id':1,'status':9,'payment':'cpc','focus':[{'nm':10,'article':'36-EthelBag-brown','period':{'spend':30,'orders':0,'amount':0,'clicks':100}}]}]}
   with patch('china_completed_cost_scan.expand',side_effect=lambda b,*a:copy.deepcopy(b)),patch('china_advertising_decision_contract.normalize',side_effect=lambda b,*a:b):
    return apply(b,s,{'1:10':28})

@@ -35,7 +35,7 @@ class Review(unittest.TestCase):
   b,s,m=fixture();s['economics']['rows']['10']['stock_observed_at']=(datetime.now(timezone.utc)-timedelta(days=2)).isoformat()
   result=apply(b,s,m);self.assertFalse(result['economic_review_complete']);self.assertIsNone(result['campaigns'][0]['focus'][0]['action'])
  def test_no_stock_is_not_a_zero_cogs_profit_model(self):
-  b,s,m=fixture();s['economics']['rows']['10'].update(stock_free=0,expected_margin_before_ads_cny=None,own_cogs_rub=None)
+  b,s,m=fixture();s['economics']['rows']['10'].update(stock_free=0,expected_margin_before_ads_cny=None,own_cogs_rub=None,availability_scope='all_sellable_routes')
   r=apply(b,s,m)['campaigns'][0]['focus'][0];self.assertIn('до возврата',r['decision']);self.assertNotIn('model_profit_for_attributed_orders_cny',r)
  def test_bulk_prices_ignore_unrelated_currency_but_validate_selected(self):
   class IO:
