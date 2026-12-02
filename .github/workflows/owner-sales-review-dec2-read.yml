@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Dec2 current sales and whole cabinet conversion without writes'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Dec2 current sales and whole cabinet conversion without writes v2'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
