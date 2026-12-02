@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_review_apply:2026-12-02:v2'
+ROOT='china_agent:owner_review_apply:2026-12-02:v3'
 def project(c):
  return {k:copy.deepcopy(c[k])for k in ('id','status','currency','bid_type','settings')}|dict(nm_settings=sorted(copy.deepcopy(c['nm_settings']),key=lambda x:x['nm_id']))
 def member(c,nm):return next((x for x in c['nm_settings']if x['nm_id']==nm),None)
@@ -20,7 +20,7 @@ def main():
  if prev:print(json.dumps(dict(status=prev['status'],no_replay=True)));return
  e=dict(status='preflight',created_at=stamp(),items=[dict(s,status='ready')for s in specs],steps={},wb_writes=0,telegram_calls=0,price_writes=0,stock_writes=0)
  assert c.create(ROOT+':execution',e)
- def save():c.put(ROOT+':execution',copy.deepcopy(e))
+ def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  permitted=None;last_quote=0;original=requests.sessions.Session.request
  def guard(session,method,url,*args,**kw):
   u=urlparse(url);m=method.upper();path=u.path+('?' +u.query if u.query else'')
@@ -89,7 +89,11 @@ def main():
   needed={n['nm_id']for cid in cids for n in cs[str(cid)]['nm_settings']}|{1473245498}
   needed|={n['nmId']for cp in raw for day in cp['days']for app in day['apps']for n in app['nms']if n.get('orders',0)>0}
   assert all(str(nm)in prices for nm in needed)
-  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});ms=read_stock(arts,'msk');gua=read_stock(arts,'guangzhou');assert ms['coverage_complete']and gua['coverage_complete']and ms['cost_currency']==gua['cost_currency']=='CNY'
+  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});previous_read=c.get('china_agent:owner_review_apply:2026-12-02:v2:execution')or{}
+  ms=previous_read.get('stock_msk');gua=previous_read.get('stock_gua')
+  recent=ms and gua and all((datetime.now(timezone.utc)-datetime.fromisoformat(x['observed_at'])).total_seconds()<300 for x in (ms,gua))and all(set(x['article']for x in r['rows'])>=set(arts)for r in (ms,gua))
+  if not recent:ms=read_stock(arts,'msk');gua=read_stock(arts,'guangzhou')
+  assert ms['coverage_complete']and gua['coverage_complete']and ms['cost_currency']==gua['cost_currency']=='CNY'
   e['stock_msk']=ms;e['stock_gua']=gua;stock={'msk':{x['article']:x for x in ms['rows']},'guangzhou':{x['article']:x for x in gua['rows']}}
   chars=sorted({x['sizeID']for nm in needed for x in prices[str(nm)]['sizes']});pub={}
   for wh in (2126188,2373413):
@@ -113,7 +117,12 @@ def main():
    o=base['own'].get(str(nm),{});delivery=max(old['logistics_cny'],(o.get('average_delivery_cost')or 0)/old['fx_rub_per_cny']);reverse=(o.get('backwardlogisticsum')or 0)/old['sample_size']/old['fx_rub_per_cny']if old.get('sample_size')else 0
    margin=old['buyout']*(price*(1-(old['commission_pct']+old['tax_pct']+old['payment_reserve_pct'])/100)-cost)-delivery-reverse
    return dict(price=price,cost=cost,buyout=old['buyout'],sample=old.get('sample_size'),margin=margin,stock_free=st['stock']-st['reserve'],published=published(nm),planned=old.get('buyout_fallback'))
-  e['models_fresh']={str(nm):model(nm)for nm in needed if str(nm)in base['models']}
+  e['models_fresh']={};e['unavailable_models']={}
+  for nm in needed:
+   try:e['models_fresh'][str(nm)]=model(nm)
+   except (AssertionError,KeyError,TypeError,ValueError)as ex:e['unavailable_models'][str(nm)]=str(ex)or type(ex).__name__
+  # Missing economics cannot block stock-only removals or reductions, but any
+  # increase/addition or attributed-profit funding still requires its own model.
   availability_only={s['nm_id']for s in specs if s['kind']=='exclude'and s['campaign_id']in(40933588,41187173,41270309,41332083)}
   for i in e['items']:
    try:
