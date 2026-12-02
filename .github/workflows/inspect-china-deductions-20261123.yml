@@ -1,0 +1,51 @@
+name: Inspect requested China deduction documents
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inspect-china-deductions-20261123.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read requested document list privately
+        shell: python
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import os,sys,json,datetime as dt,urllib.request,urllib.error,urllib.parse,gzip
+          sys.path.insert(0,'scripts')
+          import fbs_document_chain as m
+          db=m.Cache(m.Transport());ROOT='wb_deductions:china:20261123_20261129:'
+          now=dt.datetime.now(dt.timezone.utc)
+          access_key='weekly_report_review:china:documents_list_access:v1'
+          access=db.get(access_key) or {}
+          if access.get('next_allowed_at') and m.stamp(access['next_allowed_at'])>now:
+           db.put(ROOT+'documents_list:v1',{'status':'cooldown','next_allowed_at':access['next_allowed_at']});sys.exit(0)
+          db.put(ROOT+'progress:v1',{'stage':'reading_document_list','at':m.now(),'run_id':os.environ.get('GITHUB_RUN_ID')})
+          db.put(access_key,{'status':'requesting','at':m.now(),'next_allowed_at':(now+dt.timedelta(days=1,seconds=5)).isoformat()})
+          params={'beginTime':'2026-11-23','endTime':'2026-12-02','locale':'ru','limit':50,'offset':0,'sort':'date','order':'desc'}
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):raise RuntimeError('Redirect blocked')
+          url='https://documents-api.wildberries.ru/api/v1/documents/list?'+urllib.parse.urlencode(params)
+          try:
+           req=urllib.request.Request(url,headers={'Authorization':os.environ['WB_TOKEN_3'],'Accept-Encoding':'gzip'})
+           with urllib.request.build_opener(NoRedirect).open(req,timeout=60) as resp:
+            raw=resp.read()
+            if resp.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)
+            data=json.loads(raw)
+           db.put(ROOT+'documents_list:v1',{'status':'complete','at':m.now(),'request':params,'response':data,'run_id':os.environ.get('GITHUB_RUN_ID')})
+           db.put(ROOT+'progress:v1',{'stage':'document_list_read','at':m.now()})
+           print('Requested private document list read.')
+          except urllib.error.HTTPError as e:
+           db.put(ROOT+'documents_list:v1',{'status':'source_error','http':e.code,'at':m.now()})
+           print('Document list unavailable; private status retained.')
