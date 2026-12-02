@@ -115,3 +115,23 @@ class RecoveryDispatchIsolationTests(unittest.TestCase):
   with patch.object(w,'latest_due',return_value=due),patch.object(w.time,'time',return_value=due['opened_at']+1200),patch.object(w,'github',side_effect=api),patch.object(w,'load_cache',side_effect=lambda:cache),patch.object(w,'save_cache',side_effect=lambda v:cache.update(v)),patch.object(w,'read_status',return_value=None),patch.object(w,'resolve_destination',side_effect=lambda:order.append('destination')),patch.object(w,'notify',side_effect=lambda *a:order.append('alert') or {'state':'confirmed'}):
    w.main()
   self.assertEqual(order,['dispatch','destination','alert'])
+
+class EarlyEveningEntryTests(unittest.TestCase):
+ def test_early_evening_is_quiet_before_destination_or_job(self):
+  import stock_supervised_entry as e
+  due={'slot':'0700','scope':'technical:stock-daily:2026-12-02:0700'}
+  with patch.dict(os.environ,{'STOCK_RUN_SLOT':'1630'}),patch.object(e,'latest_due',return_value=due),patch.object(e,'resolve_destination') as destination,patch.object(e.runpy,'run_path') as job,patch.object(e,'notify') as notice,patch.object(e,'remember') as remember:
+   self.assertEqual(e.main('/tmp/job.py')['status'],'not_open')
+  for call in (destination,job,notice,remember):call.assert_not_called()
+ def test_completed_receipt_skips_all_execution_and_alerts(self):
+  import stock_supervised_entry as e
+  due={'slot':'0700','scope':'morning'}
+  with patch.dict(os.environ,{'STOCK_RUN_SLOT':'0700'}),patch.object(e,'latest_due',return_value=due),patch.object(e,'load_cache',return_value={'last_result':dict(scope='morning',execution_complete=True,delivery_done=True)}),patch.object(e,'resolve_destination') as destination,patch.object(e.runpy,'run_path') as job,patch.object(e,'notify') as notice:
+   self.assertEqual(e.main('/tmp/job.py')['status'],'done')
+  for call in (destination,job,notice):call.assert_not_called()
+ def test_service_done_retains_confirmed_delivery_flags(self):
+  import stock_supervised_entry as e
+  with patch.dict(os.environ,{'STOCK_RUN_SLOT':'0700'}),patch.object(e,'load_cache',return_value={}),patch.object(e,'resolve_destination'),patch.object(e.runpy,'run_path',return_value={'main':lambda:{'status':'done'}}),patch.object(e,'remember') as remember:
+   result=e.main('/tmp/job.py')
+  self.assertTrue(result['execution_complete']);self.assertTrue(result['delivery_done'])
+  self.assertTrue(remember.call_args.args[1]['delivery_done'])
