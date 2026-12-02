@@ -75,6 +75,20 @@ def adapt_decisions(state,period,configs):
   a=dict(s,sku=p.get('article'),nm=p.get('nm_id'),campaign=p.get('campaign_id'),period_to=(p.get('facts') or {}).get('period_to'),source=(p.get('facts') or {}).get('source'),criterion=p.get('criterion'))
   if ready(a,period):out.append(a)
  return out
+
+def canonical_configuration(c):
+ """Normalize verified WB V3 receipts to the report's V2 contract."""
+ if not isinstance(c,dict):return None
+ if c.get('id') and 'nm_settings'in c:return copy.deepcopy(c)
+ if not c.get('advertId')or not isinstance(c.get('nms'),list):return None
+ settings=c.get('settings')or{}
+ places=settings.get('placements')or[]
+ return dict(id=c['advertId'],status=c.get('status'),currency=c.get('currency'),bid_type='manual',
+  settings=dict(name=settings.get('name'),payment_type=settings.get('paymentType'),
+   placements=dict(search='search'in places,recommendations='recommendations'in places)),
+  restrictions=c.get('restrictions')or{},nm_settings=[dict(nm_id=n['nmId'],
+   bids_kopecks={b['type']:b['value'] for b in n.get('bids',[])})for n in c['nms']])
+
 def build_contract(store,view):
  period=view['period'];cached=store.cache_get('advertising:ip:daily-ready:v1:'+period) or {}
  if cached and cached.get('period_to')!=period:raise ValueError('Ready evidence period mismatch')
@@ -89,6 +103,8 @@ def build_contract(store,view):
   for name,at in [('before','configuration_observed_at'),('membership_readback','membership_readback_at'),('after','readback_at'),('recovery_readback','recovery_readback_at')]:
    if isinstance(e.get(name),dict) and e.get(at):donors.append((e[at],e[name]))
   scope=p.get('actions') or p.get('scope') or p.get('entries') or []
+  if p.get('cabinet')=='token_2' and p.get('campaign') and isinstance(p.get('remove'),list):
+   scope=list(scope)+[dict(kind='remove',campaign=p['campaign'],nm=nm)for nm in p['remove']]
   verified=str(e.get('status','')).startswith('verified')
   completed=e.get('readback_at') or e.get('recovery_readback_at') or e.get('finished_at')
   completed_day=None
@@ -115,7 +131,8 @@ def build_contract(store,view):
  observed_by_cid={cid:config_at for cid in configs}
  for at,adverts in sorted(donors,key=lambda x:x[0]):
   for cid,c in adverts.items():
-   if isinstance(c,dict) and c.get('id') and 'nm_settings' in c:
+   c=canonical_configuration(c)
+   if c:
     old_at=observed_by_cid.get(int(cid))
     if not old_at or datetime.fromisoformat(at.replace('Z','+00:00'))>=datetime.fromisoformat(old_at.replace('Z','+00:00')):
      configs[int(cid)]=copy.deepcopy(c);observed_by_cid[int(cid)]=at
@@ -128,6 +145,11 @@ def build_contract(store,view):
  actions=[];seen=set()
  for a in raw:
   a=copy.deepcopy(a)
+  current=configs.get(a.get('campaign'));members={n['nm_id']for n in(current or{}).get('nm_settings',[])}
+  if current:
+   if a.get('kind')in('remove','raise_bid','lower_bid')and a.get('nm')not in members:continue
+   if a.get('kind')in('add','add_to_existing')and a.get('nm')in members:continue
+   a['baseline']=copy.deepcopy(current)
   if not a.get('daily') and a.get('kind')!='add':
    a['daily']={}
    for v in (view.get('_recent_views') or [])+[view]:
