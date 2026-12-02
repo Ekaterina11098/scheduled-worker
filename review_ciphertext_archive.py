@@ -3,7 +3,7 @@ import base64,hashlib,json,os,re,time,urllib.request,urllib.error
 from pathlib import Path
 
 class ArchiveTransient(Exception):
-    def __init__(self,message,retry_after=0):
+    def __init__(self,message='Archive temporarily unavailable',retry_after=0):
         super().__init__(message);self.retry_after=retry_after
 def transient_http(exc):
     try:message=json.loads(exc.read()).get('message','').lower()

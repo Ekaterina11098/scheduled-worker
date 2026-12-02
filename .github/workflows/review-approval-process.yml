@@ -148,3 +148,5 @@ jobs:
 # Only review/question approvals; no general queue or stopped task dispatch.
 
 
+
+# Archive retry exceptions retain the legacy no-argument contract.

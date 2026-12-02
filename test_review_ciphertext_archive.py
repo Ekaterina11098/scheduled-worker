@@ -5,6 +5,8 @@ def raw():
 class ArchiveRecoveryTests(unittest.TestCase):
  def error(self,code,message,headers=None):
   return urllib.error.HTTPError('https://api.github.com',code,'failure',headers or {},io.BytesIO(json.dumps({'message':message}).encode()))
+ def test_legacy_no_argument_exception_remains_supported(self):
+  self.assertEqual(ArchiveTransient().retry_after,0)
  def test_secondary_403_without_headers_waits_one_minute(self):
   exc=transient_http(self.error(403,'You have exceeded a secondary rate limit'))
   self.assertIsInstance(exc,ArchiveTransient);self.assertEqual(exc.retry_after,60)
