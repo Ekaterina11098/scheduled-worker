@@ -91,6 +91,19 @@ jobs:
             /test_ip_freeze_wire.py
       - name: Install verified frozen JSON repair
         run: cp ip-freeze-repair/ip_report_freeze.py ip-freeze-repair/test_ip_freeze_wire.py .
+      - name: Apply verified V3 execution reconciliation
+        uses: actions/checkout@v4
+        with:
+          ref: 9027eca052c540054ce3ddf7145f9147443902d3
+          path: ip-v3-receipts
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ip_daily_png_contract.py
+      - name: Install verified receipt reconciliation
+        run: |
+          cp ip-v3-receipts/ip_daily_png_contract.py .
+          cp ip-v3-receipts/ip_daily_png_contract.py private-source/
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install requests==2.32.5 cryptography==46.0.2 Pillow==12.3.0 > "$RUNNER_TEMP/dependencies.log" 2>&1
