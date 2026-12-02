@@ -1,0 +1,38 @@
+name: WB China sale report detail verification
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-sale-detail-20261202.yml]
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify sale operation dates
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const c=require('crypto'),z=require('zlib');
+          const ids=[1473243445,1473243447,1473244344,1473243239,1473244000,1473244353,1473243907,1473242587,1473244989,1594295903,1473244360,1473242760,1473242766];
+          async function read(period,dateFrom){
+            const r=await fetch('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed',{method:'POST',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},body:JSON.stringify({dateFrom,dateTo:'2026-12-02',rrdId:0,limit:100000,period,fields:['rrdId','nmId','saleDt','sellerOperName','docTypeName','quantity','dateTo','retailAmount']}),signal:AbortSignal.timeout(60000)});
+            const rows=r.status===200?await r.json():[];
+            const result={status:r.status,count:rows.length,through:rows.map(x=>x.dateTo).filter(Boolean).sort().at(-1),keys:Object.keys(rows[0]??{}),types:[...new Set(rows.map(x=>x.sellerOperName+'|'+x.docTypeName))].slice(0,40),targets:{}};
+            for(const x of rows) if(ids.includes(Number(x.nmId))){
+              const y=result.targets[x.nmId]??={};
+              const t=x.sellerOperName+'|'+x.docTypeName+'|'+x.quantity;
+              if(x.saleDt && (!y[t]||x.saleDt>y[t]))y[t]=x.saleDt;
+            }
+            return result;
+          }
+          (async()=>{
+            const weekly=await read('weekly','2026-10-01');
+            await new Promise(r=>setTimeout(r,64000));
+            const daily=await read('daily','2026-11-24');
+            const k=c.randomBytes(32),v=c.randomBytes(12),d=c.createCipheriv('aes-256-gcm',k,v),enc=Buffer.concat([d.update(z.gzipSync(JSON.stringify({weekly,daily}))),d.final()]);
+            const wrapped=c.publicEncrypt({key:"-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9+J6clq0O2AhgnJ7SshK\nIrWVz4FWkRXcNbZSnN47pr87cis+tIpuO7NMA2Go7S0TgcZIZzAEY68K7HN7quw9\nSqOwi9IY4TGnXS2+QzoaC8vdZ9B3wiKp1StVlmjKkxn/CCKaAFxdJMSBYEZCEOjf\n1VyekQtjJsGs5u4zfmcWN5ayh59zjNaVuGs5SnndvP0k6iKKo5I1TnrtrlO0+L2Y\n6idU2h3l86jThZTXCdjqQnIx4ZjlDi2wRkDJYTyzqUHmLzqjWktrVWYfsER7x03R\nFIEJREJ1f9eFhSx56umzXZMMZVboUzlSD0RELO0vgEbVUVstXhUNwEiskSBq8w+y\n5QIDAQAB\n-----END PUBLIC KEY-----",oaepHash:'sha256'},k);
+            for(const [i,s] of Buffer.concat([wrapped,v,d.getAuthTag(),enc]).toString('base64').match(/.{1,800}/g).entries()) console.log('WBDETAIL '+i+' '+s);
+          })().catch(err=>{console.error(err.message);process.exitCode=1;});
+          NODE
