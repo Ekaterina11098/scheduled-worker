@@ -31,6 +31,7 @@ jobs:
           sparse-checkout: |
             /*.py
             /tests/
+            /analytics/
             /stock_*.json
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
@@ -44,39 +45,3 @@ jobs:
           python -m unittest test_review_ciphertext_archive.py test_stock_supervision_20261128.py
           cd private-source
           python -m unittest test_stock_regular_service.py test_stock_failure_notice.py
-  recover-archives:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    strategy:
-      max-parallel: 1
-      fail-fast: false
-      matrix:
-        source_run: ['46934461984','46934429923','46934356676','46934216510','46934179811','46934092629']
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            review_ciphertext_archive.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: owner-encrypted-review-approval-supplement
-          run-id: ${{ matrix.source_run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/review-approval-output
-      - name: Archive saved ciphertext only
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARCHIVE_SOURCE_RUN_ID: ${{ matrix.source_run }}
-        run: |
-          python - <<'PY'
-          import os,runpy
-          os.environ['GITHUB_RUN_ID']=os.environ['ARCHIVE_SOURCE_RUN_ID']
-          runpy.run_path('review_ciphertext_archive.py',run_name='__main__')
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: recovered-archive-receipt-${{ matrix.source_run }}
-          path: ${{ runner.temp }}/review-approval-output/archive-receipt.json
-          retention-days: 7
