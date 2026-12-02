@@ -25,4 +25,4 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261123_20261129:'
           MANUAL_WEEKLY_PHASE: execute
-        run: python scripts/inspect_weekly_return_rejection.py
+        run: python scripts/recover_weekly_china_returns.py
