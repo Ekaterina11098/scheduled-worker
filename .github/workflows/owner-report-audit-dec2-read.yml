@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Dec2 report audit fresh completed day and budgets'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Dec2 exact card weight for route economics'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -15,10 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install requests==2.32.5
-      - run: python -m py_compile scripts/owner_report_audit_dec2_read.py
+      - run: python -m py_compile scripts/owner_report_audit_dec2_card143.py
       - env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
-        run: python scripts/owner_report_audit_dec2_read.py
+        run: python scripts/owner_report_audit_dec2_card143.py
