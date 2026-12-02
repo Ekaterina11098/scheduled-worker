@@ -1,0 +1,30 @@
+name: Read official item rating report
+on:
+  push:
+    branches: [ops/wb-check-zont-123-20261123]
+    paths: [.github/workflows/item-rating-dec02.yml]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - shell: python
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          import urllib.request,os,json,gzip,base64,subprocess
+          from pathlib import Path
+          ids=[1473243902,1556488210,1473245510,1473243453,1473244355,1473244000,1556488446,1594309320,1473243091,1556488183,1473245492,1473243440,1594295903,1473244359,1473243907,1473243827,1556488198,1473245506,1473244341,1473242587,1473244360,1473244353,1473244344,1473243447,1473243445,1473243455,1473242578,1556488447,1473244354,1473243909,1556488195,1473243239,1473244989]
+          body={'currentPeriod':{'start':'2026-11-24','end':'2026-12-02'},'pastPeriod':{'start':'2026-11-23','end':'2026-11-23'},'nmIds':ids,'orderBy':{'field':'feedbackCount','mode':'desc'},'limit':100,'offset':0}
+          try:
+              req=urllib.request.Request('https://seller-analytics-api.wildberries.ru/api/analytics/v2/item-rating',data=json.dumps(body).encode(),headers={'Authorization':os.environ['WB'],'Content-Type':'application/json'})
+              with urllib.request.urlopen(req,timeout=35) as f:d=json.load(f)
+              result={str(x['nmId']):[x.get('feedbackRating'),x.get('feedbackCount'),x.get('isShadowed')] for x in d['data']['items']}
+          except Exception as e:
+              result={'error':getattr(e,'code',type(e).__name__)}
+          Path('/tmp/rating.pem').write_text("-----BEGIN PUBLIC KEY-----\r\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6qqxdhFzZ8DguEH28C05\r\nbHPNQOQMGy+i3rRSMJ3BgnSVNtY+TIU2cvEBZ3rMRSxShzaZpLBnagQ/0ySO/82L\r\nCxGcg/sLOSoDD9f0H+D0TdlAvkRn61y2ADBRc+CODMUttKzPfYG/Ot36zSpCpYJ7\r\nOqUxF3TiSANIsaF6wo/Qfsv3lXk7WYIEenN9/h0EK+6bAQYYqOKKT5zsvjL9mlVj\r\nyOWLtk+mK3UQbsaoBlFoi1HKQhPVBcO1GdHOyCEv5dhTSHUccTtXNweYhzyGSzeY\r\nZvDuzR52qWuW9rK9YkqdBuENx0ect1rIbqDzjU59syBI5SaVDmCOKRtBGwy7CTvB\r\nyQIDAQAB\r\n-----END PUBLIC KEY-----")
+          raw=gzip.compress(json.dumps(result).encode())
+          for i in range(0,len(raw),180):
+              blob=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/rating.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=raw[i:i+180])
+              print('ITEM_ENCRYPTED',base64.b64encode(blob).decode())
