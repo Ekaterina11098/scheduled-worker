@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   apply:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Set owner539 recommended price once'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Resolve owner539 price by vendor once'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -23,4 +23,4 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
-        run: python scripts/owner_539_replacement_dec2_price.py
+        run: python scripts/owner_539_replacement_dec2_price_vendor.py
