@@ -7,14 +7,14 @@ import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_hourly_sales_read import read_orders,select_rows,aggregate
 from china_wb_evidence import Reports,FUNNEL,normalize_funnel
-ROOT='china_agent:owner_sales_review:2026-12-02:current:v1'
+ROOT='china_agent:owner_sales_review:2026-12-02:current:v2'
 c=Cache();request=c.get(ROOT+':request');assert request['readonly'] and request['owner_id']==5122667182
 if c.get(ROOT+':collection'):raise ValueError('Existing snapshot; no repeated polling')
 validate_identity(c,WB());e=dict(status='reading',data={},errors={},wb_writes=0,telegram_calls=0,started_at=stamp());assert c.create(ROOT+':collection',e)
 def save():c.put(ROOT+':collection',json.loads(json.dumps(e)))
 original=requests.sessions.Session.request
-def guard(s,m,url,*a,**kw):
- u=urlparse(url);m=m.upper()
+def guard(s,method,url,*a,**kw):
+ u=urlparse(url);m=method.upper()
  private=url.startswith(c.url)and m in('GET','POST','PATCH')
  wb=(u.hostname=='marketplace-api.wildberries.ru'and m=='GET'and u.path=='/api/v3/orders')or(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/adv/v3/fullstats')or m=='POST'and u.path=='/api/advert/v2/budget'))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='seller-analytics-api.wildberries.ru'and m=='POST'and u.path=='/api/analytics/v3/sales-funnel/products')
  assert private or wb,'Read-only scope';return original(s,m,url,*a,**kw)
