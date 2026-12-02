@@ -25,3 +25,5 @@ jobs:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
         run: python scripts/owner_527_523_dec2_late_read.py
+
+# Read-only collection uses an immutable private claim.
