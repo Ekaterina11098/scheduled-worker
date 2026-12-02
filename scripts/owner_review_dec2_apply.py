@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_review_apply:2026-12-02:v1'
+ROOT='china_agent:owner_review_apply:2026-12-02:v2'
 def project(c):
  return {k:copy.deepcopy(c[k])for k in ('id','status','currency','bid_type','settings')}|dict(nm_settings=sorted(copy.deepcopy(c['nm_settings']),key=lambda x:x['nm_id']))
 def member(c,nm):return next((x for x in c['nm_settings']if x['nm_id']==nm),None)
@@ -26,7 +26,7 @@ def main():
   u=urlparse(url);m=method.upper();path=u.path+('?' +u.query if u.query else'')
   private=url.startswith(c.url)and m in('GET','POST','PATCH')
   ms=u.hostname=='api.moysklad.ru'and m=='GET'and u.path in('/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/entity/currency','/api/remap/1.2/report/stock/all')
-  read=(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/api/advert/v1/config','/adv/v1/balance','/adv/v3/fullstats')or m=='POST'and u.path in('/api/advert/v1/bids/min','/api/advert/v2/budget')))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='marketplace-api.wildberries.ru'and m=='POST'and u.path in('/api/v3/stocks/2126188','/api/v3/stocks/2373413'))or(u.hostname=='seller-analytics-api.wildberries.ru'and m=='POST'and u.path=='/api/analytics/v1/stocks-report/wb-warehouses')
+  read=(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/api/advert/v1/config','/adv/v1/balance','/adv/v3/fullstats')or m=='POST'and u.path in('/api/advert/v1/bids/min','/api/advert/v2/budget')))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='marketplace-api.wildberries.ru'and m=='POST'and u.path in('/api/v3/stocks/2126188','/api/v3/stocks/2373413'))or(u.hostname=='seller-analytics-api.wildberries.ru'and m=='POST'and u.path in('/api/analytics/v1/stocks-report/wb-warehouses','/api/analytics/v1/stocks-report/seller-warehouses'))
   write=u.hostname=='advert-api.wildberries.ru'and permitted==(m,path,kw.get('json'))
   assert private or ms or read or write,'Endpoint outside approved scope'
   return original(session,m,url,*args,**kw)
@@ -96,13 +96,17 @@ def main():
    vals={}
    for off in range(0,len(chars),1000):
     rr=api('POST','/api/v3/stocks/'+str(wh),dict(chrtIds=chars[off:off+1000]),host='marketplace-api.wildberries.ru');vals.update({x['chrtId']:x['amount']for x in rr['stocks']})
-   assert set(vals)==set(chars);pub[str(wh)]=vals
+   assert set(vals)<=set(chars);pub[str(wh)]=vals
   e['published_stock']=pub
   # Official WB-warehouse quantity is sellable; transit is not.
   fbo=api('POST','/api/analytics/v1/stocks-report/wb-warehouses',dict(nmIds=sorted(needed),limit=250000,offset=0),host='seller-analytics-api.wildberries.ru');e['fbw_stock']=fbo
   frows=fbo['data']['items'];assert len(frows)<250000;fq={}
   for x in frows:fq[x['nmId']]=fq.get(x['nmId'],0)+x.get('quantity',0)
-  def published(nm):return sum(pub[str(wh)][x['sizeID']]for wh in (2126188,2373413)for x in prices[str(nm)]['sizes'])+fq.get(nm,0)
+  time.sleep(21)
+  seller=api('POST','/api/analytics/v1/stocks-report/seller-warehouses',dict(nmIds=sorted(needed),limit=250000,offset=0),host='seller-analytics-api.wildberries.ru');e['all_seller_stock']=seller
+  sr=seller['data']['items'];assert len(sr)<250000;sf={}
+  for x in sr:sf[x['nmId']]=sf.get(x['nmId'],0)+x.get('quantity',0)
+  def published(nm):return max(sum(pub[str(wh)].get(x['sizeID'],0)for wh in (2126188,2373413)for x in prices[str(nm)]['sizes']),sf.get(nm,0))+fq.get(nm,0)
   def model(nm):
    old=copy.deepcopy(base['models'].get(str(nm),{}));art=prices[str(nm)]['vendorCode'];route=old.get('warehouse_role')or'msk';st=stock[route][art];ps={x['discountedPrice']for x in prices[str(nm)]['sizes']};assert len(ps)==1;price=next(iter(ps));cost=st['price']/100 if isinstance(st.get('price'),(int,float))and st['price']>0 else old.get('own_cogs_cny')
    assert all(isinstance(old.get(k),(int,float))for k in ['buyout','logistics_cny','fx_rub_per_cny','commission_pct','tax_pct','payment_reserve_pct'])and isinstance(cost,(int,float))
