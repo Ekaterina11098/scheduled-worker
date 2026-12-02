@@ -86,7 +86,8 @@ def canonical_configuration(c):
  return dict(id=c['advertId'],status=c.get('status'),currency=c.get('currency'),bid_type='manual',
   settings=dict(name=settings.get('name'),payment_type=settings.get('paymentType'),
    placements=dict(search='search'in places,recommendations='recommendations'in places)),
-  restrictions=c.get('restrictions')or{},nm_settings=[dict(nm_id=n['nmId'],
+  timestamps=copy.deepcopy(c.get('timestamps')or{}),
+  restrictions=c.get('restrictions')or{},nm_settings=[dict(nm_id=n['nmId'],subject=copy.deepcopy(n.get('subject')),
    bids_kopecks={b['type']:b['value'] for b in n.get('bids',[])})for n in c['nms']])
 
 def build_contract(store,view):

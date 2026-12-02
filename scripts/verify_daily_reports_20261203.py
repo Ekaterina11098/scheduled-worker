@@ -19,7 +19,7 @@ os.environ['IP_REPORT_SLOT']='midday'
 os.environ.pop('IP_REPORT_VERIFY_ONLY',None)
 try:
  result=f.main()
- real_set('owner:daily_report_fix:20261203:ip_diagnosis',dict(status='rendered',result=result),ttl_days=7)
+ real_set('owner:daily_report_fix:20261203:ip_diagnosis',dict(status='rendered',result=result,images=[{'kind':i['kind'],'data':i['data'],'sha256':i['sha256']}for value in writes.values()if isinstance(value,dict)and value.get('status')=='ready'for i in value.get('images',[])]),ttl_days=7)
  print(json.dumps(dict(status='rendered',saved_in_memory=len(writes),wb_writes=0,telegram_calls=0)))
 except Exception as ex:
  frames=[dict(file=Path(x.filename).name,line=x.lineno,function=x.name)for x in traceback.extract_tb(ex.__traceback__)]

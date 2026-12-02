@@ -104,7 +104,17 @@ jobs:
         with:
           path: repair-check
           persist-credentials: false
-          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /ip_daily_png_contract.py
+            /ip_daily_retained_review.py
+            /test_ip_v3_report_metadata.py
+      - name: Install candidate report metadata repair
+        run: |
+          cp repair-check/ip_daily_png_contract.py repair-check/ip_daily_retained_review.py repair-check/test_ip_v3_report_metadata.py .
+          cp repair-check/ip_daily_png_contract.py repair-check/ip_daily_retained_review.py private-source/
+          python -m unittest test_ip_cloud_dialog test_ip_report_analysis test_full_retained_review test_ip_restrictions test_ip_catalog_scope test_ip_source_timeout test_ip_freeze_wire test_ip_v3_report_metadata
       - name: Check China report regression without service credentials
         run: PYTHONPATH=repair-check/scripts python -m unittest discover -s repair-check/scripts -p 'test_china_advertising_*.py'
       - name: Diagnose saved IP report without sending or external writes

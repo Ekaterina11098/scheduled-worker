@@ -1,6 +1,10 @@
 """Whole-assortment retained review adapter. No collector, writes, dispatcher or money caps."""
 import copy,math
 from datetime import datetime,timedelta
+def subject_id(row):
+ value=(row.get('subject')or{}).get('id')
+ return value if type(value)is int and value>0 else None
+
 def num(v):return type(v) in (int,float) and math.isfinite(v) and v>=0
 def shop_rows(payload):
  out=[]
@@ -79,12 +83,12 @@ def review(store,view,configs,authorized,protected_additions=None,pending_nms=No
  refs={};peer_clicks={}
  for (cid,nm),values in pairdata.items():
   c=configs.get(cid);n=next((n for n in (c or {}).get('nm_settings',[]) if n['nm_id']==nm),None)
-  if not n:continue
+  if not n or subject_id(n)is None:continue
   for v in values.values():
    if v['orders']>0 and v['revenue']>0:
-    refs.setdefault(n['subject']['id'],[]).append(v['revenue']/v['orders'])
+    refs.setdefault(subject_id(n),[]).append(v['revenue']/v['orders'])
     if num(v.get('clicks'))and v['clicks']>0:
-     key=(n['subject']['id'],c['settings']['payment_type'],tuple(sorted(c['settings'].get('placements',{}).items())))
+     key=(subject_id(n),c['settings']['payment_type'],tuple(sorted(c['settings'].get('placements',{}).items())))
      peer_clicks.setdefault(key,[]).append(v['clicks']/v['orders'])
  def economy(nm,cid):
   p=profit.get(str(nm),{});f=fby.get((cid,nm),{})
@@ -117,7 +121,12 @@ def review(store,view,configs,authorized,protected_additions=None,pending_nms=No
    if not latest:
     for k in ('raise','reduce','exclude'):coverage['directions'][k]['gaps']+=1
     audit['status']='latest_sku_row_missing_after_verified_change';continue
-   subject=n['subject']['id'];pay=c['settings']['payment_type'];place='search' if pay=='cpc' else 'recommendations';floor=minima.get((subject,pay,'search' if pay=='cpc' else 'recommendation','RUB','manual'));old=n.get('bids_kopecks',{}).get(place)
+   subject=subject_id(n)
+   if subject is None:
+    audit['status']='verified_subject_missing'
+    for k in ('raise','reduce','exclude'):coverage['directions'][k]['gaps']+=1
+    continue
+   pay=c['settings']['payment_type'];place='search' if pay=='cpc' else 'recommendations';floor=minima.get((subject,pay,'search' if pay=='cpc' else 'recommendation','RUB','manual'));old=n.get('bids_kopecks',{}).get(place)
    if type(old)is not int or old<=0:
     audit['status']='stored_bid_unknown';coverage['directions']['reduce']['gaps']+=1;coverage['directions']['exclude']['gaps']+=1;continue
    values=list(data.values());cost=sum(v['spend'] for v in values);orders=sum(v['orders'] for v in values);revenue=sum(v['revenue'] for v in values)
@@ -140,7 +149,7 @@ def review(store,view,configs,authorized,protected_additions=None,pending_nms=No
   if nm in active or nm in spending_nms or nm in protected_additions or nm in pending_nms or not demand.get(nm,{}).get('orders'):continue
   subject=stock[nm]['subject']
   if not has_stock(nm,subject) or not economy(nm,None):coverage['directions']['add']['gaps']+=1;continue
-  destinations=[c for c in configs.values() if c.get('status')==9 and c.get('currency')=='RUB' and c.get('bid_type')=='manual' and c['settings'].get('payment_type')=='cpc' and c['settings'].get('placements')=={'search':True,'recommendations':False} and c.get('restrictions',{}).get('can_change_nms') and len(c['nm_settings'])+planned_additions.get(c['id'],0)<50 and {n['subject']['id'] for n in c['nm_settings']}=={subject}]
+  destinations=[c for c in configs.values() if c.get('status')==9 and c.get('currency')=='RUB' and c.get('bid_type')=='manual' and c['settings'].get('payment_type')=='cpc' and c['settings'].get('placements')=={'search':True,'recommendations':False} and c.get('restrictions',{}).get('can_change_nms') and len(c['nm_settings'])+planned_additions.get(c['id'],0)<50 and {subject_id(n) for n in c['nm_settings']}=={subject}]
   floor=minima.get((subject,'cpc','search','RUB','manual'))
   if not destinations or type(floor)is not int:coverage['new_campaign_projects'].append(dict(nm=nm,sku=labels[nm],reason='No evidenced free matching campaign/minimum; no new campaign action created'));continue
   c=min(destinations,key=lambda c:len(c['nm_settings']));a=base(c,nm,'add');a.update(target_bid_minor=floor,minimum_bid_minor=floor,subject=subject,positive_stock_verified=True,positive_fbo_verified=stock[nm]['fbo']>0,research_test=True);result.append(a);coverage['directions']['add']['ready']+=1
