@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read all product growth stock and advertising history Dec2'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read all product growth stock and advertising history Dec2 stock resume'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -19,5 +19,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
-          MOYSKLAD_TOKEN: ${{ secrets.MOYSKLAD_TOKEN }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
         run: python scripts/owner_sales_all_dec2_read.py
