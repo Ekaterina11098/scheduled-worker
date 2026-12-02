@@ -1,0 +1,28 @@
+name: Complete owner-adjusted weekly China report
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/complete-manual-china-20261202.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: owner-manual-china-weekly
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Process authorized private plan
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261123_20261129:'
+          MANUAL_WEEKLY_PHASE: preflight
+        run: python scripts/complete_manual_china_20261202.py
