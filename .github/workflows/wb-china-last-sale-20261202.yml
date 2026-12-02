@@ -1,0 +1,41 @@
+name: WB China latest sale dates
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-last-sale-20261202.yml]
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read and encrypt sale dates
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const c=require('node:crypto'),z=require('node:zlib');
+          const ids=[1473243445,1473243447,1473244344,1473243239,1473244000,1473244353,1473243907,1473242587,1473244989,1594295903,1473244360,1473242760,1473242766];
+          async function fetchJSON(url,body){
+            const r=await fetch(url,{method:body?'POST':'GET',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(60000)});
+            return {status:r.status,rows:r.status===200?await r.json():[]};
+          }
+          const fields=['rrdId','nmId','saleDt','sellerOperName','docTypeName','quantity','dateTo'];
+          (async()=>{
+            const results=await Promise.all([
+              ...['weekly','daily'].map(period=>fetchJSON('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed',{dateFrom:'2026-09-04',dateTo:'2026-12-02',rrdId:0,limit:100000,period,fields})),
+              fetchJSON('https://statistics-api.wildberries.ru/api/v1/supplier/sales?dateFrom=2026-09-04')
+            ]);
+            const [weekly,daily,stats]=results;
+            const summary=ids.map(id=>{
+              const f=[...weekly.rows,...daily.rows].filter(x=>x.nmId===id && x.sellerOperName==='Продажа' && x.docTypeName==='Продажа' && x.quantity>0 && x.saleDt);
+              const s=stats.rows.filter(x=>x.nmId===id&&x.saleID?.startsWith('S'));
+              return [id,f.map(x=>x.saleDt).sort().at(-1)??null,s.map(x=>x.date).sort().at(-1)??null];
+            });
+            const result={summary,coverage:results.map(x=>[x.status,x.rows.length]),financeThrough:[...weekly.rows,...daily.rows].map(x=>x.dateTo).filter(Boolean).sort().at(-1)};
+            const blob=z.gzipSync(JSON.stringify(result)),key=c.randomBytes(32),iv=c.randomBytes(12),cipher=c.createCipheriv('aes-256-gcm',key,iv);
+            const enc=Buffer.concat([cipher.update(blob),cipher.final()]);
+            const wrapped=c.publicEncrypt({key:"-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9+J6clq0O2AhgnJ7SshK\nIrWVz4FWkRXcNbZSnN47pr87cis+tIpuO7NMA2Go7S0TgcZIZzAEY68K7HN7quw9\nSqOwi9IY4TGnXS2+QzoaC8vdZ9B3wiKp1StVlmjKkxn/CCKaAFxdJMSBYEZCEOjf\n1VyekQtjJsGs5u4zfmcWN5ayh59zjNaVuGs5SnndvP0k6iKKo5I1TnrtrlO0+L2Y\n6idU2h3l86jThZTXCdjqQnIx4ZjlDi2wRkDJYTyzqUHmLzqjWktrVWYfsER7x03R\nFIEJREJ1f9eFhSx56umzXZMMZVboUzlSD0RELO0vgEbVUVstXhUNwEiskSBq8w+y\n5QIDAQAB\n-----END PUBLIC KEY-----",oaepHash:'sha256'},key);
+            console.log('WBSALE '+Buffer.concat([wrapped,iv,cipher.getAuthTag(),enc]).toString('base64'));
+          })().catch(err=>{console.error(err.message);process.exitCode=1;});
+          NODE
