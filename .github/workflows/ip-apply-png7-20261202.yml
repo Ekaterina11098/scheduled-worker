@@ -1,8 +1,5 @@
 name: Apply owner approved IP PNG seven actions 2Dec
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-apply-png7-20261202.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
