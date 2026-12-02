@@ -1,0 +1,59 @@
+name: Read China539 current card and stock
+on:
+  push:
+    paths: ['.github/workflows/read-china539-20261202.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: f1dfe11fefa2273ae0a6ce73e20698f34f3ad248
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+450
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST'):raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  cards=g.get_real_wb_cards_and_scores(g.WB_TOKEN_3)
+                  found=[c for c in cards if g.norm(c.get('vendorCode'))=='539-adabag-coffee']
+                  ids=sorted({s.get('chrtID',s.get('chrtId')) for c in found for s in c.get('sizes',[])})
+                  stock=g.get_real_wb_stocks(g.WB_TOKEN_3,ids,2126188) if ids else {}
+                  print(json.dumps(dict(article='539-adabag-coffee',observed_at=time.time(),cards=[{k:c.get(k) for k in ('nmID','vendorCode','sizes','createdAt')} for c in found],stock=stock,warehouse=2126188,stock_writes=0),ensure_ascii=False),flush=True)
+          PY
