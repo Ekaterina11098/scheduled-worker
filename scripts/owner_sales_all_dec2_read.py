@@ -6,9 +6,10 @@ from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_moysklad_read import read_stock
 ROOT='china_agent:owner_sales_review:2026-12-02:all_products:v1'
 c=Cache();auth=c.get(ROOT+':request');assert auth['readonly'] and auth['owner_id']==5122667182
-if c.get(ROOT+':collection'):raise ValueError('Snapshot exists; no replay')
+previous=c.get(ROOT+':collection')
+assert previous and previous['status']=='partial' and set(previous['errors'])=={'stock_msk','stock_gua'}
 src=c.get('china_agent:owner_sales_review:2026-12-02:current:v2:collection');assert src['status']=='complete'
-validate_identity(c,WB());e=dict(status='reading',data={},errors={},wb_writes=0,telegram_calls=0,started_at=stamp());assert c.create(ROOT+':collection',e)
+validate_identity(c,WB());e=previous;e['status']='reading';e['errors']={}
 def save():c.put(ROOT+':collection',json.loads(json.dumps(e)))
 original=requests.sessions.Session.request
 def guard(session,method,url,*args,**kw):
@@ -19,7 +20,8 @@ def guard(session,method,url,*args,**kw):
  assert private or ms or wb,'Read-only scope';return original(session,m,url,*args,**kw)
 requests.sessions.Session.request=guard
 def stage(k,fn):
- try:e['data'][k]=fn()
+ try:
+  if k not in e['data']:e['data'][k]=fn()
  except Exception as ex:e['errors'][k]=str(ex)[:220]if isinstance(ex,(AssertionError,ValueError,RuntimeError))else type(ex).__name__
  save()
 def api(host,path,params=None,body=None):
