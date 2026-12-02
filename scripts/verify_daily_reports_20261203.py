@@ -13,6 +13,7 @@ class Clock(datetime):
   return value.astimezone(tz) if tz else value.replace(tzinfo=None)
 f.datetime=Clock
 f.store.cache_set=lambda key,value,**kw:writes.__setitem__(key,value)
+f.store.cache_get=lambda key,*args,**kw:writes[key]if key in writes else real_get(key,*args,**kw)
 f.credentials=lambda:None
 f.wake_prepared=lambda *a:None
 os.environ['IP_REPORT_SLOT']='midday'
