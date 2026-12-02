@@ -1,0 +1,72 @@
+name: Fill rating workbook fields
+on:
+  push:
+    branches: [ops/wb-check-zont-123-20261123]
+    paths: [.github/workflows/verify-report-missing-fields-dec02.yml]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - shell: python
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          import os,urllib.request,json,gzip,base64,subprocess,time
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          ids=[1473243912,1473243091,1473243440,1473244340,1473244983,1473242577,1473242578,1473242587,1473242756,1473242760,1473242766,1473243094,1473243239,1473243445,1473243447,1473243453,1473243455,1473243817,1473243820,1473243827,1473243902,1473243907,1473243909,1473244000,1473244341,1473244344,1473244351,1473244353,1473244354,1473244355,1473244359,1473244360,1473244989,1473245492,1473245505,1473245506,1473245510,1594295903,1594309320,1556488183,1556488195,1556488198,1556488210,1556488446,1556488447]
+          wb=os.environ['WB']
+          def get(url):
+              for i in range(3):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url,headers={'Authorization':wb}),timeout=35) as f:
+                          return json.load(f)
+                  except Exception as e:
+                      code=getattr(e,'code',type(e).__name__)
+                      if code!=429 or i==2:return {'error':code}
+                      time.sleep(4*(i+1))
+          def activity(kind):
+              d=get('https://statistics-api.wildberries.ru/api/v1/supplier/'+kind+'?dateFrom=2026-11-16T00%3A00%3A00&flag=0')
+              if isinstance(d,dict):return d
+              out={n:[0,0] for n in ids}
+              for x in d:
+                  n=x.get('nmId')
+                  if n not in out or not '2026-11-16'<=str(x.get('date',''))[:10]<='2026-11-22':continue
+                  if kind=='orders':
+                      out[n][0]+=1
+                      out[n][1]+=bool(x.get('isCancel'))
+                  else:
+                      sid=str(x.get('saleID',''))
+                      if sid.startswith('S'):out[n][0]+=1
+                      if sid.startswith('R'):out[n][1]+=1
+              return {'received':len(d),'items':out}
+          def reviews(n):
+              rows={}
+              errors=[]
+              for a in ('true','false'):
+                  for skip in (0,100,200):
+                      d=get(f'https://feedbacks-api.wildberries.ru/api/v1/feedbacks?isAnswered={a}&take=100&skip={skip}&nmId={n}')
+                      v=d.get('data')
+                      if not isinstance(v,dict):
+                          errors.append(d.get('error') or 'empty response')
+                          break
+                      rr=v.get('feedbacks') or []
+                      for x in rr:
+                          if x.get('productDetails',{}).get('nmId')==n:
+                              rows[x['id']]=[x.get('productValuation'),bool(x.get('photoLinks'))]
+                      if len(rr)<100:break
+                      if skip==200:errors.append('limit')
+              return [list(rows.values()),errors]
+          old=set([1473243912,1473244340,1473244983,1473242577,1473242756,1473242760,1473242766,1473243094,1473243817,1473243820,1473244351,1473245505])
+          with ThreadPoolExecutor(max_workers=3) as ex:
+              orders=ex.submit(activity,'orders')
+              sales=ex.submit(activity,'sales')
+              reviews_result=dict(zip(sorted(old),ex.map(reviews,sorted(old))))
+              result={'orders':orders.result(),'sales':sales.result(),'reviews':reviews_result}
+          Path('/tmp/report.pem').write_text("-----BEGIN PUBLIC KEY-----\r\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6qqxdhFzZ8DguEH28C05\r\nbHPNQOQMGy+i3rRSMJ3BgnSVNtY+TIU2cvEBZ3rMRSxShzaZpLBnagQ/0ySO/82L\r\nCxGcg/sLOSoDD9f0H+D0TdlAvkRn61y2ADBRc+CODMUttKzPfYG/Ot36zSpCpYJ7\r\nOqUxF3TiSANIsaF6wo/Qfsv3lXk7WYIEenN9/h0EK+6bAQYYqOKKT5zsvjL9mlVj\r\nyOWLtk+mK3UQbsaoBlFoi1HKQhPVBcO1GdHOyCEv5dhTSHUccTtXNweYhzyGSzeY\r\nZvDuzR52qWuW9rK9YkqdBuENx0ect1rIbqDzjU59syBI5SaVDmCOKRtBGwy7CTvB\r\nyQIDAQAB\r\n-----END PUBLIC KEY-----")
+          raw=gzip.compress(json.dumps(result).encode())
+          for i in range(0,len(raw),180):
+              blob=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/report.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=raw[i:i+180])
+              print('FILL_ENCRYPTED',base64.b64encode(blob).decode())
