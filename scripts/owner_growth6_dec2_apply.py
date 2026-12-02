@@ -15,9 +15,12 @@ def main():
  def authority():
   assert c.get(ROOT+':approval')==auth and auth['execution_authorized']is True and auth['owner_id']==5122667182 and auth['manual_intraday_test']is True and auth['telegram_forbidden']is True and datetime.now(timezone.utc)<datetime.fromisoformat(auth['expires_at'])
  authority();old=c.get(ROOT+':execution')
- if old:print(json.dumps(dict(status=old['status'],no_replay=True)));return
+ if old:
+  assert old['status']=='blocked'and old['wb_writes']==0 and not old['steps']and old['reason']=='/adv/v3/fullstats HTTP 429','Existing mutation or different failure; no replay'
  validate_identity(c,WB());e=dict(status='preflight',items=[dict(x,status='ready')for x in auth['specs']],steps={},wb_writes=0,telegram_calls=0,price_writes=0,stock_writes=0,funding_writes=0,created_at=stamp(),manual_intraday_test=True,completed_day_efficacy_proven=False)
- assert c.create(ROOT+':execution',e)
+ if old:
+  e['previous_read_only_failure']=dict(status=old['status'],reason=old['reason'],created_at=old['created_at'],completed_at=old['completed_at'],wb_writes=0);c.put(ROOT+':execution',e)
+ else:assert c.create(ROOT+':execution',e)
  def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  original=requests.sessions.Session.request;permitted=None;lastquote=0
  def guard(s,method,url,*args,**kw):
@@ -35,7 +38,11 @@ def main():
    lastquote=time.monotonic()
   else:time.sleep(1)
   if write:authority();assert permitted==(method,path,body);e['wb_writes']+=1;save()
-  r=requests.request(method,'https://'+host+path,params=params,json=body,headers={'Authorization':os.environ['WB_TOKEN_3'],'Cache-Control':'no-cache'},timeout=(10,55))
+  for attempt in range(1 if write else 2):
+   r=requests.request(method,'https://'+host+path,params=params,json=body,headers={'Authorization':os.environ['WB_TOKEN_3'],'Cache-Control':'no-cache'},timeout=(10,55))
+   if r.status_code==429 and not write and attempt==0:
+    cooldown=max(60,float(r.headers.get('Retry-After')or r.headers.get('X-Ratelimit-Retry')or 60));assert cooldown<=300,'Read cooldown too long';e['read_cooldown']=dict(path=path,seconds=cooldown,observed_at=stamp());save();time.sleep(cooldown);continue
+   break
   if not r.ok:
    if write:e['rejected_response']=dict(status=r.status_code,path=path,body=r.text[:1000]);save()
    raise ValueError(path+' HTTP '+str(r.status_code))
