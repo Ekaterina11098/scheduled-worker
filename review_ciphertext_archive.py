@@ -2,7 +2,19 @@
 import base64,hashlib,json,os,re,time,urllib.request,urllib.error
 from pathlib import Path
 
-class ArchiveTransient(Exception):pass
+class ArchiveTransient(Exception):
+    def __init__(self,message,retry_after=0):
+        super().__init__(message);self.retry_after=retry_after
+def transient_http(exc):
+    try:message=json.loads(exc.read()).get('message','').lower()
+    except Exception:message=''
+    limited=exc.code==403 and (exc.headers.get('Retry-After') or exc.headers.get('X-RateLimit-Remaining')=='0' or any(x in message for x in ('secondary rate limit','abuse detection','rate limit exceeded')))
+    if exc.code in (409,422,429,500,502,503,504) or limited:
+        try:delay=max(0,float(exc.headers.get('Retry-After') or 0))
+        except (ValueError,TypeError):delay=0
+        if limited and not delay:delay=60
+        return ArchiveTransient('Archive HTTP '+str(exc.code),delay)
+    return None
 def validate_ciphertext(raw):
     if len(raw)>90*1024*1024:raise ValueError('Ciphertext exceeds archive limit')
     obj=json.loads(raw)
@@ -33,9 +45,9 @@ def archive(raw,repository,run_id,request,sleep=time.sleep,attempts=6):
             if status==200 and data.get('sha')==expected:
                 return {'status':'confirmed','path':path,'sha256':digest,'already_present':False}
             raise ArchiveTransient('Archive readback not confirmed')
-        except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError):
+        except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError) as exc:
             if attempt+1==attempts:raise ArchiveTransient('Ciphertext archive retries exhausted') from None
-            sleep(min(30,2**(attempt+1)))
+            sleep(max(min(30,2**(attempt+1)),getattr(exc,'retry_after',0)))
     raise AssertionError('Unreachable')
 def main():
     target=Path(os.environ['RUNNER_TEMP'])/'review-approval-output'/'approval-supplement.aes.json'
@@ -52,8 +64,8 @@ def main():
             with urllib.request.urlopen(req,timeout=45) as response:return response.status,json.load(response)
         except urllib.error.HTTPError as exc:
             if exc.code==404:return 404,{}
-            if exc.code in (409,422,429,500,502,503,504) or (exc.code==403 and (exc.headers.get('Retry-After') or exc.headers.get('X-RateLimit-Remaining')=='0')):
-                raise ArchiveTransient('Archive HTTP '+str(exc.code)) from None
+            transient=transient_http(exc)
+            if transient:raise transient from None
             raise RuntimeError('Archive denied HTTP '+str(exc.code)) from None
     result=archive(raw,os.environ['GITHUB_REPOSITORY'],os.environ['GITHUB_RUN_ID'],request)
     (target.parent/'archive-receipt.json').write_text(json.dumps(result),encoding='utf-8')

@@ -7,25 +7,76 @@ permissions:
   actions: read
 concurrency:
   group: verify-remaining-repairs-20261203
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
-  verify:
+  tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: |
-            scripts/verify_remaining_repairs_20261203.py
+            /*.py
+            /scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: e9d09f34c36fb5becd28f09032e79a545ee82bbf
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+          filter: blob:none
+          sparse-checkout: |
+            /*.py
+            /tests/
+            /stock_*.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.10' cryptography==46.0.2
+      - name: Verify stock completion and archive recovery without business writes or sends
+        env:
+          PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/private-source
+        run: |
+          python -m unittest test_review_ciphertext_archive.py test_stock_supervision_20261128.py
+          cd private-source
+          python -m unittest test_stock_regular_service.py test_stock_failure_notice.py
+  recover-archives:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        source_run: ['46934461984','46934429923','46934356676','46934216510','46934179811','46934092629']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
             review_ciphertext_archive.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
           name: owner-encrypted-review-approval-supplement
-          run-id: 46934461984
+          run-id: ${{ matrix.source_run }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/review-approval-output
-      - run: python scripts/verify_remaining_repairs_20261203.py
+      - name: Archive saved ciphertext only
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE_SOURCE_RUN_ID: ${{ matrix.source_run }}
+        run: |
+          python - <<'PY'
+          import os,runpy
+          os.environ['GITHUB_RUN_ID']=os.environ['ARCHIVE_SOURCE_RUN_ID']
+          runpy.run_path('review_ciphertext_archive.py',run_name='__main__')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-archive-receipt-${{ matrix.source_run }}
+          path: ${{ runner.temp }}/review-approval-output/archive-receipt.json
+          retention-days: 7
