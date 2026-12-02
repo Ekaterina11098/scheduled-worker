@@ -1,0 +1,42 @@
+name: WB China card metadata backup
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-card-backup-20261202.yml]
+permissions: {}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read card metadata and encrypt locally
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const c = require('node:crypto'), z = require('node:zlib');
+          const ids = [1473243445,1473243447,1473244344,1473243239,1473244000,1473244353,1473243907,1473242587,1473244989,1594295903,1473244360,1473242760,1473242766], cards = new Map();
+          (async () => {
+            if (!process.env.WB_TOKEN_3) throw Error('WB secret unavailable');
+            let cursor = {limit:100};
+            for(let page=0;page<20;page++){
+              const response=await fetch('https://content-api.wildberries.ru/content/v2/get/cards/list',{
+                method:'POST',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},
+                body:JSON.stringify({settings:{cursor,filter:{withPhoto:-1}}}),signal:AbortSignal.timeout(20000)
+              });
+              if(!response.ok) throw Error('WB HTTP '+response.status);
+              const data=await response.json();
+              for(const card of data.cards) if(ids.includes(card.nmID)) cards.set(card.nmID,card);
+              if(cards.size===ids.length || data.cursor.total<100) break;
+              cursor={limit:100,updatedAt:data.cursor.updatedAt,nmID:data.cursor.nmID};
+              await new Promise(resolve=>setTimeout(resolve,750));
+            }
+            const key=c.randomBytes(32), iv=c.randomBytes(12), cipher=c.createCipheriv('aes-256-gcm',key,iv);
+            const bytes=z.gzipSync(JSON.stringify({capturedAt:new Date().toISOString(),cards:ids.filter(id=>cards.has(id)).map(id=>cards.get(id)),missing:ids.filter(id=>!cards.has(id))}));
+            const payload=cipher.update(bytes), end=cipher.final(), pub="-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9+J6clq0O2AhgnJ7SshK\nIrWVz4FWkRXcNbZSnN47pr87cis+tIpuO7NMA2Go7S0TgcZIZzAEY68K7HN7quw9\nSqOwi9IY4TGnXS2+QzoaC8vdZ9B3wiKp1StVlmjKkxn/CCKaAFxdJMSBYEZCEOjf\n1VyekQtjJsGs5u4zfmcWN5ayh59zjNaVuGs5SnndvP0k6iKKo5I1TnrtrlO0+L2Y\n6idU2h3l86jThZTXCdjqQnIx4ZjlDi2wRkDJYTyzqUHmLzqjWktrVWYfsER7x03R\nFIEJREJ1f9eFhSx56umzXZMMZVboUzlSD0RELO0vgEbVUVstXhUNwEiskSBq8w+y\n5QIDAQAB\n-----END PUBLIC KEY-----";
+            const wrapped=c.publicEncrypt({key:pub,oaepHash:'sha256'},key);
+            const out=Buffer.concat([wrapped,iv,cipher.getAuthTag(),payload,end]).toString('base64');
+            for(const [i,part] of out.match(/.{1,800}/g).entries()) console.log('WBENC '+i+' '+part);
+            console.log('WB_FOUND '+cards.size);
+          })().catch(err=>{console.error(err.message);process.exitCode=1;});
+          NODE
