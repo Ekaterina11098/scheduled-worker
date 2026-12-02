@@ -5,6 +5,9 @@ on:
 permissions:
   contents: write
   actions: read
+concurrency:
+  group: verify-remaining-repairs-20261203
+  cancel-in-progress: true
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -13,6 +16,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            scripts/verify_remaining_repairs_20261203.py
+            review_ciphertext_archive.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-encrypted-review-approval-supplement
+          run-id: 46934461984
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/review-approval-output
       - run: python scripts/verify_remaining_repairs_20261203.py
         env:
           GH_TOKEN: ${{ github.token }}
