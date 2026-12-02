@@ -21,6 +21,12 @@ def references(io,day):
  p=io.get('china_agent:owner_profit_now:'+day+':v1:collection') or {}
  ad=p.get('inputs',{}).get('advertising') or {}
  if p.get('cabinet')=='token_3' and isinstance(ad.get('rows'),list):out.append(('owner_profit_now:'+day,ad['rows']))
+ # Owner read-only audits are immutable evidence too; do not ignore a positive floor
+ # merely because it was collected outside the scheduled hourly reader.
+ for prefix in ('owner_evening_review:', 'owner_yesterday_growth:', 'owner_report_audit:'):
+  key='china_agent:'+prefix+day+':v1:collection'
+  p=io.get(key) or {};ad=p.get('data',{}).get('yesterday_stats') or {}
+  if isinstance(ad.get('rows'),list):out.append((key,ad['rows']))
  pointer=io.get('china_agent:hourly_sales_api:v1:latest') or {}
  if pointer.get('source_key'):
   p=io.get(pointer['source_key']) or {};ad=p.get('advertising') or {}
@@ -38,7 +44,7 @@ def assess(source,day,known):
  for cid,spent in floor.items():
   if cid not in requested or spent<=0:continue
   r=measured.get(cid)
-  if r is None or r['spend'] is None or r['spend']==0 and r.get('views')==0 and r.get('clicks')==0:bad.append(cid)
+  if r is None or r['spend'] is None or r['spend']==0:bad.append(cid)
  return dict(usable=not bad,day_msk=day,regressed_campaigns=sorted(bad),reference_keys=refs,wb_writes=0)
 
 def ensure(io,source,report_day,source_key):
