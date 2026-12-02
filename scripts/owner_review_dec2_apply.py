@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_review_apply:2026-12-02:v3'
+ROOT='china_agent:owner_review_apply:2026-12-02:v4'
 def project(c):
  return {k:copy.deepcopy(c[k])for k in ('id','status','currency','bid_type','settings')}|dict(nm_settings=sorted(copy.deepcopy(c['nm_settings']),key=lambda x:x['nm_id']))
 def member(c,nm):return next((x for x in c['nm_settings']if x['nm_id']==nm),None)
@@ -42,7 +42,9 @@ def main():
    else:time.sleep(.8)
    r=requests.request(method,'https://'+host+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3'],'Cache-Control':'no-cache,no-store'},timeout=(10,55))
    if r.status_code==429 and not write and attempt<2:time.sleep(30);continue
-   if not r.ok:raise ValueError(path+' HTTP '+str(r.status_code))
+   if not r.ok:
+    if write:e['last_rejected_response']=dict(path=path,status=r.status_code,body=r.text[:1800]);save()
+    raise ValueError(path+' HTTP '+str(r.status_code))
    return r.json()if r.content else None
  def campaigns(ids):
   out={}
@@ -89,12 +91,12 @@ def main():
   needed={n['nm_id']for cid in cids for n in cs[str(cid)]['nm_settings']}|{1473245498}
   needed|={n['nmId']for cp in raw for day in cp['days']for app in day['apps']for n in app['nms']if n.get('orders',0)>0}
   assert all(str(nm)in prices for nm in needed)
-  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});previous_read=c.get('china_agent:owner_review_apply:2026-12-02:v2:execution')or{}
+  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});previous_read=c.get('china_agent:owner_review_apply:2026-12-02:v3:execution')or{}
   ms=previous_read.get('stock_msk');gua=previous_read.get('stock_gua')
-  recent=ms and gua and all((datetime.now(timezone.utc)-datetime.fromisoformat(x['observed_at'])).total_seconds()<300 for x in (ms,gua))and all(set(x['article']for x in r['rows'])>=set(arts)for r in (ms,gua))
+  recent=ms and gua and all((datetime.now(timezone.utc)-datetime.fromisoformat(x['observed_at'])).total_seconds()<720 for x in (ms,gua))and all({x['article'].casefold()for x in r['rows']}>={a.casefold()for a in arts}for r in (ms,gua))
   if not recent:ms=read_stock(arts,'msk');gua=read_stock(arts,'guangzhou')
   assert ms['coverage_complete']and gua['coverage_complete']and ms['cost_currency']==gua['cost_currency']=='CNY'
-  e['stock_msk']=ms;e['stock_gua']=gua;stock={'msk':{x['article']:x for x in ms['rows']},'guangzhou':{x['article']:x for x in gua['rows']}}
+  e['stock_msk']=ms;e['stock_gua']=gua;stock={'msk':{x['article'].casefold():x for x in ms['rows']},'guangzhou':{x['article'].casefold():x for x in gua['rows']}}
   chars=sorted({x['sizeID']for nm in needed for x in prices[str(nm)]['sizes']});pub={}
   for wh in (2126188,2373413):
    vals={}
@@ -112,7 +114,7 @@ def main():
   for x in sr:sf[x['nmId']]=sf.get(x['nmId'],0)+x.get('quantity',0)
   def published(nm):return max(sum(pub[str(wh)].get(x['sizeID'],0)for wh in (2126188,2373413)for x in prices[str(nm)]['sizes']),sf.get(nm,0))+fq.get(nm,0)
   def model(nm):
-   old=copy.deepcopy(base['models'].get(str(nm),{}));art=prices[str(nm)]['vendorCode'];route=old.get('warehouse_role')or'msk';st=stock[route][art];ps={x['discountedPrice']for x in prices[str(nm)]['sizes']};assert len(ps)==1;price=next(iter(ps));cost=st['price']/100 if isinstance(st.get('price'),(int,float))and st['price']>0 else old.get('own_cogs_cny')
+   old=copy.deepcopy(base['models'].get(str(nm),{}));art=prices[str(nm)]['vendorCode'];route=old.get('warehouse_role')or'msk';st=stock[route][art.casefold()];ps={x['discountedPrice']for x in prices[str(nm)]['sizes']};assert len(ps)==1;price=next(iter(ps));cost=st['price']/100 if isinstance(st.get('price'),(int,float))and st['price']>0 else old.get('own_cogs_cny')
    assert all(isinstance(old.get(k),(int,float))for k in ['buyout','logistics_cny','fx_rub_per_cny','commission_pct','tax_pct','payment_reserve_pct'])and isinstance(cost,(int,float))
    o=base['own'].get(str(nm),{});delivery=max(old['logistics_cny'],(o.get('average_delivery_cost')or 0)/old['fx_rub_per_cny']);reverse=(o.get('backwardlogisticsum')or 0)/old['sample_size']/old['fx_rub_per_cny']if old.get('sample_size')else 0
    margin=old['buyout']*(price*(1-(old['commission_pct']+old['tax_pct']+old['payment_reserve_pct'])/100)-cost)-delivery-reverse
@@ -138,7 +140,7 @@ def main():
      if not n:i['status']='already_done';continue
      assert cp.get('restrictions',{}).get('can_change_nms')
      if nm in availability_only:
-      assert published(nm)==0 and all(stock[z][i['article']]['stock']-stock[z][i['article']]['reserve']<=0 for z in stock),'Stock restored since approval'
+      assert published(nm)==0 and all(stock[z][i['article'].casefold()]['stock']-stock[z][i['article'].casefold()]['reserve']<=0 for z in stock),'Stock restored since approval'
     elif i['kind']=='bid':
      assert n and cp['settings']['placements'][i['placement']];v=n['bids_kopecks'][i['placement']];assert v in(i['old_minor'],i['target_minor']),'Bid changed since approval'
      if v==i['target_minor']:i['status']='already_done';continue
@@ -182,13 +184,17 @@ def main():
     i['fresh_economics']=dict(spend=spend,expected_contribution=contribution,expected_after_ads=contribution-spend,orders=covered,not_realized_profit=True)
    except Exception as ex:i.update(status='blocked',reason=str(ex)or type(ex).__name__)
   save();assert equal(campaigns(allids),cs),'Campaign changed during preflight';e['preflight_completed_at']=stamp();save()
-  selected=[i for i in e['items']if i['kind']=='exclude'and i['status']=='ready']
-  if selected:
-   expected=copy.deepcopy(cs)
-   for i in selected:expected[str(i['campaign_id'])]['nm_settings']=[x for x in expected[str(i['campaign_id'])]['nm_settings']if x['nm_id']!=i['nm_id']]
-   assert all(cp['nm_settings']for cp in expected.values());body=dict(nms=[dict(advert_id=cid,nms=dict(add=[],delete=[i['nm_id']for i in selected if i['campaign_id']==cid]))for cid in sorted({i['campaign_id']for i in selected})]);key,step=submit('exclude','PATCH','/adv/v0/auction/nms',body,cs);cs=read_expected(expected);verified(key,step,cs)
-   for i in selected:i.update(status='verified',verified_at=stamp())
-   save()
+  # A previous rejected multi-campaign request is never replayed. Reconcile
+  # actual membership above, then submit separate <=10-SKU campaign scopes.
+  for cid in cids:
+   selected=[i for i in e['items']if i['kind']=='exclude'and i['status']=='ready'and i['campaign_id']==cid]
+   for offset in range(0,len(selected),10):
+    batch=selected[offset:offset+10];assert equal(campaigns(allids),cs);expected=copy.deepcopy(cs)
+    for i in batch:expected[str(cid)]['nm_settings']=[x for x in expected[str(cid)]['nm_settings']if x['nm_id']!=i['nm_id']]
+    assert expected[str(cid)]['nm_settings'];body=dict(nms=[dict(advert_id=cid,nms=dict(add=[],delete=[i['nm_id']for i in batch]))]);key,step=submit('exclude:'+str(cid)+':'+str(offset),'PATCH','/adv/v0/auction/nms',body,cs)
+    cs=read_expected(expected);verified(key,step,cs)
+    for i in batch:i.update(status='verified',verified_at=stamp())
+    save()
   selected=[i for i in e['items']if i['kind']=='bid'and i['status']=='ready']
   if selected:
    assert equal(campaigns(allids),cs);expected=copy.deepcopy(cs)
