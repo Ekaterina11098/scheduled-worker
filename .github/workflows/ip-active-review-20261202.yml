@@ -1,8 +1,5 @@
 name: Read only active IP review 2Dec
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-active-review-20261202.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
