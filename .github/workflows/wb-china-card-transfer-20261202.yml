@@ -1,0 +1,55 @@
+name: Move verified WB China cards to trash
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-card-transfer-20261202.yml]
+permissions: {}
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Transfer the verified cards and check the trash
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const ids = [1473243445,1473243447,1473244344,1473243239,1473244000,1473244353,1473243907,1473242587,1473244989,1594295903,1473244360,1473242760,1473242766];
+          async function post(path, body) {
+            const r = await fetch('https://content-api.wildberries.ru'+path,{
+              method:'POST',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},
+              body:JSON.stringify(body),signal:AbortSignal.timeout(20000)
+            });
+            if (!r.ok) throw Error(path+' HTTP '+r.status);
+            const data = await r.json();
+            if (data.error) throw Error(path+' reported an error');
+            return data;
+          }
+          async function inspectTrash() {
+            let cursor={limit:100}, matched=new Map();
+            for(let page=0;page<20;page++){
+              const data=await post('/content/v2/get/cards/trash',{settings:{cursor}});
+              for(const card of data.cards) if(ids.includes(card.nmID)) matched.set(card.nmID,card);
+              if(matched.size===ids.length || data.cursor.total<100) return matched;
+              cursor={limit:100,trashedAt:data.cursor.trashedAt,nmID:data.cursor.nmID};
+              await new Promise(resolve=>setTimeout(resolve,750));
+            }
+            throw Error('Trash cursor limit reached');
+          }
+          (async()=>{
+            if (!process.env.WB_TOKEN_3) throw Error('WB secret unavailable');
+            const present=await inspectTrash(), remaining=ids.filter(id=>!present.has(id));
+            if(remaining.length) await post('/content/v2/cards/delete/trash',{nmIDs:remaining});
+            console.log('TRANSFER_ACCEPTED '+remaining.length);
+            for(let attempt=0;attempt<15;attempt++){
+              await new Promise(resolve=>setTimeout(resolve,10000));
+              const verified=await inspectTrash();
+              if(verified.size===ids.length){
+                console.log('TRASH_VERIFIED '+verified.size);
+                console.log('TRASH_DATE '+JSON.stringify([...new Set([...verified.values()].map(item=>item.trashedAt).filter(Boolean))]));
+                return;
+              }
+            }
+            throw Error('Transfer accepted but still pending verification');
+          })().catch(err=>{console.error(err.message);process.exitCode=1;});
+          NODE
