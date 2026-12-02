@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_review_apply:2026-12-02:v4'
+ROOT='china_agent:owner_review_apply:2026-12-02:v5'
 def project(c):
  return {k:copy.deepcopy(c[k])for k in ('id','status','currency','bid_type','settings')}|dict(nm_settings=sorted(copy.deepcopy(c['nm_settings']),key=lambda x:x['nm_id']))
 def member(c,nm):return next((x for x in c['nm_settings']if x['nm_id']==nm),None)
@@ -27,7 +27,7 @@ def main():
   private=url.startswith(c.url)and m in('GET','POST','PATCH')
   ms=u.hostname=='api.moysklad.ru'and m=='GET'and u.path in('/api/remap/1.2/entity/store','/api/remap/1.2/entity/product','/api/remap/1.2/entity/currency','/api/remap/1.2/report/stock/all')
   read=(u.hostname=='advert-api.wildberries.ru'and(m=='GET'and u.path in('/adv/v1/promotion/count','/api/advert/v2/adverts','/api/advert/v1/config','/adv/v1/balance','/adv/v3/fullstats')or m=='POST'and u.path in('/api/advert/v1/bids/min','/api/advert/v2/budget')))or(u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter')or(u.hostname=='marketplace-api.wildberries.ru'and m=='POST'and u.path in('/api/v3/stocks/2126188','/api/v3/stocks/2373413'))or(u.hostname=='seller-analytics-api.wildberries.ru'and m=='POST'and u.path in('/api/analytics/v1/stocks-report/wb-warehouses','/api/analytics/v1/stocks-report/seller-warehouses'))
-  write=u.hostname=='advert-api.wildberries.ru'and permitted==(m,path,kw.get('json'))
+  write=u.hostname in('advert-api.wildberries.ru','advert-api.wildberries.cn')and permitted==(m,path,kw.get('json'))
   assert private or ms or read or write,'Endpoint outside approved scope'
   return original(session,m,url,*args,**kw)
  requests.sessions.Session.request=guard
@@ -72,11 +72,11 @@ def main():
    after=campaigns(allids)
    if equal(after,expected):return after
   raise ValueError('Exact campaign readback mismatch; never repeat mutation')
- def submit(label,method,path,body,before):
+ def submit(label,method,path,body,before,host='advert-api.wildberries.ru'):
   nonlocal permitted
   authority();key=ROOT+':step:'+label;step=dict(status='submitting',request=dict(method=method,path=path,body=body),before=copy.deepcopy(before),submitted_at=stamp());assert c.create(key,step),'Never replay existing mutation'
   e['steps'][label]=key;e['status']='applying';save();permitted=(method,path,body)
-  try:step.update(response=api(method,path,body,write=True),status='accepted');c.put(key,step)
+  try:step.update(response=api(method,path,body,host=host,write=True),status='accepted');c.put(key,step)
   except Exception as ex:step.update(status='uncertain',reason=str(ex));c.put(key,step);raise
   finally:permitted=None
   return key,step
@@ -91,7 +91,7 @@ def main():
   needed={n['nm_id']for cid in cids for n in cs[str(cid)]['nm_settings']}|{1473245498}
   needed|={n['nmId']for cp in raw for day in cp['days']for app in day['apps']for n in app['nms']if n.get('orders',0)>0}
   assert all(str(nm)in prices for nm in needed)
-  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});previous_read=c.get('china_agent:owner_review_apply:2026-12-02:v3:execution')or{}
+  arts=sorted({prices[str(nm)]['vendorCode']for nm in needed});previous_read=c.get('china_agent:owner_review_apply:2026-12-02:v4:execution')or{}
   ms=previous_read.get('stock_msk');gua=previous_read.get('stock_gua')
   recent=ms and gua and all((datetime.now(timezone.utc)-datetime.fromisoformat(x['observed_at'])).total_seconds()<720 for x in (ms,gua))and all({x['article'].casefold()for x in r['rows']}>={a.casefold()for a in arts}for r in (ms,gua))
   if not recent:ms=read_stock(arts,'msk');gua=read_stock(arts,'guangzhou')
@@ -160,7 +160,9 @@ def main():
     selected=[i for i in e['items']if i['campaign_id']==cid and i['kind']=='bid'and i['status']=='ready'and i['placement']==zone]
     if not selected:continue
     try:
-     q=quote(cid,[i['nm_id']for i in selected],zone)
+     prior=previous_read.get('items',[]);recent_quotes=previous_read.get('preflight_completed_at')and(datetime.now(timezone.utc)-datetime.fromisoformat(previous_read['preflight_completed_at'])).total_seconds()<600
+     q={i['nm_id']:next((x.get('minimum_minor')for x in prior if x.get('kind')=='bid'and x.get('campaign_id')==cid and x.get('nm_id')==i['nm_id']and x.get('placement')==zone),None)for i in selected}if recent_quotes else{}
+     if not q or any(v is None for v in q.values()):q=quote(cid,[i['nm_id']for i in selected],zone)
      for i in selected:
       i['minimum_minor']=q[i['nm_id']]
       if q[i['nm_id']]>i['target_minor']:i.update(status='blocked',reason='Exact minimum exceeds approved target')
@@ -191,7 +193,15 @@ def main():
    for offset in range(0,len(selected),10):
     batch=selected[offset:offset+10];assert equal(campaigns(allids),cs);expected=copy.deepcopy(cs)
     for i in batch:expected[str(cid)]['nm_settings']=[x for x in expected[str(cid)]['nm_settings']if x['nm_id']!=i['nm_id']]
-    assert expected[str(cid)]['nm_settings'];body=dict(nms=[dict(advert_id=cid,nms=dict(add=[],delete=[i['nm_id']for i in batch]))]);key,step=submit('exclude:'+str(cid)+':'+str(offset),'PATCH','/adv/v0/auction/nms',body,cs)
+    assert expected[str(cid)]['nm_settings'];body=dict(nms=[dict(advert_id=cid,nms=dict(add=[],delete=[i['nm_id']for i in batch]))])
+    try:key,step=submit('exclude:'+str(cid)+':'+str(offset),'PATCH','/adv/v0/auction/nms',body,cs,host='advert-api.wildberries.cn'if cid==41187173 else'advert-api.wildberries.ru')
+    except ValueError:
+     rejection=e.get('last_rejected_response',{})
+     if rejection.get('status')not in(400,403):raise
+     after=campaigns(allids);assert equal(after,cs),'Rejected request changed state; stop reconciliation'
+     stepkey=e['steps']['exclude:'+str(cid)+':'+str(offset)];st=c.get(stepkey);st.update(status='rejected_verified_unchanged',verified_at=stamp(),rejection=rejection);c.put(stepkey,st)
+     for i in batch:i.update(status='blocked',reason=rejection.get('body','API rejected'))
+     save();continue
     cs=read_expected(expected);verified(key,step,cs)
     for i in batch:i.update(status='verified',verified_at=stamp())
     save()
