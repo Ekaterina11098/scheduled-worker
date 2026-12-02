@@ -152,7 +152,7 @@ def main():
  result['valuation_positions']=valuation;save();assert not bad,'Missing posted shipment valuation'
  total=sum(Decimal(p['unit_minor_floor'])*Decimal(p['quantity']) for p in valuation)/100
  ret=sum(Decimal(prep['return_values'][a]['unit_cny'])*q for a,q in returns.items())
- comment='Опт: '+money(total)+' юаня − рыжие возвраты '+money(ret)+' юаня = '+money(total-ret)+' юаня'
+ comment='Опт: '+money(total)+' юаней − рыжие возвраты '+money(ret)+' юаней = '+money(total-ret)+' юаней'
  t.request(m.MS,'entity/demand/'+demand['id'],'PUT',{'description':comment});result['wholesale_cny']=str(total);result['returns_cny']=str(ret);result['net_cny']=str(total-ret);result['demand_comment']=comment;save()
  groups={}
  for a in return_order:groups.setdefault(prep['basis'][a]['id'],{})[a]=returns[a]
@@ -162,7 +162,8 @@ def main():
   template=t.request(m.MS,'entity/salesreturn/new','PUT',{'demand':m.meta(basis)});tps=template['positions']['rows'];assert len(tps)==template['positions'].get('meta',{}).get('size',len(tps))
   rps=[]
   for a,q in items.items():
-   matches=[p for p in tps if norm(p['assortment'])==norm(products[a])];assert len(matches)==1 and matches[0]['quantity']>=q
+   matches=[p for p in tps if norm(p['assortment'])==norm(products[a])];assert matches and sum(p['quantity'] for p in matches)>=q
+   assert len({(p.get('vat',0),p.get('vatEnabled',template.get('vatEnabled',False))) for p in matches})==1,'Mixed VAT settings on repeated basis items'
    p=matches[0];rps.append({**pos(a,q),'vat':p.get('vat',0),'vatEnabled':p.get('vatEnabled',template.get('vatEnabled',False))})
   ensure('salesreturn','return-'+ident,{**common,'vatEnabled':template.get('vatEnabled',False),'vatIncluded':template.get('vatIncluded',True),'description':'рыжие возвраты из '+plan['comment'],'demand':m.meta(basis),'positions':rps},items,list(items))
  progress('verifying_all_live_documents')
