@@ -1,0 +1,32 @@
+name: Apply IP owner bags only growth Dec3
+on:
+  push:
+    paths: ['.github/workflows/ip-growth-bags5-apply-20261203.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-advertising-agent
+  cancel-in-progress: false
+jobs:
+  execute:
+    runs-on: ubuntu-latest
+    timeout-minutes: 270
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e685f873ee877e9f875d48976b215e9f2436ac14
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_growth_bags5_apply_20261203.py
+            scripts/ip_apply_png7_20261202.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_growth_bags5_apply_20261203.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
