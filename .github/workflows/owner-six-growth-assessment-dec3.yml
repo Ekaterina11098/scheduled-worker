@@ -1,0 +1,25 @@
+name: Owner six proposal cached contract replay
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-six-growth-assessment-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-six-growth-assessment-dec3, cancel-in-progress: false}
+jobs:
+  collect:
+    if: github.event.head_commit.message == 'Replay six proposals through shared contract without changes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read current campaign stock prices and budgets without marketplace writes
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_six_growth_assessment_dec3.py
