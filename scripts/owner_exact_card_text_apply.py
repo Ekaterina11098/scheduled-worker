@@ -20,6 +20,8 @@ def main():
   assert a and c.get(root+':approval')==a and a['execution_authorized']and a['owner_id']==5122667182 and a['cabinet']=='token_3'
   assert a['scope']=='title_description_characteristics_only'and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires_at'])
  authority()
+ review=c.get(a['review_source_key']);assert review and review['status']=='complete'and review['card']['nmID']==a['nm_id']and review['card']['vendorCode']==a['article']
+ barcodes=[sku for z in review['card']['sizes']for sku in z['skus']];assert barcodes
  if c.get(root+':execution'):print('Existing execution preserved; no replay');return
  e=dict(status='preflight',created_at=stamp(),wb_writes=0,photo_writes=0,price_writes=0,stock_writes=0,telegram_calls=0)
  assert c.create(root+':execution',e)
@@ -50,7 +52,7 @@ def main():
  def card():
   for delay in(0,5,10):
    if delay:time.sleep(delay)
-   for search in(a['article'],str(a['nm_id'])):
+   for search in tuple(barcodes)+(a['article'],str(a['nm_id'])):
     j=api('POST','/content/v2/get/cards/list',{'settings':{'cursor':{'limit':100},'filter':{'textSearch':search,'withPhoto':-1}}})
     rows=[r for r in j['cards']if r['nmID']==a['nm_id']and r['vendorCode']==a['article']];assert len(rows)<=1,'Exact card ambiguous'
     if rows:return rows[0]
