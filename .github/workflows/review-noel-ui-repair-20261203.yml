@@ -59,10 +59,10 @@ jobs:
             assert card['status'] in ('rework','awaiting') and len(card['texts'])==2
             assert conn.execute("select count(*) from review_approval.intents where payload::jsonb->>'ref'=%s",(card['ref'],)).fetchone()[0]==0
             item=repo.get('items',card['ref'])
-            assert item['token']==token and item['status'] in ('rework','awaiting')
+            assert item['token']==token and item['status'] in ('open','rework','awaiting')
             with repo.transaction():
              card.update(status='awaiting',selected=None,nonce=None)
-             item.update(status='awaiting')
+             item.update(status='open')
              repo.put('cards',token,card);repo.put('items',card['ref'],item)
             view=app.view(token,card)
             assert len(view['reply_markup']['inline_keyboard'])>=2
