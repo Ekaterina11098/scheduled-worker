@@ -1,7 +1,5 @@
 name: IP remaining proposal minimum quotes only
 on:
-  push:
-    paths: ['.github/workflows/ip-growth-proposal-quotes-20261203.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
