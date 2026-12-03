@@ -1,11 +1,11 @@
-name: Apply approved China366371 plan 20261201
+name: Read current China card022 membership 20261203
 on:
   push:
-    branches: ['apply/china366371-20261201']
-    paths: ['.github/workflows/china366371-apply-20261201.yml']
+    branches: ['read/china-card022-20261203']
+    paths: ['.github/workflows/china-read022-20261203.yml']
 permissions: {}
 concurrency:
-  group: china366371-approved-20261201
+  group: china-read022-20261203
   cancel-in-progress: false
 jobs:
   apply:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install --quiet requests==2.32.5 cryptography
-      - name: Add exact card042 only when group7 has capacity and verify
+      - name: Read card022 membership without changes
         shell: python
         env:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
@@ -95,41 +95,8 @@ jobs:
               return [{k:c.get(k) for k in ('nmID','imtID','vendorCode','subjectID','subjectName','title')} for n,c in sorted(by.items())]
           try:
               assert token
-              before=read_before();group3=4559526164;group4=4559526388
-              batches=[
-                (group4,[(1473245492,'141-PamelaBag-brown'),(1473245510,'590-PamelaBag-brown')]),
-                (group3,[(2361542982,'366-SamantaBag-black'),(2361543285,'367-SamantaBag-coffee'),(2361543194,'368-SamantaBag-darkred')]),
-                (group4,[(2361543691,'369-PamelaBag-black'),(2361542914,'370-PamelaBag-coffee'),(2361543016,'371-PamelaBag-darkred')])]
-              assert len(members(before,group3))==29 and len(members(before,group4))==24,'Approved group counts changed'
-              assert before[1473245494]['vendorCode']=='143-ReginaBag-black' and before[1473245494]['imtID']==group3,'143 must remain in group3'
-              planned={n:c['imtID'] for n,c in before.items()};approved=set()
-              for batch_index,(target,entries) in enumerate(batches):
-                  for nm,article in entries:
-                      assert nm in before and before[nm]['vendorCode']==article,'Exact approved identity missing: '+article
-                      assert nm not in approved;approved.add(nm)
-                      if batch_index==0:assert before[nm]['imtID']==group3,'Old Pamela source changed'
-                      else:assert len(members(before,before[nm]['imtID']))==1,'New card no longer separate'
-                      assert before[nm]['subjectID']==50
-                      planned[nm]=target
-                  assert sum(imt==target for imt in planned.values())<=30,'Target capacity exceeded'
-              assert len(approved)==8
-              assert sum(imt==group3 for imt in planned.values())==30 and sum(imt==group4 for imt in planned.values())==29
-              out['membershipBefore']=compact(before);out['beforeCount']=len(before)
-              for target,entries in batches:
-                  request('/content/v2/cards/moveNm',{'targetIMT':target,'nmIDs':[n for n,a in entries]},write=True)
-                  time.sleep(2)
-              for attempt in range(12):
-                  time.sleep(10)
-                  after,unique=scan()
-                  if set(after)!=set(before):continue
-                  membership_ok=all(after[n]['imtID']==planned[n] for n in before)
-                  content_ok=all(content(before[n])==content(after[n]) for n in before)
-                  tags_ok=all({int(t['id']) for t in before[n].get('tags',[])}=={int(t['id']) for t in after[n].get('tags',[])} for n in before)
-                  if membership_ok and content_ok and tags_ok:
-                      out.update(status='complete',verified=True,allCardsPreserved=True,unrelatedGroupsPreserved=True,contentEqual=True,tagsPreserved=True,card143Preserved=after[1473245494]['imtID']==group3,afterCount=len(after),group3Count=len(members(after,group3)),group4Count=len(members(after,group4)),membershipAfter=compact(after))
-                      out['changes']=[{'nmID':n,'vendorCode':before[n]['vendorCode'],'fromIMT':before[n]['imtID'],'toIMT':after[n]['imtID']} for n in sorted(approved)]
-                      break
-              else:raise RuntimeError('Approved eight-card transfer verification incomplete')
+              before=read_before()
+              out['status']='read_complete';out['verified']=True;out['targetGroupCount']=len(members(before,4559527621));out['cards']=[c for c in compact(before) if c['nmID']==1473244983 or c['vendorCode'].lower().startswith('022-') or ('alessiabag' in c['vendorCode'].lower())];out['groupCards']=[before[n]['vendorCode'] for n in sorted(members(before,4559527621))]
           except Exception as exc:
               out['status']='incomplete';out['error']={'type':type(exc).__name__,'message':str(exc),'trace':traceback.format_exc()}
           finally:
@@ -138,6 +105,12 @@ jobs:
               pub=serialization.load_pem_public_key(PUBLIC_KEY.encode());b=lambda v:base64.b64encode(v).decode()
               env={'key':b(pub.encrypt(key,padding.OAEP(mgf=padding.MGF1(hashes.SHA256()),algorithm=hashes.SHA256(),label=None))),'nonce':b(nonce),'ciphertext':b(AESGCM(key).encrypt(nonce,raw,None))}
               encoded=b(json.dumps(env).encode())
-              for i in range(0,len(encoded),18000):print('SIXBAGS_APPLY_ENCRYPTED '+str(i//18000)+' '+encoded[i:i+18000],flush=True)
-              print('SIXBAGS_APPLY_FINISHED',flush=True)
+              for i in range(0,len(encoded),18000):print('READGROUP9_ENCRYPTED '+str(i//18000)+' '+encoded[i:i+18000],flush=True)
+              print('READGROUP9_FINISHED',flush=True)
+          
+          
+          
+          
+          
+          
           
