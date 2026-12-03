@@ -25,3 +25,5 @@ jobs:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
         run: python scripts/owner_two_campaigns_dec3_read.py
+
+# Read-only initialization corrected before API collection.
