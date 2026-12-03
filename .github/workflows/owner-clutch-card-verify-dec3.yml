@@ -1,0 +1,80 @@
+name: Verify accepted owner card update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-clutch-card-verify-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-clutch-card-dec3, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.event.head_commit.message == 'Verify accepted owner card update without replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read back accepted update without any marketplace writes
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_APPLY_ROOT: china_agent:owner_022_clutch_apply:2026-12-03:v1
+        run: |
+          cd scripts
+          python - <<'PY'
+          import copy,json,os,time
+          from urllib.parse import urlparse
+          import requests
+          from china_cloud_cost_control import Cache,stamp
+          from owner_exact_card_text_apply import edit_projection,protected
+          c=Cache();root=os.environ['OWNER_APPLY_ROOT'];a=c.get(root+':approval');e=c.get(root+':execution')
+          assert a and a['owner_id']==5122667182 and a['execution_authorized'] and e and e['wb_writes']==1 and e.get('response',{}).get('error')is False
+          if e.get('status')=='verified':print('Already verified');raise SystemExit(0)
+          old=requests.sessions.Session.request
+          def guard(session,method,url,*args,**kw):
+           u=urlparse(url);m=method.upper();private=url.startswith(c.url.rsplit('/',1)[0]+'/')and(m=='GET'or m=='POST'and u.path.endswith('/telegram_api_cache'))
+           read=u.hostname=='content-api.wildberries.ru'and m=='POST'and u.path in('/content/v2/get/cards/list','/content/v2/cards/error/list')or u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and u.path=='/api/v2/list/goods/filter'
+           assert private or read,'Verification only; no marketplace writes'
+           return old(session,m,url,*args,**kw)
+          requests.sessions.Session.request=guard
+          before=e['before'];expected=copy.deepcopy(before);expected.update(title=a['title'],description=a['description'],characteristics=[dict(id=int(k),value=v)for k,v in e['expected_characteristics'].items()])
+          e['initial_verification_failure']=e.get('reason');e.update(status='verifying_after_index_delay',verification_recovery_started_at=stamp());e.pop('reason',None)
+          def save():
+           for attempt in range(3):
+            try:c.put(root+':execution',e);return
+            except requests.RequestException:
+             if attempt==2:raise
+             time.sleep(2)
+          save();h={'Authorization':os.environ['WB_TOKEN_3']};barcode=before['sizes'][0]['skus'][0]
+          def card():
+           for query in(str(a['nm_id']),a['article'],barcode):
+            r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':query,'withPhoto':-1}}},headers=h,timeout=(10,60))
+            assert r.ok,'Content read HTTP '+str(r.status_code)
+            found=[x for x in r.json()['cards']if x['nmID']==a['nm_id']and x['vendorCode']==a['article']]
+            assert len(found)<=1
+            if found:return found[0]
+            time.sleep(1)
+           return None
+          for delay in(0,15,20,30,30,45,60,60,60):
+           if delay:time.sleep(delay)
+           after=card();e['last_read_at']=stamp()
+           if after:
+            e['last_observed_card']=after
+            actual=edit_projection(after);wanted=edit_projection(expected);e['verification_differences']={k:dict(expected=wanted[k],actual=actual[k])for k in wanted if actual[k]!=wanted[k]}
+            if not e['verification_differences']:
+             assert protected(after)==protected(before),'Protected fields changed'
+             e.update(status='verified',after=after,verified_at=stamp(),protected_fields_unchanged=True,verification_recovered=True)
+             for off in range(0,10000,1000):
+              r=requests.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',params=dict(limit=1000,offset=off),headers=h,timeout=(10,60));assert r.ok
+              rows=r.json()['data']['listGoods'];found=[x for x in rows if x['nmID']==a['nm_id']]
+              if found:e['price_after']=found[0];e['price_unchanged']=found[0]==e['price_before'];break
+              if len(rows)<1000:break
+             save();s=c.get(root+':submission');s.update(status='verified',verified_at=e['verified_at'],recovery='read_only_index_delay');c.put(root+':submission',s);print(json.dumps(dict(status='verified',wb_writes=e['wb_writes'],photo_writes=0,price_unchanged=e.get('price_unchanged'))));break
+           save()
+          else:
+           e.update(status='accepted_not_verified',completed_at=stamp());save();print('Accepted; readback not yet verified')
+          
+          PY
