@@ -3,6 +3,9 @@ on:
   schedule:
     - cron: '12 * * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-wb-widget-orders-probe.yml]
   workflow_run:
     workflows: ['China hourly sales API read']
     types: [completed]
@@ -19,6 +22,9 @@ jobs:
       ${{ github.run_attempt == 1 &&
           ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
            (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+            (github.event.head_commit.message == '[veschi-widget] Verify hourly repair' ||
+             startsWith(github.event.head_commit.message, format('[veschi-widget] Verify hourly repair{0}', fromJSON('"\n"'))))) ||
            (github.event_name == 'workflow_run' &&
             github.event.workflow_run.head_repository.full_name == github.repository &&
             github.event.workflow_run.head_branch == 'main' &&
@@ -66,12 +72,46 @@ jobs:
           CHINA_TELEGRAM_BOT_TOKEN: ""
         run: |
           python - <<'PY'
-          import os,requests
+          import base64,binascii,json,os,re,requests
           from datetime import datetime, timedelta
           from decimal import Decimal
           from zoneinfo import ZoneInfo
           from china_cloud_cost_control import Cache
           
+          def offset_datetime(value):
+              if not isinstance(value,str):
+                  return None
+              try:
+                  parsed=datetime.fromisoformat(value)
+              except ValueError:
+                  return None
+              return parsed if parsed.tzinfo is not None else None
+
+          def hourly_capable(auth):
+              # WB's documented acc/for/t claims are a local cadence hint only.
+              # They never grant authorization, and no claim values are logged.
+              if len(auth)>16384:
+                  return False
+              try:
+                  parts=auth.split('.')
+                  if len(parts)!=3 or not all(re.fullmatch(r'[A-Za-z0-9_-]+',p) for p in parts):
+                      return False
+                  body=parts[1]
+                  decoded=base64.b64decode(body+'='*(-len(body)%4),altchars=b'-_',validate=True)
+                  claims=json.loads(decoded)
+              except (binascii.Error,ValueError,TypeError,RecursionError):
+                  return False
+              if not isinstance(claims,dict):
+                  return False
+              account, issuer, test=claims.get('acc'),claims.get('for'),claims.get('t')
+              if type(account) is not int or test is not False:
+                  return False
+              # This workflow sends no X-Client-Secret. Even a Base token
+              # must therefore use the conservative unassisted rate limit.
+              return (account==3 and issuer=='self') or (
+                  account==4 and isinstance(issuer,str) and
+                  re.fullmatch(r'asid:[A-Za-z0-9._-]+',issuer) is not None)
+
           tz=ZoneInfo('Europe/Moscow')
           now=datetime.now(tz)
           start=now.replace(hour=0,minute=0,second=0,microsecond=0)
@@ -83,8 +123,8 @@ jobs:
           key='china_agent:sheet_dashboard:v1:today_orders'
           attempt_key=key+':last_attempt'
           attempt=cache.get(attempt_key) or {}
-          retry_at=attempt.get('retry_at')
-          if retry_at and now<datetime.fromisoformat(retry_at):
+          retry_at=offset_datetime(attempt.get('retry_at'))
+          if retry_at and now<retry_at:
               print('WB rate-limit cooldown is still active')
               raise SystemExit(0)
           previous=cache.get(key) or {}
@@ -94,12 +134,24 @@ jobs:
           if attempt.get('attempted_through')==cutoff.isoformat():
               print('Widget Order Feed already attempted this hour; keeping the last verified aggregate')
               raise SystemExit(0)
+          auth=os.environ['WB_TOKEN_3']
+          is_hourly=hourly_capable(auth)
+          rate_policy='hourly' if is_hourly else 'conservative_3h'
+          if not is_hourly:
+              # Use real attempt time, not the rounded cutoff. The legacy
+              # verified aggregate is a fallback if the attempt row is absent.
+              timestamps=filter(None,(offset_datetime(attempt.get('asof')),
+                  offset_datetime(previous.get('asof'))))
+              last_attempt_at=max(timestamps,default=None)
+              if last_attempt_at and now<last_attempt_at+timedelta(hours=3,seconds=5):
+                  print('WB Order Feed conservative cadence: preserving the last verified aggregate')
+                  raise SystemExit(0)
           # Both triggers share one concurrency group and one hourly claim. Publish nothing
           # unless the dedicated WB feed returns data that passes the existing validation.
-          attempt_meta={'asof':now.isoformat(),'attempted_through':cutoff.isoformat()}
+          attempt_meta={'asof':now.isoformat(),'attempted_through':cutoff.isoformat(),'rate_policy':rate_policy}
           cache.put(attempt_key,dict(attempt_meta,status='started'))
           response=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',
-              headers={'Authorization':os.environ['WB_TOKEN_3']},
+              headers={'Authorization':auth},
               json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},
               timeout=55,allow_redirects=False)
           if response.status_code==429:
