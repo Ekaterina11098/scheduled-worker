@@ -1,7 +1,5 @@
 name: Finish approved IP Dec2 bids and readback
 on:
-  push:
-    paths: ['.github/workflows/ip-finish-png7-20261203.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
