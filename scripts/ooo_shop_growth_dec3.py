@@ -37,7 +37,7 @@ def main():
  db=DB();request=db.get(ROOT+':request')or{};base=db.get(ROOT+':baseline')or{}
  if request.get('status')!='approved_read_only'or request.get('cabinet')!='token_1'or len(base.get('catalogue',[]))!=351:raise Stop('Full owner review authorization missing')
  if(db.get(ROOT+':summary')or{}).get('status')=='complete':print('Complete all-assortment evidence reused; no duplicate collector');return
- wb=os.environ['WB_TOKEN_1'];ex=Executor(db=db,token=wb);ex.identity();deadline=time.time()+5400
+ wb=os.environ['WB_TOKEN_1'];ex=Executor(db=db,token=wb);ex.identity();deadline=time.time()+14400
  allowed={('POST','content-api.wildberries.ru','/content/v2/get/cards/list'),('POST','content-api.wildberries.ru','/content/v2/get/cards/trash'),('GET','statistics-api.wildberries.ru','/api/v1/supplier/orders'),('GET','statistics-api.wildberries.ru','/api/v1/supplier/sales'),('GET','common-api.wildberries.ru','/api/v1/tariffs/commission'),('GET','advert-api.wildberries.ru','/adv/v1/promotion/count'),('GET','advert-api.wildberries.ru','/api/advert/v2/adverts'),('POST','advert-api.wildberries.ru','/api/advert/v2/budget')}
  def read(method,host,path,params=None,body=None):
   if(method,host,path)not in allowed:raise Stop('Read endpoint outside explicit scope')
