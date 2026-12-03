@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[wb-widget] Collect operational orders')
+    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[wb-widget] Respect WB rate-limit cooldown')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -55,7 +55,7 @@ jobs:
         run: |
           python - <<'PY'
           import os,requests
-          from datetime import datetime
+          from datetime import datetime, timedelta
           from decimal import Decimal
           from zoneinfo import ZoneInfo
           from china_cloud_cost_control import Cache
@@ -69,6 +69,12 @@ jobs:
           
           cache=Cache()
           key='china_agent:sheet_dashboard:v1:today_orders'
+          attempt_key=key+':last_attempt'
+          attempt=cache.get(attempt_key) or {}
+          retry_at=attempt.get('retry_at')
+          if retry_at and now<datetime.fromisoformat(retry_at):
+              print('WB rate-limit cooldown is still active')
+              raise SystemExit(0)
           previous=cache.get(key) or {}
           if previous.get('through')==cutoff.isoformat():
               raise SystemExit(0)
@@ -76,6 +82,15 @@ jobs:
               headers={'Authorization':os.environ['WB_TOKEN_3']},
               json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},
               timeout=55,allow_redirects=False)
+          if response.status_code==429:
+              retry=response.headers.get('X-Ratelimit-Retry','')
+              seconds=int(retry) if retry.isdigit() else 10800
+              cache.put(attempt_key,{'status':'rate_limited','http':429,'asof':now.isoformat(),
+                  'retry_at':(now+timedelta(seconds=max(seconds,60)+5)).isoformat()})
+              print('WB rate limit; prior successful totals preserved')
+              raise SystemExit(0)
+          if not response.ok:
+              cache.put(attempt_key,{'status':'http_error','http':response.status_code,'asof':now.isoformat()})
           response.raise_for_status()
           body=response.json()['data']
           rows=body['orders']
@@ -98,5 +113,6 @@ jobs:
                   amount+=price
           cache.put(key,{'status':'complete','date':start.date().isoformat(),'through':cutoff.isoformat(),
               'asof':now.isoformat(),'orders':count,'amount_cny':float(amount.quantize(Decimal('0.01')))})
+          cache.put(attempt_key,{'status':'complete','http':200,'asof':now.isoformat(),'through':cutoff.isoformat()})
           print('Operative WB aggregate saved')
           PY
