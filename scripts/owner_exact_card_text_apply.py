@@ -48,8 +48,13 @@ def main():
    assert r.ok,path+' HTTP '+str(r.status_code)
    return r.json()if r.content else None
  def card():
-  j=api('POST','/content/v2/get/cards/list',{'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(a['nm_id']),'withPhoto':-1}}})
-  rows=[r for r in j['cards']if r['nmID']==a['nm_id']and r['vendorCode']==a['article']];assert len(rows)==1,'Exact card missing or ambiguous';return rows[0]
+  for delay in(0,5,10):
+   if delay:time.sleep(delay)
+   for search in(a['article'],str(a['nm_id'])):
+    j=api('POST','/content/v2/get/cards/list',{'settings':{'cursor':{'limit':100},'filter':{'textSearch':search,'withPhoto':-1}}})
+    rows=[r for r in j['cards']if r['nmID']==a['nm_id']and r['vendorCode']==a['article']];assert len(rows)<=1,'Exact card ambiguous'
+    if rows:return rows[0]
+  raise ValueError('Exact card temporarily unavailable')
  def price():
   for off in range(0,10000,1000):
    rows=api('GET','/api/v2/list/goods/filter',params={'limit':1000,'offset':off},host='discounts-prices-api.wildberries.ru')['data']['listGoods'];found=[r for r in rows if r['nmID']==a['nm_id']]
