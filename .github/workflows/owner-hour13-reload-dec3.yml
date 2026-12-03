@@ -1,0 +1,24 @@
+name: Owner bounded order lag recheck
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-hour13-reload-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-hour13-reload-dec3, cancel-in-progress: false}
+jobs:
+  collect:
+    if: github.event.head_commit.message == 'Read same closed China order hour again without changes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read exact closed order interval and compare IDs
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_hour13_reload_dec3.py
