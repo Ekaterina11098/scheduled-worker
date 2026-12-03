@@ -53,12 +53,13 @@ def main():
   assert len({g['nmID']for g in goods})==len(goods)
   e['goods']=goods;e['missing_goods']=sorted(wanted-{g['nmID']for g in goods});e['goods_observed_at']=stamp();save()
   whs=api('marketplace-api.wildberries.ru','/api/v3/warehouses');assert isinstance(whs,list)
-  e['warehouses']=whs;chars=sorted({z['sizeID']for g in goods for z in g['sizes']});e['stocks']={}
+  e['warehouses']=whs;chars=sorted({z['sizeID']for g in goods for z in g['sizes']});e['stocks']={};e['stock_missing']={}
   for wh in whs:
    value=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh['id']),'POST',{'chrtIds':chars})
    assert isinstance(value['stocks'],list) and all(type(s['amount']) is int and s['amount']>=0 and s['chrtId'] in chars for s in value['stocks'])
-   assert {s['chrtId']for s in value['stocks']}==set(chars),'Incomplete stock response'
    e['stocks'][str(wh['id'])]=value
+   e['stock_missing'][str(wh['id'])]=sorted(set(chars)-{s['chrtId']for s in value['stocks']})
+   save()
   e['stocks_observed_at']=stamp();save()
   articles=[g['vendorCode']for g in goods]
   for role in ('msk','guangzhou'):
