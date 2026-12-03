@@ -12,12 +12,20 @@ def candidate(address):
  return 'киров' in words and 'люксембург' in words
 def readcab(cab):
  db=dbnew();token=os.environ['WB_TOKEN_'+{'ip':'2','ooo':'1','china':'3'}[cab]]
- opener=urllib.request.build_opener(NoRedirect);out={'status':'reading','cabinet':cab,'started_at':m.now(),'run_id':os.environ.get('GITHUB_RUN_ID'),'reports':{},'address_candidates':{},'page_keys':[]};next_at=0
+ opener=urllib.request.build_opener(NoRedirect);previous=db.get(ROOT+cab+':source:v1') or {}
+ if previous.get('status')=='complete':return {'cabinet':cab,'status':'complete'}
+ out=previous or {'cabinet':cab,'started_at':m.now(),'reports':{},'address_candidates':{},'page_keys':[]}
+ next_at=0
+ if previous.get('http')==429:
+  rh={k.lower():v for k,v in previous.get('rate_headers',{}).items()};retry=max(float(rh.get('x-ratelimit-retry',0)),float(rh.get('x-ratelimit-reset',0)))
+  next_at=m.stamp(previous['at']).timestamp()+retry+5
+ out.update(status='reading',run_id=os.environ.get('GITHUB_RUN_ID'))
  def save():db.put(ROOT+cab+':source:v1',out)
  def progress(stage,**extra):db.put(ROOT+cab+':progress:v1',{'at':m.now(),'stage':stage,**extra,'run_id':os.environ.get('GITHUB_RUN_ID')})
  save()
  try:
   for typ in cfg['statuses']:
+   if out.get('reports',{}).get(typ,{}).get('complete'):continue
    offset=0;total=None;matches=[];byaddress=collections.Counter();page_number=0
    while True:
     delay=next_at-time.time()
@@ -47,7 +55,8 @@ def readcab(cab):
     remaining=float(headers.get('x-ratelimit-remaining','0') or 0)
     reset=float(headers.get('x-ratelimit-reset','60') or 60)
     if reset>time.time()-86400:reset=max(0,reset-time.time())
-    next_at=time.time()+(1 if remaining>0 else max(reset,1)+1)
+    interval=1805 if cab in ('ip','ooo') and headers.get('x-ratelimit-limit')=='1' else max(reset,1)+1
+    next_at=time.time()+(1 if remaining>0 else interval)
     if offset==total:break
     assert page and offset<total and page_number<300,'Incomplete or oversized report'
    out['address_candidates'][typ]=dict(byaddress)
