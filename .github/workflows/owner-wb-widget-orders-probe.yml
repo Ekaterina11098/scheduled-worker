@@ -106,11 +106,9 @@ jobs:
               account, issuer, test=claims.get('acc'),claims.get('for'),claims.get('t')
               if type(account) is not int or test is not False:
                   return False
-              # This workflow sends no X-Client-Secret. Even a Base token
-              # must therefore use the conservative unassisted rate limit.
-              return (account==3 and issuer=='self') or (
-                  account==4 and isinstance(issuer,str) and
-                  re.fullmatch(r'asid:[A-Za-z0-9._-]+',issuer) is not None)
+              # This path sends no X-Client-Secret. Do not assume a Service
+              # integration qualifies for its faster rate without that header.
+              return account==3 and issuer=='self'
 
           tz=ZoneInfo('Europe/Moscow')
           now=datetime.now(tz)
