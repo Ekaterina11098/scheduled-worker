@@ -1,0 +1,26 @@
+name: Read requested pickup return statistics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/read-requested-pickup-returns.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read return reports privately
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PICKUP_REVIEW_ROOT: 'return_pickup_review:kirov:20261203:'
+        run: python scripts/read_requested_pickup_returns.py
