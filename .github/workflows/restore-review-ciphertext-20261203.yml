@@ -1,0 +1,63 @@
+name: Restore the 12 verified review ciphertext archives from 2026-12-03
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: verify-exact-20261203-review-ciphertext-archives
+  cancel-in-progress: false
+jobs:
+  restore:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - source_run: '47083065397'
+            expected_sha256: '4ecb5cf24e7ea800bbc935949e19c986c24058980643ff213037772dfd84825c'
+          - source_run: '47083071299'
+            expected_sha256: '6aa10a1ec75ee5dd5cb01f54f08e556fd3b253ca9ea8cf38582917efc752eb42'
+          - source_run: '47083082983'
+            expected_sha256: '78ae1d60a0a28dd1235279f5acf91651cba7c0557d8c938819640b60e78ede2c'
+          - source_run: '47083088722'
+            expected_sha256: 'e654c65421d3d7b08784f75d0b0ae3182e6b6694e0c75cbc6547206869aa0088'
+          - source_run: '47083094545'
+            expected_sha256: 'a8549b21de0b1ea4ee7238af129194f54f10dfaf64f21e30221b87be1b60d028'
+          - source_run: '47083730992'
+            expected_sha256: 'be1a0b001027e1790a69d8e46810752eb9a9679e3e75d3d6dd6d0c045a4c5307'
+          - source_run: '47083830285'
+            expected_sha256: '036bff76b03ee1b2b7b588768892d762fcc7001efce95ad1837f8173530fba29'
+          - source_run: '47095749879'
+            expected_sha256: 'c80d7866388a0ca29d2a753be7a948541d198dabcc7815004a4ab20bef0b1251'
+          - source_run: '47095875868'
+            expected_sha256: '7161e54a47f8a5429854c42ecb6c558c21c8d18af339b282e72eefeaab83852d'
+          - source_run: '47095906058'
+            expected_sha256: '120d1ceaed80cdcb39bce922e7988d5092c9e725f87dd3353ba3828a469b3586'
+          - source_run: '47097170691'
+            expected_sha256: '03ab196a2eddb94a762cbc33b6ae2f43351261a782a7fd49e897a5845c556ada'
+          - source_run: '47097287633'
+            expected_sha256: '6c3332f42e1147fe20624b4c0543ec17e3328f105b802ded0c40ad69bd9c4650'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: review_ciphertext_archive.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-encrypted-review-approval-supplement
+          run-id: ${{ matrix.source_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/review-approval-output
+      - name: Restore only the verified original ciphertext
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_SOURCE_RUN_ID: ${{ matrix.source_run }}
+          ARCHIVE_EXPECTED_SHA256: ${{ matrix.expected_sha256 }}
+        run: |
+          test -f "$RUNNER_TEMP/review-approval-output/approval-supplement.aes.json"
+          python review_ciphertext_archive.py
