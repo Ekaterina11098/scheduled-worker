@@ -1,7 +1,5 @@
 name: Apply IP owner bags only growth Dec3
 on:
-  push:
-    paths: ['.github/workflows/ip-growth-bags5-apply-20261203.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
