@@ -1,0 +1,25 @@
+name: Owner scoped repeat recommendation test December3
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-celinea-repeat-add-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-celinea-repeat-add-dec3, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply approved private repeat recommendation test and verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Apply exact private owner scope with current checks and readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_celinea_repeat_add_dec3.py
