@@ -1,0 +1,79 @@
+name: Audit Guangzhou seven reservations and cancellations
+on:
+  push:
+    paths: ['.github/workflows/audit-gz-seven-reserves-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: e1fd01d89188835f572924a8765820759c5120cd
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+1300
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST') or method=='POST' and 'moysklad' in url:raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  from datetime import datetime,timezone
+                  import stock_unposted_source as u
+                  import stock_china_mgt as m
+                  from stock_unposted_orders import reconcile
+                  from stock_operation_store import canonical,digest
+                  articles={'164-samantabag-darkred','70-celineabag-zblack','343-colettebag-black','025-madisonbag-zblack','71-celineabag-zcoffee','341-elodiebag-black','360-celestebag-coffee'}
+                  policy=m.policy();began=time.time()
+                  units=u.wb_units(g,2,policy['order_warehouse_ids'],datetime.now(timezone.utc),days=90)
+                  units=[v for v in units if v['article'] in articles]
+                  units,released=m.cancellation_units(units)
+                  class View:
+                      MS_STORE_ID=policy['ms_store_id']
+                      MS_STORE_NAME=policy['ms_store_name']
+                      def __getattr__(self,name):return getattr(g,name)
+                  view=View();since=u.document_period_start()
+                  headers,store_id,header_manifest=u.ms_headers(view,since,period_start=since)
+                  docs,store_id,manifest=u.ms_demands(view,since,articles,units,date_field='updated',period_start=since)
+                  physical,unresolved,physical_at=m.read_store(g)
+                  u.confirm_ms_snapshot(view,since,store_id,manifest,period_start=since)
+                  outcome=reconcile(physical,units,docs,store_id)
+                  result=dict(observed_at=time.time(),started_at=began,document_period_start=since,stock_writes=0,units=units,released= released,documents=docs,headers=[{k:h.get(k) for k in ('id','name','moment','updated','description','externalCode','customerOrder','store')} for h in headers],physical={a:physical.get(a) for a in articles},pending={a:outcome['pending'].get(a,0) for a in articles},free={a:outcome['available_moscow'].get(a) for a in articles},proof=[v for v in outcome['proof'] if v['article'] in articles],blocked={a:v for a,v in outcome['blocked'].items() if a in articles})
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:gz-seven-reserve-audit:2026-12-03',canonical(result),'{}',digest({}),'owner-readonly',time.time()))
+                  print(json.dumps(result,ensure_ascii=False),flush=True)
+          PY
