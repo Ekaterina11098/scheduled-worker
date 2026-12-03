@@ -1,0 +1,70 @@
+name: Owner exact card fields read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-card-fields-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-card-fields-dec3, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read owner requested exact card characteristics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read card fields only
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_READ_ROOT: china_agent:owner_022_card_fields:2026-12-03:v1
+        run: |
+          cd scripts
+          python - <<'PY'
+          import os,json,base64,time
+          from datetime import datetime,timezone
+          from urllib.parse import urlparse
+          import requests
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();root=os.environ['OWNER_READ_ROOT'];s=c.get(root+':request')
+          assert s and s['read_only'] and s['owner_id']==5122667182
+          assert datetime.now(timezone.utc)<datetime.fromisoformat(s['expires_at'])
+          if(c.get(root+':result')or{}).get('status')=='complete':print('Existing complete result');raise SystemExit(0)
+          old=requests.sessions.Session.request
+          def guard(session,method,url,*args,**kw):
+           u=urlparse(url);m=method.upper();private=url.startswith(c.url.rsplit('/',1)[0]+'/')and(m=='GET'or m=='POST'and u.path.endswith('/telegram_api_cache'))
+           read=u.hostname=='content-api.wildberries.ru'and(m=='POST'and u.path=='/content/v2/get/cards/list'or m=='GET'and re.fullmatch(r'/content/v2/object/charcs/[0-9]+',u.path))
+           assert private or read,'Outside read-only card scope'
+           return old(session,m,url,*args,**kw)
+          import re
+          requests.sessions.Session.request=guard
+          token=os.environ['WB_TOKEN_3'];raw=token.split('.')[1];claims=json.loads(base64.urlsafe_b64decode(raw+'='*(-len(raw)%4)));assert claims['exp']>time.time()
+          r=requests.get(c.url.rsplit('/',1)[0]+'/analytics_snapshots',params=dict(cabinet='eq.token_3',source='eq.seller_identity',status='eq.complete',select='payload',limit=100),headers=c.h,timeout=35)
+          assert r.ok and {str(v['payload'].get('sid'))for v in r.json()}=={str(claims['sid'])}
+          out=dict(status='reading',started_at=stamp(),wb_writes=0,telegram_calls=0)
+          def save():
+           for attempt in range(3):
+            try:c.put(root+':result',out);return
+            except requests.RequestException:
+             if attempt==2:raise
+             time.sleep(2)
+          try:
+           save()
+           body={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(s['nm_id']),'withPhoto':-1}}}
+           r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',json=body,headers={'Authorization':token},timeout=(10,60))
+           assert r.ok,'Content API HTTP '+str(r.status_code)
+           j=r.json();cards=[x for x in j['cards']if x['nmID']==s['nm_id']and x['vendorCode'].casefold()==s['article'].casefold()]
+           assert len(cards)==1,'Exact card missing or ambiguous'
+           card=cards[0];out.update(card=card,card_observed_at=stamp(),response_cursor=j.get('cursor'));save()
+           r=requests.get('https://content-api.wildberries.ru/content/v2/object/charcs/'+str(card['subjectID']),headers={'Authorization':token},timeout=(10,60))
+           if r.ok:out['subject_schema']=r.json()
+           else:out['subject_schema_error']='HTTP '+str(r.status_code)
+           out.update(status='complete',completed_at=stamp());save();print(json.dumps(dict(status='complete',characteristics=len(card.get('characteristics',[])),wb_writes=0)))
+          except Exception as ex:
+           out.update(status='failed',reason=type(ex).__name__+': '+str(ex)[:180],completed_at=stamp());save();raise
+          
+          PY
