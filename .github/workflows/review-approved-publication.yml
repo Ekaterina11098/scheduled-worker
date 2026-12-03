@@ -43,7 +43,7 @@ jobs:
       - run: pip install 'psycopg[binary]==3.2.10' cryptography==46.0.2 requests==2.32.5 python-dotenv==1.1.1
       - name: Validate exact approvals, cabinet-bound preflight and no duplicate POST
         run: |
-          python -m unittest test_persistent_backup.py
+          python -m unittest test_persistent_backup.py test_backup_observation_index.py
           PYTHONPATH=private-source python -m unittest discover -s private-source/tests -p test_review_rate_budget.py
           python -m unittest test_review_approved_benchmarks.py test_review_approved_worker.py test_review_auto_five_star.py test_review_auto_preflight.py
           python -m unittest discover -s review-approval-preparation -p test_review_telegram.py
@@ -60,6 +60,7 @@ jobs:
           restore-keys: review-backup-v1-${{ matrix.cabinet }}-
       - name: Resume only post-cutover authenticated Telegram approvals
         env:
+          REVIEW_BACKUP_OBSERVE_INDEX: '1'
           REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-backup-cache/state.aes
           REVIEW_WORKER_CABINET: ${{ matrix.cabinet }}
           PYTHONPATH: ${{ github.workspace }}/private-source
@@ -74,6 +75,10 @@ jobs:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           WB_FEEDBACK_TOKEN: ${{ secrets.WB_FEEDBACK_TOKEN }}
         run: python review_approved_worker.py
+      - name: Verify observational backup index without affecting delivery
+        if: always()
+        continue-on-error: true
+        run: python verify_backup_observation.py
       - name: Save encrypted incremental backup cache
         if: always()
         uses: actions/cache/save@v4
@@ -117,4 +122,3 @@ jobs:
 # Activate verified November 3 positive review fields in all cabinet workers.
 
 # Activate explicit owner-authorized rejected-write reconciliation after fresh empty read.
-

@@ -105,6 +105,57 @@ def validate(data):
         if data['manifest'].get(table)!={'count':len(rows),'sha256':sha(rows)}:raise ValueError('Manifest mismatch')
     return data
 
+def data_fingerprint(data):
+    """Identity of all captured table bytes, excluding snapshot/code metadata.
+
+    Snapshot producers sort rows by their stable primary identity. Preserve
+    timestamps inside rows: they are restoration data, unlike the snapshot point.
+    This is observation only, never permission to skip or delete a full backup.
+    """
+    validate(data)
+    canonical={'format':'review-approval-table-manifest-v1',
+               'snapshot_format':data['format'],'tables':data['manifest']}
+    return hashlib.sha256(json.dumps(canonical,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def observe_snapshot_index(data,envelope,backup_path):
+    """Best-effort sidecar for an already-written, complete encrypted backup."""
+    if os.getenv('REVIEW_BACKUP_OBSERVE_INDEX')!='1':return False
+    from pathlib import Path
+    import tempfile
+    target=Path(backup_path)
+    index=target.with_suffix('.index.json')
+    temporary=None
+    try:
+        # A failed new observation must not leave the previous index associated
+        # with newly overwritten ciphertext. Consumers must also check file SHA.
+        index.unlink(missing_ok=True)
+        fingerprint=data_fingerprint(data)
+        expected=hashlib.sha256(json.dumps(envelope).encode()).hexdigest()
+        with target.open('rb') as stream:
+            actual=hashlib.file_digest(stream,'sha256').hexdigest()
+        if actual!=expected:raise ValueError('Index backup binding mismatch')
+        plaintext=envelope['plaintext_sha256']
+        if len(plaintext)!=64 or any(c not in '0123456789abcdef' for c in plaintext):
+            raise ValueError('Invalid plaintext checksum')
+        record={'format':'review-backup-observation-index-v1','mode':'observe_only',
+                'data_sha256':fingerprint,'plaintext_sha256':plaintext,
+                'encrypted_file_sha256':actual,'backup_file':target.name,
+                'snapshot_format':data['format'],'code_commit':data.get('code_commit'),
+                'run_id':os.getenv('GITHUB_RUN_ID'),'run_attempt':os.getenv('GITHUB_RUN_ATTEMPT')}
+        with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=index.parent,
+                                         prefix='.backup-index-',suffix='.tmp',delete=False) as stream:
+            temporary=Path(stream.name)
+            json.dump(record,stream,sort_keys=True,separators=(',',':'))
+        os.replace(temporary,index)
+        return True
+    except Exception:
+        print('::warning::Backup observation index unavailable; complete encrypted backup retained.')
+        return False
+    finally:
+        if temporary is not None:
+            try:temporary.unlink(missing_ok=True)
+            except OSError:pass
+
 def encrypt(data,public_pem):
     from cryptography.hazmat.primitives.serialization import load_pem_public_key
     from cryptography.hazmat.primitives.asymmetric import padding
@@ -134,6 +185,3 @@ def restore_empty(repo,data):
         actual=[{'id':key,'payload':json.loads(payload)} for key,payload in repo.execute('SELECT id,payload FROM {p}'+table+' ORDER BY id').fetchall()]
         if sha(actual)!=data['manifest'][table]['sha256']:raise ValueError('Restore readback mismatch')
     return True
-
-
-

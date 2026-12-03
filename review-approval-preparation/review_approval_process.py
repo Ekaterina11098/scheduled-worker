@@ -6,7 +6,7 @@ from review_approval_bridge import SQLSource,DurableBridge
 from review_telegram_runtime import TelegramTransport,CanonicalGuard
 from review_telegram_receiver import Receiver
 from review_approval_executor import Executor,WBAdapter
-from review_approval_backup import snapshot,encrypt
+from review_approval_backup import snapshot,encrypt,observe_snapshot_index
 
 def decrypt_update(raw,key):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -90,8 +90,10 @@ def main():
         bridge=DurableBridge(approval,SQLSource(conn))
         output=Path(os.environ['RUNNER_TEMP'])/'review-approval-output';output.mkdir(exist_ok=True)
         def preserve():
-            sealed=encrypt(snapshot(approval.repo),os.environ['RECOVERY_PUBLIC_KEY'].encode())
+            captured=snapshot(approval.repo)
+            sealed=encrypt(captured,os.environ['RECOVERY_PUBLIC_KEY'].encode())
             target=output/'approval-supplement.aes.json';target.write_text(json.dumps(sealed))
+            observe_snapshot_index(captured,sealed,target)
         update=decrypt_update(os.environ['SEALED_UPDATE'],os.environ['REVIEW_APPROVAL_INGRESS_KEY']) if os.getenv('SEALED_UPDATE') else None
         from review_approval_inbox import drain,process_update,PREFIX
         from review_approval_notice import NewNoticeTransport
@@ -121,4 +123,3 @@ if __name__=='__main__':
     except Exception as exc:
         print(json.dumps({'error_type':type(exc).__name__,'completed':False}))
         raise SystemExit(1)
-

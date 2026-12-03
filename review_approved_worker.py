@@ -27,7 +27,7 @@ def main():
     from review_approval_bridge import SQLSource,DurableBridge
     from review_telegram_runtime import CanonicalGuard,TelegramTransport
     from review_approval_executor import Executor,WBAdapter
-    from review_approval_backup import IncrementalSnapshot,encrypt
+    from review_approval_backup import IncrementalSnapshot,encrypt,observe_snapshot_index
     from stock_deploy_support import OWNER_PUBLIC,seal,error
     worker_cabinet=os.environ.get('REVIEW_WORKER_CABINET') or None
     if worker_cabinet not in (None,'token_1','token_2','token_3'):raise ValueError('Unknown worker cabinet')
@@ -52,7 +52,11 @@ def main():
         backup=IncrementalSnapshot(repo,os.getenv('REVIEW_BACKUP_CACHE_PATH'),root,
             os.environ.get('SUPABASE_URL','')+':'+str(worker_cabinet))
         def preserve():
-            (out/'approved-publication-backup.aes.json').write_text(json.dumps(encrypt(backup.capture(),OWNER_PUBLIC.encode())))
+            captured=backup.capture()
+            envelope=encrypt(captured,OWNER_PUBLIC.encode())
+            target=out/'approved-publication-backup.aes.json'
+            target.write_text(json.dumps(envelope))
+            observe_snapshot_index(captured,envelope,target)
             # The owner-recoverable full backup is written before the optional
             # encrypted performance cache. Cache failure must not block delivery.
             try:backup.save_cache()
@@ -166,7 +170,3 @@ if __name__=='__main__':
         from stock_deploy_support import seal,error
         seal('approved-publication-failure',{'error':error(exc),'private_log':hidden.getvalue()})
         print('Approved review worker failed; diagnostic protected.');raise SystemExit(1)
-
-
-
-
