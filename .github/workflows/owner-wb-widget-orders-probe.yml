@@ -1,15 +1,17 @@
-name: Verify WB dashboard order totals
+name: Refresh WB operational orders for VESCHI
 on:
+  schedule:
+    - cron: '12 * * * *'
   push:
     branches: [main]
     paths: [.github/workflows/owner-wb-widget-orders-probe.yml]
 permissions: {contents: read}
 concurrency:
-  group: china-owner-report-publication
+  group: china-sheet-widget-orders
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && github.event.head_commit.message == '[wb-widget] Check official order feed'
+    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[wb-widget] Collect operational orders')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -53,7 +55,6 @@ jobs:
         run: |
           python - <<'PY'
           import os,requests
-          from collections import defaultdict
           from datetime import datetime
           from decimal import Decimal
           from zoneinfo import ZoneInfo
@@ -62,25 +63,40 @@ jobs:
           tz=ZoneInfo('Europe/Moscow')
           now=datetime.now(tz)
           start=now.replace(hour=0,minute=0,second=0,microsecond=0)
-          r=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},timeout=55,allow_redirects=False)
-          result={'http':r.status_code,'asof':now.isoformat()}
-          if r.ok:
-              body=r.json()['data']
-              rows=body['orders']
-              result.update(currency=body.get('currency'),snapshot=body.get('snapshotTime'),rows=len(rows),keys=sorted(rows[0]) if rows else [],unique=len({x.get('srid') for x in rows}))
-              slices={}
-              for label,cutoff in [('08:00',start.replace(hour=8)),('08:04',start.replace(hour=8,minute=4)),('now',now)]:
-                  group=defaultdict(lambda:[0,Decimal(0)])
-                  for row in rows:
-                      created=datetime.fromisoformat(row['createdAt'].replace('Z','+00:00'))
-                      if not start<=created<cutoff:continue
-                      updated=datetime.fromisoformat(row['updatedAt'].replace('Z','+00:00'))
-                      kind=(row['status'],str(row.get('cancelType') or ''),'updated_after' if updated>=cutoff else 'updated_before')
-                      group[kind][0]+=1
-                      group[kind][1]+=Decimal(str(row['sellerPrice']))
-                  slices[label]=[[*k,n,str(amount)] for k,(n,amount) in sorted(group.items())]
-              result['slices']=slices
-          else:
-              result['error']=r.text[:250]
-          Cache().put('china_agent:sheet_dashboard:v1:widget_probe',result)
+          cutoff=now.replace(minute=0,second=0,microsecond=0)
+          if cutoff==start:
+              raise SystemExit(0)
+          
+          cache=Cache()
+          key='china_agent:sheet_dashboard:v1:today_orders'
+          previous=cache.get(key) or {}
+          if previous.get('through')==cutoff.isoformat():
+              raise SystemExit(0)
+          response=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',
+              headers={'Authorization':os.environ['WB_TOKEN_3']},
+              json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},
+              timeout=55,allow_redirects=False)
+          response.raise_for_status()
+          body=response.json()['data']
+          rows=body['orders']
+          if body['currency']!='CNY' or not isinstance(rows,list) or len(rows)>=1000:
+              raise RuntimeError('Unexpected currency or incomplete feed')
+          seen=set()
+          count=0
+          amount=Decimal(0)
+          for row in rows:
+              srid=row['srid']
+              if not srid or srid in seen:
+                  raise RuntimeError('Missing or duplicated order identifier')
+              seen.add(srid)
+              created=datetime.fromisoformat(row['createdAt'].replace('Z','+00:00'))
+              if row['status']=='created' and start<=created<cutoff:
+                  price=Decimal(str(row['sellerPrice']))
+                  if not price.is_finite() or price<0:
+                      raise RuntimeError('Invalid order price')
+                  count+=1
+                  amount+=price
+          cache.put(key,{'status':'complete','date':start.date().isoformat(),'through':cutoff.isoformat(),
+              'asof':now.isoformat(),'orders':count,'amount_cny':float(amount.quantize(Decimal('0.01')))})
+          print('Operative WB aggregate saved')
           PY
