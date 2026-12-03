@@ -1,0 +1,52 @@
+name: Apply verified owner Guangzhou seven SKU repair
+on:
+  push:
+    paths: ['.github/workflows/apply-gz-seven-repair-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            stock_deploy_support.py
+            owner_gz_seven_repair_20261203.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: d2e0905d5a1ebd30a8ab70703f7218c828fe95c6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python -m py_compile owner_gz_seven_repair_20261203.py
+          python - <<'PY'
+          import subprocess,sys,time
+          for attempt in range(4):
+              code=subprocess.run([sys.executable,'owner_gz_seven_repair_20261203.py']).returncode
+              if code==0:break
+              if attempt==3:raise SystemExit(code)
+              print('Fresh process reconciliation: never repeat sent or confirmed stock operations',flush=True)
+              time.sleep(30)
+          PY
