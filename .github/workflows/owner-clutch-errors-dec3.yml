@@ -1,0 +1,46 @@
+name: Read accepted card processing errors
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-clutch-errors-dec3.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read accepted card processing errors only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_APPLY_ROOT: china_agent:owner_022_clutch_apply:2026-12-03:v1
+        run: |
+          cd scripts
+          python - <<'PY'
+          import json,os,requests
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();root=os.environ['OWNER_APPLY_ROOT'];a=c.get(root+':approval');assert a and a['owner_id']==5122667182
+          r=requests.post('https://content-api.wildberries.ru/content/v2/cards/error/list',json={'cursor':{'limit':100},'order':{'ascending':False}},headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,60))
+          assert r.ok,'Error-list HTTP '+str(r.status_code)
+          j=r.json()
+          def matches(v):
+           if isinstance(v,list):return [z for z in v if a['article']in json.dumps(z,ensure_ascii=False)or str(a['nm_id'])in json.dumps(z,ensure_ascii=False)]
+           if isinstance(v,dict):
+            out={}
+            for k,z in v.items():
+             if k in('cursor','next','error','errorText','additionalErrors'):out[k]=z
+             elif isinstance(z,(dict,list)):
+              got=matches(z)
+              if got:out[k]=got
+            return out
+           return None
+          c.put(root+':error_check',dict(status='complete',observed_at=stamp(),matches=matches(j),top_fields=list(j)if isinstance(j,dict)else[],wb_writes=0))
+          print('Read-only error check saved privately')
+          
+          PY
