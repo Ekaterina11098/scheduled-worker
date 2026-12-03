@@ -5,6 +5,75 @@ from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 from china_cloud_cost_control import Cache
 ROOT='china_agent:sheet_dashboard:v1';MSK=ZoneInfo('Europe/Moscow')
+AD_STATS_PATH = '/adv/v3/fullstats'
+AD_FIELDS = {'views': 'views', 'clicks': 'clicks', 'orders': 'orders',
+             'spend': 'sum', 'amount': 'sum_price'}
+
+
+def refresh_recent_ads(ads, day, headers):
+    """Replace only campaign-days for which WB returns a complete item breakdown."""
+    start = str(day - timedelta(days=2))
+    end = str(day - timedelta(days=1))
+    ids = sorted({campaign for date, _, campaign in ads if start <= date <= str(day)})
+    replacements = {}
+    failed_batches = 0
+
+    for offset in range(0, len(ids), 50):
+        if offset:
+            time.sleep(21)
+        batch = ids[offset:offset + 50]
+        try:
+            response = requests.get(
+                'https://advert-api.wildberries.ru' + AD_STATS_PATH,
+                headers=headers,
+                params={'ids': ','.join(map(str, batch)), 'beginDate': start, 'endDate': end},
+                timeout=45,
+                allow_redirects=False,
+            )
+            if response.status_code == 429:
+                failed_batches += 1
+                break
+            if response.status_code != 200:
+                failed_batches += 1
+                continue
+            campaigns = response.json()
+            if not isinstance(campaigns, list):
+                failed_batches += 1
+                continue
+            for campaign in campaigns:
+                campaign_id = int(campaign['advertId'])
+                if campaign_id not in batch:
+                    continue
+                for daily in campaign.get('days', []):
+                    date = daily['date'][:10]
+                    if not start <= date <= end:
+                        continue
+                    items = {}
+                    for app in daily.get('apps', []):
+                        for item in app.get('nms', []):
+                            metrics = items.setdefault(int(item['nmId']), dict.fromkeys(AD_FIELDS, 0))
+                            for field, raw in AD_FIELDS.items():
+                                metrics[field] += item[raw]
+                    if not items:
+                        continue
+                    # An incomplete breakdown must not erase the previous day.
+                    if any(abs(sum(item[field] for item in items.values()) - daily[raw]) >
+                           (0.05 if field in ('spend', 'amount') else 0)
+                           for field, raw in AD_FIELDS.items()):
+                        continue
+                    replacements[(date, campaign_id)] = items
+        except (requests.RequestException, ValueError, TypeError, KeyError):
+            failed_batches += 1
+    if replacements:
+        previous_keys = [key for key in ads if (key[0], key[2]) in replacements]
+        for key in previous_keys:
+            del ads[key]
+        for (date, campaign_id), items in replacements.items():
+            ads.update({(date, nm, campaign_id): metrics for nm, metrics in items.items()})
+    return {'from': start, 'to': end, 'requested_campaigns': len(ids),
+            'updated_campaign_days': len(replacements), 'failed_batches': failed_batches}
+
+
 def stamp():return datetime.now(timezone.utc).isoformat()
 def run():
  c=Cache();pol=c.get(ROOT+':policy')or{};assert pol.get('enabled') and pol.get('wb_writes')==0
@@ -20,7 +89,8 @@ def run():
   u=urlparse(url);m=method.upper();ok=u.hostname==urlparse(c.url).hostname and m in('GET','POST','PATCH') and u.path.startswith('/rest/v1/')
   if u.hostname=='seller-analytics-api.wildberries.ru':ok=m=='GET' and (u.path=='/api/v2/nm-report/downloads' or u.path=='/api/v2/nm-report/downloads/file/'+prior['report_id']) or m=='POST' and u.path=='/api/v2/nm-report/downloads' and (kw.get('json')or{}).get('id')==prior['report_id']
   if u.hostname=='discounts-prices-api.wildberries.ru':ok=m=='GET' and u.path=='/api/v2/list/goods/filter'
-  assert ok,'Only analytics generation/read and exact price read';return original(s,method,url,*a,**kw)
+  if u.hostname=='advert-api.wildberries.ru':ok=m=='GET' and u.path==AD_STATS_PATH
+  assert ok,'Only analytics generation/read and exact price and promotion reads';return original(s,method,url,*a,**kw)
  requests.sessions.Session.request=guard;headers={'Authorization':os.environ['WB_TOKEN_3']}
  try:
   if prior['status']=='preflight':
@@ -60,11 +130,19 @@ def run():
      for n in app.get('nms',[]):
       k=(dt,int(n['nmId']),int(campaign['advertId']));v=todayads.setdefault(k,dict(views=0,clicks=0,orders=0,spend=0,amount=0))
       for field,raw in [('views','views'),('clicks','clicks'),('orders','orders'),('spend','sum'),('amount','sum_price')]:v[field]+=n.get(raw,0)
-  ads.update(todayads);adrows=[dict(date=k[0],nm=k[1],campaign=k[2],article=names.get(k[1],str(k[1])),**v)for k,v in ads.items()]
+  ads.update(todayads)
+  previous=c.get(ROOT+':data')or{}
+  first_ad_day=str(day-timedelta(days=5))
+  for ad in previous.get('ads',[]):
+   if first_ad_day<=ad['date']<str(day):
+    ad_key=(ad['date'],int(ad['nm']),int(ad['campaign']))
+    ads.setdefault(ad_key,{field:ad[field] for field in AD_FIELDS})
+  recent_ads=refresh_recent_ads(ads,day,headers)
+  adrows=[dict(date=k[0],nm=k[1],campaign=k[2],article=names.get(k[1],str(k[1])),**v)for k,v in ads.items()]
   rows=[];seen=set()
   for rr in rawrows:
    nm=int(rr['nmID']);dt=rr['dt'][:10];assert (dt,nm)not in seen;seen.add((dt,nm));order=int(rr['ordersCount']);amount=float(rr['ordersSumRub']);rows.append(dict(date=dt,nm=nm,article=names.get(nm,str(nm)),opens=int(rr['openCardCount']),carts=int(rr['addToCartCount']),orders=order,amount=amount,avg_order_price=amount/order if order else None,buyouts=int(rr['buyoutsCount']),cancels=int(rr['cancelCount']),wishlist=int(rr.get('addToWishlist') or 0),current_seller_price=prices.get(nm),asof=stamp(),partial=dt==str(day)))
-  rows.sort(key=lambda x:(x['date'],x['article']));out=dict(status='complete',asof=stamp(),day=str(day),first=prior['request']['params']['startDate'],last=str(day),rows=rows,ads=adrows,catalogue=[dict(nm=g['nmID'],article=g['vendorCode'],price=prices.get(g['nmID']))for g in goods],general_impressions_available=prior['general_impressions_available'],csv_headers=prior['headers'],source_report_id=prior['report_id'],advertising_asof=hour.get('observed_at'),advertising_scope='returned campaign rows only; missing is unknown',wb_writes=0,telegram_calls=0)
+  rows.sort(key=lambda x:(x['date'],x['article']));out=dict(status='complete',asof=stamp(),day=str(day),first=prior['request']['params']['startDate'],last=str(day),rows=rows,ads=adrows,catalogue=[dict(nm=g['nmID'],article=g['vendorCode'],price=prices.get(g['nmID']))for g in goods],general_impressions_available=prior['general_impressions_available'],csv_headers=prior['headers'],source_report_id=prior['report_id'],advertising_asof=hour.get('observed_at'),advertising_recheck=recent_ads,advertising_scope='returned campaign rows only; missing is unknown',wb_writes=0,telegram_calls=0)
   c.put(ROOT+':data',out);prior.update(status='complete',rows=len(rows),completed_at=stamp());c.put(key,prior);print(json.dumps(dict(status='complete',rows=len(rows),impressions=out['general_impressions_available'])))
  finally:requests.sessions.Session.request=original
 if __name__=='__main__':
