@@ -1,0 +1,25 @@
+name: Owner exact clutch card update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-clutch-card-dec3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-clutch-card-dec3, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply owner approved China clutch card text'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Apply exact approved text and characteristics then verify
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_APPLY_ROOT: china_agent:owner_022_clutch_apply:2026-12-03:v1
+        run: python scripts/owner_exact_card_text_apply.py
