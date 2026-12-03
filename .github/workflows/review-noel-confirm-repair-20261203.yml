@@ -1,0 +1,79 @@
+name: Restore latest Noel review buttons on existing message
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/review-noel-confirm-repair-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: review-noel-confirm-repair-20261203
+  cancel-in-progress: false
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /review-approval-preparation/
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install 'psycopg[binary]==3.2.10'
+      - name: Restore exact saved text and buttons without sending a new message
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,sys,json,hmac,hashlib,base64,time
+          sys.path.insert(0,'review-approval-preparation')
+          import psycopg
+          from review_telegram_approval import Approval,Repository,sha
+          from review_approval_bridge import SQLSource,DurableBridge
+          from review_telegram_runtime import TelegramTransport
+          from review_approval_process import acquire_ui_lock
+          RECOVERY='owner-ui-recovery:celeste:20261122:v1'
+          OLD='5cc62b2bdd0518461ca290a317c1dc3c'
+          EDIT='edit:f3cc756d01f7167e03223a52aa44ea8b0b3ae943a7dabe2e68ab8d03a71eae58'
+          DRAFT='reviews:draft:0973d39bb44aabcd791bd30cc846473e940fa502c8ece03b0f0db1abe7ea3f9d'
+          VERSION='china-questions-two-hour-2026-11-22-8d6f883e78cb-edit-70430091'
+          root=os.environ['SUPABASE_SECRET_KEY'].encode()
+          pw=hmac.new(root,b'veschi:review-approval-login:20261015:v1',hashlib.sha256).hexdigest()
+          secret=base64.b64encode(hmac.new(root,b'veschi:review-approval-ingress:20261015:v1',hashlib.sha256).digest()).decode()
+          with psycopg.connect(host='aws-0-eu-central-1.pooler.supabase.com',port=5432,dbname='postgres',user='review_approval_login_20261015.abxgjoqlddhtcmjcjwxw',password=pw,sslmode='require',autocommit=True,connect_timeout=15,options='-c statement_timeout=30000') as conn:
+           repo=Repository(conn,postgres=True);source=SQLSource(conn)
+           cfg=source.read('reviews:telegram-approval:config:v1')
+           if not all(cfg.get(k) for k in ('enabled','new_notices_enabled','destination_verified')):raise RuntimeError('UI disabled')
+           app=Approval(repo,secret,cfg['owner_id'],cfg['chat_id'],cfg['bot_id'],enabled=True)
+           app.group=source.read('reviews:content-group:v1') or {}
+           if app.group_chat()!='-1003932246120':raise RuntimeError('Wrong group')
+           if not acquire_ui_lock(conn,wait_seconds=120):raise RuntimeError('UI busy')
+           try:
+            token='2985113930c6a7ac0d611528a57ee680'
+            card=repo.get('cards',token)
+            assert card['item_id']=='xk6tASCApnnnbEmFKrv7' and card['message_id']==1834 and card['source']['article']=='0-NoelBag-green'
+            assert card['status'] in ('rework','awaiting') and len(card['texts'])==1
+            assert conn.execute("select count(*) from review_approval.intents where payload::jsonb->>'ref'=%s",(card['ref'],)).fetchone()[0]==0
+            item=repo.get('items',card['ref'])
+            assert item['token']==token and item['status'] in ('open','rework','awaiting')
+            with repo.transaction():
+             card.update(status='awaiting',selected=None,nonce=None)
+             item.update(status='open')
+             repo.put('cards',token,card);repo.put('items',card['ref'],item)
+            view=app.view(token,card)
+            assert view['reply_markup']['inline_keyboard'][0][0]['text']=='Подтвердить публикацию'
+            class EditOnly(TelegramTransport):
+             ALLOWED=frozenset(('editMessageText',))
+            result=EditOnly(os.environ['TELEGRAM_BOT_TOKEN']).call('editMessageText',dict(chat_id=app.group_chat(),message_id=1834,text=view['text'],reply_markup=view['reply_markup']))
+            if isinstance(result,dict):
+             assert result['message_id']==1834 and result['text']==view['text'] and result['reply_markup']==view['reply_markup']
+            with repo.transaction():
+             repo.put('events','owner-ui-recovery:noel-confirm:20261203:v1',dict(status='confirmed',buttons='confirmed',message_id=1834,card_token=token,send_message_calls=0,wb_calls=0,checked_at=time.time()))
+            print(json.dumps(dict(status='confirmed',message_id=1834,send_message_calls=0,wb_calls=0)))
+           finally:
+            conn.execute("SELECT pg_advisory_unlock(hashtextextended('review-approval-process-ui-v1',0))")
+          PY
