@@ -1,5 +1,5 @@
 import base64,hashlib,io,json,unittest,urllib.error
-from review_ciphertext_archive import archive,blob_sha,transient_http,ArchiveTransient
+from review_ciphertext_archive import archive,blob_sha,transient_http,classify_http,ArchiveTransient
 def raw():
  return json.dumps(dict(format='owner-rsa-aesgcm-v1',wrapped_key=base64.b64encode(b'x'*128).decode(),nonce=base64.b64encode(b'x'*12).decode(),ciphertext=base64.b64encode(b'x'*16).decode(),plaintext_sha256='0'*64)).encode()
 class ArchiveRecoveryTests(unittest.TestCase):
@@ -14,6 +14,24 @@ class ArchiveRecoveryTests(unittest.TestCase):
   self.assertIsNone(transient_http(self.error(403,'Resource not accessible by integration')))
  def test_provider_retry_after_is_not_capped_at_thirty_seconds(self):
   self.assertEqual(transient_http(self.error(429,'rate limited',{'Retry-After':'120'})).retry_after,120)
+ def test_primary_403_respects_reset_and_safe_request_id(self):
+  exc=classify_http(self.error(403,'API rate limit exceeded',{'X-RateLimit-Remaining':'0','X-RateLimit-Reset':'140','X-GitHub-Request-Id':'AB12:CD34'}),'PUT',clock=lambda:100)
+  self.assertIsInstance(exc,ArchiveTransient);self.assertEqual(exc.retry_after,40);self.assertIn('method=PUT request_id=AB12:CD34',str(exc))
+ def test_denial_body_never_appears_in_diagnostics(self):
+  exc=classify_http(self.error(403,'Resource not accessible by integration internal-material'), 'PUT')
+  self.assertIn('permission_or_policy',str(exc));self.assertNotIn('internal-material',str(exc))
+ def test_long_provider_wait_defers_instead_of_exceeding_job_budget(self):
+  calls=[]
+  def request(*args):raise ArchiveTransient('Archive HTTP 429 rate_limit',900)
+  with self.assertRaisesRegex(ArchiveTransient,'rate_limit'):
+   archive(raw(),'owner/repo','123',request,sleep=calls.append)
+  self.assertEqual(calls,[])
+ def test_cumulative_budget_defers_even_if_retry_after_is_short(self):
+  start=iter([100,640]); waits=[]
+  def request(*args):raise ArchiveTransient('Archive HTTP 429 rate_limit',60)
+  with self.assertRaisesRegex(ArchiveTransient,'rate_limit'):
+   archive(raw(),'owner/repo','123',request,sleep=waits.append,clock=lambda:next(start))
+  self.assertEqual(waits,[])
  def test_lost_put_response_is_read_back_without_second_put(self):
   data=raw();saved={};puts=[]
   def request(method,url,body):
