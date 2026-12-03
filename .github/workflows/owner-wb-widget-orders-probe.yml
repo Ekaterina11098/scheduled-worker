@@ -1,0 +1,86 @@
+name: Verify WB dashboard order totals
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-wb-widget-orders-probe.yml]
+permissions: {contents: read}
+concurrency:
+  group: china-owner-report-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == '[wb-widget] Check official order feed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Compare WB order feed with dashboard
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import os,requests
+          from collections import defaultdict
+          from datetime import datetime
+          from decimal import Decimal
+          from zoneinfo import ZoneInfo
+          from china_cloud_cost_control import Cache
+          
+          tz=ZoneInfo('Europe/Moscow')
+          now=datetime.now(tz)
+          start=now.replace(hour=0,minute=0,second=0,microsecond=0)
+          r=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},timeout=55,allow_redirects=False)
+          result={'http':r.status_code,'asof':now.isoformat()}
+          if r.ok:
+              body=r.json()['data']
+              rows=body['orders']
+              result.update(currency=body.get('currency'),snapshot=body.get('snapshotTime'),rows=len(rows),keys=sorted(rows[0]) if rows else [],unique=len({x.get('srid') for x in rows}))
+              slices={}
+              for label,cutoff in [('08:00',start.replace(hour=8)),('08:04',start.replace(hour=8,minute=4)),('now',now)]:
+                  group=defaultdict(lambda:[0,Decimal(0)])
+                  for row in rows:
+                      created=datetime.fromisoformat(row['createdAt'].replace('Z','+00:00'))
+                      if not start<=created<cutoff:continue
+                      updated=datetime.fromisoformat(row['updatedAt'].replace('Z','+00:00'))
+                      kind=(row['status'],str(row.get('cancelType') or ''),'updated_after' if updated>=cutoff else 'updated_before')
+                      group[kind][0]+=1
+                      group[kind][1]+=Decimal(str(row['sellerPrice']))
+                  slices[label]=[[*k,n,str(amount)] for k,(n,amount) in sorted(group.items())]
+              result['slices']=slices
+          else:
+              result['error']=r.text[:250]
+          Cache().put('china_agent:sheet_dashboard:v1:widget_probe',result)
+          PY
