@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read two campaigns Dec3 once'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read growth stock quotes Dec3 once'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -24,6 +24,6 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
-        run: python scripts/owner_two_campaigns_dec3_read.py
+        run: python scripts/owner_growth_stock_quotes_dec3_read.py
 
 # Read-only initialization corrected before API collection.
