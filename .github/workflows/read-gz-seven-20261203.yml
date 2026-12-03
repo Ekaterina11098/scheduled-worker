@@ -1,0 +1,69 @@
+name: Read Guangzhou seven current stocks
+on:
+  push:
+    paths: ['.github/workflows/read-gz-seven-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: f1dfe11fefa2273ae0a6ce73e20698f34f3ad248
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+450
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST'):raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:stock-daily:2026-12-03:0700:china-mgt:warehouse:2373413',)).fetchone()
+                  saved=json.loads(row[0])
+                  articles={'164-samantabag-darkred','70-celineabag-zblack','343-colettebag-black','025-madisonbag-zblack','71-celineabag-zcoffee','341-elodiebag-black','360-celestebag-coffee'}
+                  selected=[r for r in saved['preview']['rows'] if r['article'] in articles]
+                  if len(selected)!=7:raise RuntimeError('Seven exact identities required')
+                  warehouses=g.api('GET',g.WB_MARKET+'/api/v3/warehouses',g.WB_TOKEN_3,retry_read_network=True)
+                  if len([v for v in warehouses if v.get('id')==2373413 and not v.get('isDeleting')])!=1:raise RuntimeError('Warehouse unavailable')
+                  ids=[r['location']['chrtId'] for r in selected]
+                  stocks=g.get_real_wb_stocks(g.WB_TOKEN_3,ids,2373413)
+                  if not set(ids).issubset(stocks):raise RuntimeError('Incomplete WB stocks')
+                  result=dict(observed_at=time.time(),warehouse=2373413,stock_writes=0,rows=[dict(article=r['article'],wb=stocks[r['location']['chrtId']],morning_physical=r['physical'],morning_pending=r['pending'],morning_free=r['free']) for r in selected],morning_completed_at=saved['completed_at'])
+                  from stock_operation_store import canonical,digest
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:gz-seven-read:2026-12-03',canonical(result),'{}',digest({}),'owner-readonly',time.time()))
+                  print(json.dumps(result,ensure_ascii=False),flush=True)
+          PY
