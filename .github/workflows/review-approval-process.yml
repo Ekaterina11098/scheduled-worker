@@ -103,6 +103,15 @@ jobs:
         if: always()
         continue-on-error: true
         run: python verify_backup_observation.py
+      - name: Save lightweight backup observation index
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: backup-observation-index-approval
+          path: ${{ runner.temp }}/review-approval-output/*.index.json
+          if-no-files-found: ignore
+          retention-days: 90
       - name: Wake isolated publisher after saving decisions
         env:
           GH_TOKEN: ${{ github.token }}

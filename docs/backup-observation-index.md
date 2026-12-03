@@ -6,6 +6,8 @@ Full encrypted snapshots, their envelope format, schedules and retention remain 
 
 Each completed encrypted snapshot has an optional adjacent `*.aes.index.json`. The index is overwritten atomically for the current snapshot and contains only technical hashes and run metadata. A failure is reported as a sanitized warning and cannot prevent the full backup from being written.
 
+Each workflow also uploads this same tiny sidecar separately as `backup-observation-index-approval` or `backup-observation-index-token_N`. Later audits can download these small index artifacts without downloading full encrypted snapshots. Index upload failures are advisory and cannot prevent the original full artifact upload.
+
 `data_sha256` hashes the validated six-table manifest with a versioned domain. The producer's stable row ordering is retained. The snapshot point and code commit are excluded. All captured table columns, including row timestamps and deletions, remain significant. A distinct snapshot format also has a distinct identity.
 
 `plaintext_sha256` retains the existing complete JSON identity. `encrypted_file_sha256` binds the index to the exact uploaded encrypted file; collectors must reject stale or mismatched sidecars. No table payloads, per-row hashes or business counts are exposed by the index.
