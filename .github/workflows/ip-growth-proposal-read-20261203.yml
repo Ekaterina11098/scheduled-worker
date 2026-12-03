@@ -1,7 +1,5 @@
 name: IP five candidate proposal read only
 on:
-  push:
-    paths: ['.github/workflows/ip-growth-proposal-read-20261203.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
