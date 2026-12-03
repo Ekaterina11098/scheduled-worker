@@ -4,6 +4,7 @@ from datetime import datetime,timezone
 from china_advertising_state import AdvertisingIO
 from china_moysklad_read import read_stock
 K='china_agent:owner_two_campaigns:2026-12-03:v1'
+os.environ['CHINA_TELEGRAM_BOT_TOKEN']='disabled-no-send'
 io=AdvertisingIO()
 def now():return datetime.now(timezone.utc).isoformat()
 def main():
