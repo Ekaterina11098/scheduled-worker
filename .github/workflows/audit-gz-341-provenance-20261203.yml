@@ -1,0 +1,76 @@
+name: Check341 origin and current reserved order
+on:
+  push:
+    paths: ['.github/workflows/audit-gz-341-provenance-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: d2e0905d5a1ebd30a8ab70703f7218c828fe95c6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+1300
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST') or method=='POST' and 'moysklad' in url:raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  import stock_china_mgt as m
+                  from stock_operation_store import canonical,digest
+                  from stock_unposted_source import href
+                  ART='341-elodiebag-black'
+                  status=g.api('POST',g.WB_MARKET+'/api/v3/orders/status',g.WB_TOKEN_3,json={'orders':[6345133026,6405785114]})
+                  wb=g.get_real_wb_stocks(g.WB_TOKEN_3,[4006214754],2373413)
+                  goods=g.ms_rows(g.MS_API+'/entity/assortment',filter='archived=false;archived=true')
+                  index={href(v):v for v in goods}
+                  received=g.ms_rows(g.MS_API+'/entity/supply',filter='name=00047;moment>=2026-11-20 00:00:00;moment<=2026-11-20 23:59:59')
+                  demand=g.api('GET',g.MS_API+'/entity/demand/263e3eb3-e8a3-11f1-0a80-0d75002095f4',g.MS_TOKEN,wb=False)
+                  docs=[]
+                  for kind,doc in [('supply',v) for v in received]+[('demand',demand)]:
+                      parts=g.ms_rows(doc['positions']['meta']['href'])
+                      positions=[dict(article=g.norm(index.get(href(v['assortment']),{}).get('article')),quantity=v['quantity']) for v in parts]
+                      positions=[v for v in positions if v['article']==ART]
+                      docs.append(dict(kind=kind,id=doc['id'],name=doc.get('name'),moment=doc.get('moment'),applicable=doc.get('applicable'),store_id=href(doc.get('store',{})).rsplit('/',1)[-1],positions=positions))
+                  physical,unresolved,physical_at=m.read_store(g,goods=goods)
+                  result=dict(article=ART,observed_at=time.time(),documents=docs,physical=physical.get(ART),wb=wb,statuses=status,stock_writes=0)
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:gz-341-provenance:2026-12-03',canonical(result),'{}',digest({}),'owner-readonly',time.time()))
+                  print(json.dumps(result,ensure_ascii=False),flush=True)
+          PY
