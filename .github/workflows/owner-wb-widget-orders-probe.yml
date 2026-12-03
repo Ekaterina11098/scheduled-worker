@@ -2,16 +2,28 @@ name: Refresh WB operational orders for VESCHI
 on:
   schedule:
     - cron: '12 * * * *'
-  push:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ['China hourly sales API read']
+    types: [completed]
     branches: [main]
-    paths: [.github/workflows/owner-wb-widget-orders-probe.yml]
 permissions: {contents: read}
 concurrency:
   group: china-sheet-widget-orders
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.run_attempt == 1 && (github.event_name == 'schedule' || github.event.head_commit.message == '[wb-widget] Respect WB rate-limit cooldown')
+    # The reliable hourly collector clock may wake this job, but does not supply its data.
+    # Never use the triggering workflow's checkout/artifacts or fork context.
+    if: >-
+      ${{ github.run_attempt == 1 &&
+          ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,7 +89,15 @@ jobs:
               raise SystemExit(0)
           previous=cache.get(key) or {}
           if previous.get('through')==cutoff.isoformat():
+              print('Verified widget aggregate already exists for this hour')
               raise SystemExit(0)
+          if attempt.get('attempted_through')==cutoff.isoformat():
+              print('Widget Order Feed already attempted this hour; keeping the last verified aggregate')
+              raise SystemExit(0)
+          # Both triggers share one concurrency group and one hourly claim. Publish nothing
+          # unless the dedicated WB feed returns data that passes the existing validation.
+          attempt_meta={'asof':now.isoformat(),'attempted_through':cutoff.isoformat()}
+          cache.put(attempt_key,dict(attempt_meta,status='started'))
           response=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',
               headers={'Authorization':os.environ['WB_TOKEN_3']},
               json={'selectedPeriod':{'start':start.isoformat(),'end':now.isoformat()},'pagination':{'limit':1000,'offset':0}},
@@ -85,12 +105,12 @@ jobs:
           if response.status_code==429:
               retry=response.headers.get('X-Ratelimit-Retry','')
               seconds=int(retry) if retry.isdigit() else 10800
-              cache.put(attempt_key,{'status':'rate_limited','http':429,'asof':now.isoformat(),
-                  'retry_at':(now+timedelta(seconds=max(seconds,60)+5)).isoformat()})
+              cache.put(attempt_key,dict(attempt_meta,status='rate_limited',http=429,
+                  retry_at=(now+timedelta(seconds=max(seconds,60)+5)).isoformat()))
               print('WB rate limit; prior successful totals preserved')
               raise SystemExit(0)
           if not response.ok:
-              cache.put(attempt_key,{'status':'http_error','http':response.status_code,'asof':now.isoformat()})
+              cache.put(attempt_key,dict(attempt_meta,status='http_error',http=response.status_code))
           response.raise_for_status()
           body=response.json()['data']
           rows=body['orders']
@@ -113,6 +133,6 @@ jobs:
                   amount+=price
           cache.put(key,{'status':'complete','date':start.date().isoformat(),'through':cutoff.isoformat(),
               'asof':now.isoformat(),'orders':count,'amount_cny':float(amount.quantize(Decimal('0.01')))})
-          cache.put(attempt_key,{'status':'complete','http':200,'asof':now.isoformat(),'through':cutoff.isoformat()})
+          cache.put(attempt_key,dict(attempt_meta,status='complete',http=200,through=cutoff.isoformat()))
           print('Operative WB aggregate saved')
           PY
