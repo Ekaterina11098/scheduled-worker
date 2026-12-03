@@ -39,6 +39,7 @@ def main():
  if(db.get(ROOT+':summary')or{}).get('status')=='complete':print('Complete all-assortment evidence reused; no duplicate collector');return
  wb=os.environ['WB_TOKEN_1'];ex=Executor(db=db,token=wb);ex.identity();deadline=time.time()+14400
  allowed={('POST','content-api.wildberries.ru','/content/v2/get/cards/list'),('POST','content-api.wildberries.ru','/content/v2/get/cards/trash'),('GET','statistics-api.wildberries.ru','/api/v1/supplier/orders'),('GET','statistics-api.wildberries.ru','/api/v1/supplier/sales'),('GET','common-api.wildberries.ru','/api/v1/tariffs/commission'),('GET','advert-api.wildberries.ru','/adv/v1/promotion/count'),('GET','advert-api.wildberries.ru','/api/advert/v2/adverts'),('POST','advert-api.wildberries.ru','/api/advert/v2/budget')}
+ allowed.add(('GET','advert-api.wildberries.ru','/adv/v3/fullstats'))
  def read(method,host,path,params=None,body=None):
   if(method,host,path)not in allowed:raise Stop('Read endpoint outside explicit scope')
   pause='wb-pause:'+hashlib.sha256((wb+host+path).encode()).hexdigest()
@@ -95,6 +96,9 @@ def main():
   if {c['id']for c in rows}!=set(missing):raise Stop('Configuration coverage incomplete')
   remember(db,rows);configs.update({str(c['id']):c for c in rows})
  budgets=stage('budgets',lambda:read('POST','advert-api.wildberries.ru','/api/advert/v2/budget',body={'advertIds':current_ids}));verify_budgets(budgets,current_ids)
+ # One deliberate refresh after the morning extract: late attribution can
+ # change exclusion decisions. Reuse this stage on every subsequent resume.
+ stage('post_change_advertising',lambda:read('GET','advert-api.wildberries.ru','/adv/v3/fullstats',params={'ids':','.join(map(str,current_ids)),'beginDate':'2026-12-01','endDate':'2026-12-02'}))
  # Resolve only genuinely missing purchase costs for serving items with buyouts
  # or current campaign membership. Reuse all dated complete MSK stock costs.
  candidates=[];co={name:{r['nm']:r for r in c['rows']}for name,c in cohorts.items()};liveids={r['nmID']for r in live}
