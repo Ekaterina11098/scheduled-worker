@@ -1,7 +1,5 @@
 name: IP candidate missing-only budget and quote reads
 on:
-  push:
-    paths: ['.github/workflows/ip-growth-proposal-missing-20261203.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
