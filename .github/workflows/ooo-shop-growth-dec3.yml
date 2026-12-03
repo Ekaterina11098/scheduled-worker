@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 concurrency:
   group: ooo-shop-growth-dec3-read-only
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   read:
     runs-on: ubuntu-latest

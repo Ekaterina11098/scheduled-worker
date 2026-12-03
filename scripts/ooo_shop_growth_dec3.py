@@ -1,4 +1,4 @@
-"""Whole OOO assortment evidence. Read-only WB/MSK; no Telegram/model credentials."""
+"""Whole OOO assortment evidence, resumable stages. Read-only WB/MSK; no Telegram/model credentials."""
 import collections,datetime,hashlib,json,os,time,requests,re
 from ooo_report_executor import DB as BaseDB,Executor,Stop,stamp,verify_budgets
 from ooo_wb_config_cache import statuses,reusable,remember
