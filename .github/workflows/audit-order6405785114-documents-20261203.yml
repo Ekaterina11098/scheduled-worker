@@ -1,0 +1,68 @@
+name: Check6405785114 supply handover and MS document gap
+on:
+  push:
+    paths: ['.github/workflows/audit-order6405785114-documents-20261203.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: d2e0905d5a1ebd30a8ab70703f7218c828fe95c6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+1300
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST') or method=='POST' and 'moysklad' in url:raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  from stock_operation_store import canonical,digest
+                  SID='WB-GI-323957803'
+                  supply=g.api('GET',g.WB_MARKET+'/api/v3/supplies/'+SID,g.WB_TOKEN_3,retry_read_network=True)
+                  members=g.api('GET',g.WB_MARKET+'/api/marketplace/v3/supplies/'+SID+'/order-ids',g.WB_TOKEN_3,retry_read_network=True)
+                  status=g.api('POST',g.WB_MARKET+'/api/v3/orders/status',g.WB_TOKEN_3,json={'orders':[6405785114]})
+                  docs={}
+                  for kind in ('customerorder','demand','salesreturn'):
+                      rows=g.ms_rows(g.MS_API+'/entity/'+kind,filter='externalCode=fbs-china:'+SID+':'+kind)
+                      docs[kind]=[{k:v.get(k) for k in ('id','name','moment','updated','applicable','externalCode','store','description','customerOrder','demand')} for v in rows]
+                  result=dict(observed_at=time.time(),supply=supply,order_in_supply=6405785114 in members.get('orderIds',[]),supply_order_count=len(members.get('orderIds',[])),status=status,documents=docs,business_writes=0)
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:order6405785114-document-audit:2026-12-03',canonical(result),'{}',digest({}),'owner-readonly',time.time()))
+                  print(json.dumps(result,ensure_ascii=False),flush=True)
+          PY
