@@ -9,7 +9,7 @@ def main():
  c=Cache();scope=c.get(ROOT+':request');assert scope and scope['read_only'] and scope['owner_id']==5122667182
  if c.get(ROOT+':assessment'):print('Existing analysis retained');return
  fresh=c.get(ROOT+':collection');assert fresh['status']=='complete'and not fresh['errors']
- source=c.get('china_agent:advertising_source:2026-12-03:v2');seed=c.get(ROOT+':seed');assert source and seed
+ source=c.get('china_agent:advertising_source:2026-12-03:v2');seed=c.get(ROOT+':seed:v2');assert source and seed
  original=copy.deepcopy(seed);wanted=set(scope['nm_ids']);states={x['id']:x for x in fresh['campaigns']}
  source['executions']=list(source.get('executions',[]))
  for key in('china_agent:owner_final_apply:2026-12-03:v1:execution','china_agent:owner_growth6:2026-12-02:v1:execution','china_agent:owner_add624:2026-12-03:v1:execution'):
