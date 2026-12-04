@@ -23,7 +23,7 @@ jobs:
           BASE='https://api.github.com/repos/Ekaterina11098/scheduled-worker/actions/artifacts/'
           headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
           def call(method,artifact_id):
-           req=urllib.request.Request(BASE+str(artifact_id),headers=headers,method=method)
+           req=urllib.request.Request(BASE+str(artifact_id)+('?audit_read='+str(__import__('time').time_ns()) if method=='GET' else ''),headers={**headers,'Cache-Control':'no-cache'},method=method)
            try:
             with urllib.request.urlopen(req,timeout=45) as res:
              raw=res.read()
@@ -40,10 +40,15 @@ jobs:
           if len(PAIRS)!=5 or len(keep_ids)!=5 or len(delete_ids)!=5 or keep_ids&delete_ids:raise RuntimeError('Scope invalid')
           if sum(p['duplicate']['size_in_bytes'] for p in PAIRS)!=130164505:raise RuntimeError('Unexpected deletion bytes')
           # Preflight the complete explicit scope before the first deletion.
-          for p in PAIRS:check(p['keep']);check(p['duplicate'])
-          deleted=[]
+          PREVIOUSLY_CONFIRMED_ABSENT={15846676764,15819515894,15814994818}
+          for p in PAIRS:
+           check(p['keep'])
+           if p['duplicate']['id'] not in PREVIOUSLY_CONFIRMED_ABSENT:check(p['duplicate'])
+           elif call('GET',p['duplicate']['id'])[0]!=404:raise RuntimeError('Previously removed artifact state not reconciled')
+          deleted=[{'artifact_id':p['duplicate']['id'],'bytes':p['duplicate']['size_in_bytes'],'absent_confirmed':True,'previous_attempt':True} for p in PAIRS if p['duplicate']['id'] in PREVIOUSLY_CONFIRMED_ABSENT]
           try:
            for p in PAIRS:
+            if p['duplicate']['id'] in PREVIOUSLY_CONFIRMED_ABSENT:continue
             check(p['keep']);check(p['duplicate'])
             try:
              status,_=call('DELETE',p['duplicate']['id'])
@@ -51,7 +56,10 @@ jobs:
             except (TimeoutError,urllib.error.URLError):
              # An uncertain DELETE is reconciled with a read, never blindly retried.
              pass
-            status,_=call('GET',p['duplicate']['id'])
+            for wait in (0,1,2,4,8):
+             __import__('time').sleep(wait)
+             status,_=call('GET',p['duplicate']['id'])
+             if status==404:break
             if status!=404:raise RuntimeError('Deletion not confirmed')
             deleted.append({'artifact_id':p['duplicate']['id'],'bytes':p['duplicate']['size_in_bytes'],'absent_confirmed':True})
            for p in PAIRS:check(p['keep'])
