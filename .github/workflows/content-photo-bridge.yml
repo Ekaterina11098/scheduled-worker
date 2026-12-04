@@ -10,6 +10,10 @@ jobs:
   export:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [submit, verify]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,6 +37,7 @@ jobs:
         run: python -m unittest discover -s scripts -p 'test_content_gallery_*.py'
       - name: Deliver requested source photos to private storage
         env:
+          CONTENT_MEDIA_QUEUE_LANE: ${{ matrix.lane }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

@@ -286,18 +286,25 @@ def run():
     if not policy or policy.get('enabled') is not True:print('Photo export disabled');return
     bucket=json.loads(client.call(client.base+'/storage/v1/bucket/'+BUCKET,limit=10000))
     if bucket.get('public') is not False:raise Stop('private_bucket_required')
+    lane=os.environ.get('CONTENT_MEDIA_QUEUE_LANE','submit')
+    if lane not in ('submit','verify'):
+        raise Stop('invalid_worker_lane')
     queued={'cache_key':'like.'+ROOT+'request:*','payload->>status':'eq.queued',
-            'select':'cache_key,payload','order':'updated_at.asc','limit':5}
-    removals='(media_remove_slide,media_verify_removal)'
-    rows=client.cache({**queued,'payload->>operation':'in.'+removals})
-    checks_limit=min(2,5-len(rows))
-    if checks_limit:
-        rows.extend(client.cache({**queued,'payload->>operation':'eq.media_verify_penultimate',
-                                  'payload->>verify_after':'lte.'+stamp(),'limit':checks_limit}))
-    if len(rows)<5:
-        priority_keys={row['cache_key'] for row in rows}
-        rows.extend(row for row in client.cache(queued) if row['cache_key'] not in priority_keys)
-        rows=rows[:5]
+            'select':'cache_key,payload,updated_at','order':'updated_at.asc','limit':8}
+    if lane=='verify':
+        rows=client.cache({**queued,'payload->>operation':'eq.media_verify_removal'})
+        deferred=client.cache({**queued,'payload->>operation':'eq.media_verify_penultimate',
+                               'payload->>verify_after':'lte.'+stamp()})
+        immediate=client.cache({**queued,'payload->>operation':'eq.media_verify_penultimate',
+                                'payload->>verify_after':'is.null'})
+        checks=sorted(deferred+immediate,key=lambda row:row['updated_at'])
+        rows=(rows+checks)[:8]
+    else:
+        priority=client.cache({**queued,'payload->>operation':'eq.media_remove_slide'})
+        active=client.cache({**queued,'payload->>operation':
+            'in.(source,gallery,media_inspect,media_catalog,media_append,media_penultimate)'})
+        legacy=client.cache({**queued,'payload->>operation':'is.null'})
+        rows=(priority+sorted(active+legacy,key=lambda row:row['updated_at']))[:8]
     cards=None;processed=0
     for row in rows:
         key=row['cache_key'];request=row['payload'];ident=key.removeprefix(ROOT+'request:')
@@ -459,7 +466,8 @@ def run():
             if request.get('operation')=='media_verify_penultimate' and request.get('verification_attempt',3)<3:
                 queue_media_readback(client,request,request['parentRequest'],request['referenceHashes'],
                                      request['verification_attempt']+1)
-    client.put(ROOT+'health',{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
+    health_key=ROOT+('health' if lane=='submit' else 'verification_health')
+    client.put(health_key,{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
     print('Private media queue finished; inspect private results')
 
 if __name__=='__main__':
