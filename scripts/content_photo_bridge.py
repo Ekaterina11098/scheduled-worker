@@ -271,7 +271,7 @@ def run():
             pending_write = True
             client.put(key,{**request,'status':'running','write_state':'submission_pending','run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
-            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate'):
+            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate', 'media_verify_penultimate'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
             max_age=86400 if tracked_batch else 3600
@@ -306,6 +306,39 @@ def run():
                          'photo_count': len(c.get('photos') or []), 'has_video': bool(c.get('video'))}
                         for c in catalog
                     ],
+                }
+            elif request.get('operation') == 'media_verify_penultimate':
+                from wb_china_media_inspect import image_signature, inspect_card, load_bundle, same_image
+
+                if request.get('cabinet') != 'china' or type(request.get('nmID')) is not int:
+                    raise Stop('invalid_verification_target')
+                code = request.get('vendorCode')
+                card = inspect_card(client, code, request['nmID'])
+                reference = request.get('referenceHashes')
+                if not isinstance(reference,list) or not 1<=len(reference)<=30 or any(
+                    not isinstance(h,str) or not re.fullmatch(r'[a-f0-9]{64}',h) for h in reference
+                ):
+                    raise Stop('invalid_reference_hashes')
+                files = load_bundle(client, request, 'slide')
+                if len(files) != 1:
+                    raise Stop('penultimate_requires_one_slide')
+                slide = image_signature(files[0], png_required=True)
+                observed=[];positions=[]
+                for index,photo in enumerate(card['photos'],1):
+                    raw=client.call(photo_url(photo),limit=32*1024*1024,auth=False)
+                    image=image_signature(raw)
+                    if same_image(slide,image):
+                        positions.append(index)
+                    else:
+                        observed.append(hashlib.sha256(image.tobytes()).hexdigest())
+                count=len(card['photos'])
+                result={
+                    'operation':'media_verify_penultimate','status':'ready','finished_at':stamp(),
+                    'vendorCode':code,'nmID':card['nmID'],'photos':count,'has_video':bool(card['video']),
+                    'slide_positions':positions,'old_photo_count':len(observed),
+                    'old_order_matches_reference':observed==reference,
+                    'verified':not card['video'] and positions==[count-1] and observed==reference,
+                    'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':0,
                 }
             elif request.get('operation') in ('media_append', 'media_penultimate'):
                 from wb_china_media_inspect import append_media
