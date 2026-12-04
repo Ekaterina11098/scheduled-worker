@@ -22,8 +22,11 @@ def inspect_card(client, vendor_code, expected_nm_id=None):
         raise Stop("invalid_vendor_code")
 
     matches = [
-        card for card in client.catalog() if card.get("vendorCode") == vendor_code
+        card for card in client.catalog(text_search=vendor_code)
+        if card.get("vendorCode") == vendor_code
     ]
+    if not matches:
+        matches = [card for card in client.catalog() if card.get("vendorCode") == vendor_code]
     if len(matches) != 1:
         raise Stop("card_not_found" if not matches else "ambiguous_vendor_code")
 
