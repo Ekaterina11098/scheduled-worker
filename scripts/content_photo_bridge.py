@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -256,9 +257,13 @@ def run():
     if bucket.get('public') is not False:raise Stop('private_bucket_required')
     rows=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>status':'eq.queued','select':'cache_key,payload','order':'updated_at.asc','limit':5})
     cards=None;processed=0
+    held_batches=set()
     for row in rows:
         key=row['cache_key'];request=row['payload'];ident=key.removeprefix(ROOT+'request:')
         if str(uuid.UUID(ident))!=ident:raise Stop('request_identity')
+        batch=request.get('batch')
+        tracked_batch=isinstance(batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',batch) and request.get('operation')=='media_penultimate'
+        if tracked_batch and batch in held_batches:continue
         if not client.claim(ident):continue
         pending_write = False
         def mark_write_pending():
@@ -269,7 +274,8 @@ def run():
             if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
-            if not 0<=age.total_seconds()<3600:raise Stop('request_expired')
+            max_age=86400 if tracked_batch else 3600
+            if not 0<=age.total_seconds()<max_age:raise Stop('request_expired')
             client.put(key,{**request,'status':'running','started_at':stamp(),'run_id':os.environ.get('GITHUB_RUN_ID')})
             if request.get('operation') == 'media_inspect':
                 from wb_china_media_inspect import inspect_card
@@ -324,10 +330,18 @@ def run():
             code=str(error) if isinstance(error,(Stop,DriveError,GalleryError)) else type(error).__name__
             code=re.sub('[^a-zA-Z0-9_]','',code)[:100]
             client.put(key,{**request,'status':'failed','finished_at':stamp(),'safe_error':code,'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':None if pending_write else 0})
+            if tracked_batch and pending_write:
+                held_batches.add(batch)
+                queued=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>batch':'eq.'+batch,
+                                     'payload->>status':'eq.queued','select':'cache_key,payload','limit':1000})
+                for job in queued:
+                    client.put(job['cache_key'],{**job['payload'],'status':'held',
+                               'hold_reason':'previous_write_unverified'})
     client.put(ROOT+'health',{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
     print('Private media queue finished; inspect private results')
 
 if __name__=='__main__':
+    sys.modules['content_photo_bridge']=sys.modules[__name__]
     try:run()
     except Exception:
         print('Photo export stopped safely; inspect private health record')
