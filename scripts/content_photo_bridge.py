@@ -278,8 +278,9 @@ def run():
     removals='(media_remove_slide,media_verify_removal)'
     rows=client.cache({**queued,'payload->>operation':'in.'+removals})
     if len(rows)<5:
-        rows+=client.cache({**queued,'or':'(payload->>operation.is.null,payload->>operation.not.in.'+removals+')',
-                            'limit':5-len(rows)})
+        priority_keys={row['cache_key'] for row in rows}
+        rows.extend(row for row in client.cache(queued) if row['cache_key'] not in priority_keys)
+        rows=rows[:5]
     cards=None;processed=0
     for row in rows:
         key=row['cache_key'];request=row['payload'];ident=key.removeprefix(ROOT+'request:')
