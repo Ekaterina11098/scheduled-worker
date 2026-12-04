@@ -1,7 +1,5 @@
 name: IP fur liquidation proposal read only Dec4
 on:
-  push:
-    paths: ['.github/workflows/ip-fur-liquidation-read-20261204.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
