@@ -264,12 +264,15 @@ def run():
         batch=request.get('batch')
         tracked_batch=isinstance(batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',batch) and request.get('operation')=='media_penultimate'
         if tracked_batch and batch in held_batches:continue
+        if (client.get(key) or {}).get('status') != 'queued':continue
         if not client.claim(ident):continue
         pending_write = False
-        def mark_write_pending():
+        checkpoint = {}
+        def mark_write_pending(reference_hashes):
+            checkpoint['referenceHashes']=reference_hashes
             nonlocal pending_write
             pending_write = True
-            client.put(key,{**request,'status':'running','write_state':'submission_pending','run_id':os.environ.get('GITHUB_RUN_ID')})
+            client.put(key,{**request,'status':'running','write_state':'submission_pending',**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
             if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate', 'media_verify_penultimate'):
                 valid_request(request)
@@ -362,7 +365,7 @@ def run():
                 continue
             code=str(error) if isinstance(error,(Stop,DriveError,GalleryError)) else type(error).__name__
             code=re.sub('[^a-zA-Z0-9_]','',code)[:100]
-            client.put(key,{**request,'status':'failed','finished_at':stamp(),'safe_error':code,'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':None if pending_write else 0})
+            client.put(key,{**request,'status':'failed','finished_at':stamp(),'safe_error':code,**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':None if pending_write else 0})
             if tracked_batch and pending_write:
                 held_batches.add(batch)
                 queued=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>batch':'eq.'+batch,
