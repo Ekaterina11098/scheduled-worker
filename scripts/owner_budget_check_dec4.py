@@ -12,7 +12,7 @@ IDS=[40945478,41055480,41270309,41967612,42088552,42404474]
 def main():
  c=Cache();a=c.get(ROOT+':approval');assert a['execution_authorized']and a['owner_id']==5122667182
  assert (c.get(ROOT+':execution')or{}).get('status')=='verified'
- key=ROOT+':conditional_budget_review'
+ key=ROOT+':conditional_budget_review:v2'
  if c.get(key):print('Existing review; no replay');return
  e=dict(status='collecting',created_at=stamp(),wb_writes=0,telegram_calls=0,campaigns={});assert c.create(key,e)
  def save():c.put(key,copy.deepcopy(e))
@@ -37,10 +37,10 @@ def main():
    prs.append(dict(nm_id=nm,article=g['vendorCode'],seller_price=next(iter(vs)),size_ids=[s['sizeID']for s in g['sizes']]))
   prices=dict(rows=prs,observed_at=stamp());mapping={str(z):p['nm_id']for p in prs for z in p['size_ids']};pub={}
   for wh in (2126188,2373413):
-   raw=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh),'POST',{'chrtIds':list(map(int,mapping))});seen={mapping[str(r['chrtId'])]for r in raw['stocks']};assert seen==nids
+   raw=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh),'POST',{'chrtIds':list(map(int,mapping))});seen={mapping[str(r['chrtId'])]for r in raw['stocks']};assert seen<=nids
    pub[wh]=dict(raw=raw,warehouse_id=wh,size_to_nm=mapping,observed_at=stamp())
-  amounts={wh:{nm:sum(r['amount']for r in pub[wh]['raw']['stocks']if mapping[str(r['chrtId'])]==nm)for nm in nids}for wh in pub}
-  gua={nm for nm in nids if amounts[2373413][nm]>0};msk=nids-gua
+  amounts={wh:{nm:sum(r['amount']for r in pub[wh]['raw']['stocks']if mapping[str(r['chrtId'])]==nm)if any(mapping[str(r['chrtId'])]==nm for r in pub[wh]['raw']['stocks'])else None for nm in nids}for wh in pub}
+  gua={nm for nm in nids if (amounts[2373413][nm]or 0)>0};msk=nids-gua
   old=c.get('china_agent:advertising_full_growth:2026-12-04:v1:inputs');policy=c.get('china_agent:new_ad_economics_policy:v1');delivery=c.get('china_agent:expected_profit_delivery_model:v1')
   models=copy.deepcopy(old['economics']);models.setdefault('missing',{})
   if msk:
@@ -73,7 +73,7 @@ def main():
   for s in states:
    assessment=assess_campaign(s,raw_byid[s['id']],models,old['own'],changes,['2026-12-01','2026-12-02','2026-12-03'],stamp())
    memberids={n['nm_id']for n in s['nm_settings']};paid=sum(n.get('sum',0)for d in raw_byid[s['id']]['days']for app in d.get('apps',[])for n in app.get('nms',[])if n['nmId']in memberids)
-   incomplete=[nm for nm in memberids if not models['rows'].get(str(nm),{}).get('seller_price_cny')or (amounts[2126188][nm]+amounts[2373413][nm]>0 and not models['rows'].get(str(nm),{}).get('own_cogs_cny'))]
+   incomplete=[nm for nm in memberids if not models['rows'].get(str(nm),{}).get('seller_price_cny')or (nm in msk and amounts[2126188][nm]is None)or ((amounts[2126188][nm]or 0)+(amounts[2373413][nm]or 0)>0 and not models['rows'].get(str(nm),{}).get('own_cogs_cny'))]
    if incomplete:assessment.update(ready=False,status='unknown',reason='Exact current route/cost incomplete',incomplete_nm_ids=incomplete)
    e['campaigns'][str(s['id'])]=dict(balance=balances[s['id']],current_composition_spend_3d=round(paid,2),assessment=assessment)
   e.update(status='complete',states=states,prices=prices,economics=models,budgets=cash,stats=stats,observed_at=stamp());save()
