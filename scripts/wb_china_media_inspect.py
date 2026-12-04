@@ -7,6 +7,7 @@ import os
 import re
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from PIL import Image, ImageChops, ImageStat
@@ -134,6 +135,14 @@ def same_image(left, right):
     return sum(ImageStat.Stat(ImageChops.difference(left, right)).mean) / 3 <= 3
 
 
+def read_photo_signatures(client, urls):
+    def read(url):
+        return image_signature(client.call(url, limit=32 * 1024 * 1024, auth=False))
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        return list(executor.map(read, urls))
+
+
 def append_media(client, request, request_id, mark_write_pending):
     article = request.get("vendorCode")
     current = inspect_card(client, article, request.get("nmID"))
@@ -147,11 +156,8 @@ def append_media(client, request, request_id, mark_write_pending):
     if any(same_image(left, right) for i, left in enumerate(slides) for right in slides[i + 1:]):
         raise Stop("duplicate_uploaded_slides")
 
-    def read_signatures(urls):
-        return [image_signature(client.call(url, limit=32 * 1024 * 1024, auth=False)) for url in urls]
-
     old_urls = [photo_url(photo) for photo in current["photos"]]
-    old = read_signatures(old_urls)
+    old = read_photo_signatures(client, old_urls)
     original_positions = list(range(len(old)))
     slide_positions = [i for i, photo in enumerate(old) if any(same_image(slide, photo) for slide in slides)]
     if penultimate:
@@ -206,7 +212,7 @@ def append_media(client, request, request_id, mark_write_pending):
         actual = inspect_card(client, article, current["nmID"])
         if actual["video"] or len(actual["photos"]) != len(expected):
             continue
-        observed = read_signatures([photo_url(photo) for photo in actual["photos"]])
+        observed = read_photo_signatures(client, [photo_url(photo) for photo in actual["photos"]])
         if all(same_image(left, right) for left, right in zip(expected, observed)):
             prior = observed[:insertion] + observed[insertion + len(slides):]
             if not any(same_image(slide, photo) for slide in slides for photo in prior):
