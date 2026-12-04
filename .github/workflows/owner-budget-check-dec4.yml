@@ -26,3 +26,5 @@ jobs:
         run: python scripts/owner_budget_check_dec4.py
 
 # Read-only v2: preserve missing stock as unknown per article.
+
+# Read-only verification after response-shape and import corrections.
