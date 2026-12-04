@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_samanta_search:2026-12-04:v2'
+ROOT='china_agent:owner_samanta_search:2026-12-04:v3'
 CID=42497529
 SOURCE_CID=42404474
 NMS={2361542982:'366-SamantaBag-black',2361543285:'367-SamantaBag-coffee'}
@@ -36,7 +36,9 @@ def main():
   if path=='/api/advert/v1/bids/min':lastquote=time.monotonic()
   for attempt in range(1 if permit is not None else 3):
    try:r=requests.request(method,'https://'+host+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,55))
-   except requests.RequestException:raise ValueError('Transport unavailable; no write replay')from None
+   except requests.RequestException:
+    if permit is None and attempt<2:time.sleep(5);continue
+    raise ValueError('Transport unavailable; no write replay')from None
    if r.status_code==429 and permit is None and attempt<2:time.sleep(20);continue
    assert r.ok,path+' HTTP '+str(r.status_code);return r.json()if r.content else None
  def states(ids):
