@@ -176,7 +176,7 @@ def append_media(client, request, request_id, mark_write_pending):
     if inspect_card(client, article, current["nmID"]) != current:
         raise Stop("media_changed_before_write")
 
-    mark_write_pending()
+    mark_write_pending([hashlib.sha256(image.tobytes()).hexdigest() for image in original])
     response = json.loads(client.call(
         "https://content-api.wildberries.cn/content/v3/media/save", "POST",
         {"nmId": current["nmID"], "data": original_urls[:insertion] + staged_urls + original_urls[insertion:]},
