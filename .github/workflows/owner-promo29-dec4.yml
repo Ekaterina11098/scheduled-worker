@@ -1,0 +1,37 @@
+name: Owner confirmed promotion prices 4 December
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-promo29-dec4.yml']
+permissions:
+  contents: read
+concurrency:
+  group: china-confirmed-wb-price-writes
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Execute owner confirmed promotion prices 4 December'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Apply exact private owner scope and verify WB
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          OWNER_PROMO_ROOT: china_agent:owner_promo29:2026-12-04:v1
+          OWNER_PROMO_SHA256: 315226ca8c621793537f2e0bf6154cdc9378e0585f9f4bc6b4216d663108e44d
+          OWNER_PROMO_COUNT: '29'
+        run: |
+          test "$(git hash-object scripts/owner_promo_prices_bounded.py)" = b6b19bca858ca6abecbee54f7d228042914ecc06
+          python scripts/owner_promo_prices_bounded.py
