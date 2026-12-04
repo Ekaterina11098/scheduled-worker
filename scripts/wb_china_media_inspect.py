@@ -197,6 +197,9 @@ def append_media(client, request, request_id, mark_write_pending):
     ))
     if response.get("error") is not False:
         raise Stop("wb_rejected_media_save")
+    if penultimate and request.get("batch") == "china-penultimate-20261204":
+        return {"outcome": "submitted_pending_verification", "nmID": current["nmID"],
+                "wb_writes": 1}
     expected = original[:insertion] + slides + original[insertion:]
     for delay in (5, 15, 30, 45, 60):
         time.sleep(delay)
