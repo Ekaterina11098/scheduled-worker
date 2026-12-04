@@ -1,0 +1,62 @@
+name: Owner requested current stock cost GET
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-current-cogs-dec4.yml']
+permissions:
+  contents: read
+concurrency:
+  group: china-moysklad-isolated-current-cost
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read owner requested current stock cost December 4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Read exact private article using existing GET-only transport
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import sys,os,datetime,json,subprocess
+          sys.path.insert(0,'scripts')
+          assert subprocess.check_output(['git','hash-object','scripts/china_moysklad_read.py'],text=True).strip()=='1858de8ebe303b482946c7124a5e350b88437722'
+          from china_cloud_cost_control import Cache,stamp
+          from china_moysklad_read import read_stock,MoySkladReadError
+          root='china_agent:owner_530_live_cost:2026-12-04:v1'
+          c=Cache();request=c.get(root+':request')
+          assert request and request['mode']=='read_only' and request['actor_user_id']==5122667182
+          assert request['warehouse_role']=='msk' and request['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          assert datetime.datetime.now(datetime.timezone.utc)<datetime.datetime.fromisoformat(request['expires_at'])
+          if c.get(root+':result'):
+              print('Existing private read preserved; no repeat.')
+              raise SystemExit(0)
+          if not c.create(root+':lease',dict(started_at=stamp(),moysklad_writes=0,wb_calls=0,telegram_calls=0)):
+              raise ValueError('Existing read lease')
+          out=dict(status='reading',started_at=stamp(),run_id=os.environ['GITHUB_RUN_ID'],moysklad_writes=0,wb_calls=0,telegram_calls=0)
+          c.create(root+':result',out)
+          try:
+              result=read_stock([request['article']],warehouse_role=request['warehouse_role'])
+              assert result['warehouse_id']==request['warehouse_id']
+              assert result['cost_currency'] in ['CNY','RUB']
+              rows=result.get('rows',[])
+              assert all(r['article'].casefold()==request['article'].casefold() for r in rows)
+              valid=result.get('coverage_complete') is True and len(rows)==1 and rows[0]['price']>0
+              out.update(status='verified' if valid else 'partial',data=result,completed_at=stamp())
+          except Exception as exc:
+              out.update(status='failed',reason=str(exc) if isinstance(exc,(ValueError,MoySkladReadError)) else type(exc).__name__,completed_at=stamp())
+          c.put(root+':result',out)
+          print(json.dumps({k:out.get(k) for k in ['status','moysklad_writes','wb_calls','telegram_calls']}))
