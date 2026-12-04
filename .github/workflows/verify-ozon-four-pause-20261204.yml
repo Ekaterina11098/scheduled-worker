@@ -52,8 +52,7 @@ jobs:
           for folder in ('baseline-source','private-source'):
               env=dict(os.environ,PYTHONPATH=os.path.abspath(folder))
               result=subprocess.run([sys.executable,'-m','unittest','test_stock_ozon'],cwd=folder,env=env,capture_output=True,text=True)
-              issues=sorted(re.findall(r'^(?:FAIL|ERROR): (.+)
-,result.stderr,re.M))
+              issues=sorted(line for line in result.stderr.splitlines() if line.startswith(('FAIL:', 'ERROR:')))
               failures.append(issues)
               print(json.dumps(dict(source=folder,legacy_issues=issues)),flush=True)
           if failures[0]!=failures[1]:raise SystemExit('Ozon regression differs from baseline')
