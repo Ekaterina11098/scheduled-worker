@@ -21,16 +21,26 @@ def inspect_card(client, vendor_code, expected_nm_id=None):
     ):
         raise Stop("invalid_vendor_code")
 
-    matches = [
-        card for card in client.catalog(text_search=vendor_code)
-        if card.get("vendorCode") == vendor_code
-    ]
-    if not matches:
-        matches = [card for card in client.catalog() if card.get("vendorCode") == vendor_code]
-    if len(matches) != 1:
-        raise Stop("card_not_found" if not matches else "ambiguous_vendor_code")
+    def matching(rows):
+        return [
+            card for card in rows if card.get("vendorCode") == vendor_code
+            and (expected_nm_id is None or card.get("nmID") == expected_nm_id)
+        ]
 
+    search = str(expected_nm_id) if expected_nm_id is not None else vendor_code
+    matches = matching(client.catalog(text_search=search))
+    if not matches and search != vendor_code:
+        matches = matching(client.catalog(text_search=vendor_code))
+    if not matches:
+        matches = matching(client.catalog())
+    if not matches:
+        raise Stop("card_not_found_or_identity_mismatch")
     card = matches[0]
+    if any(
+        any(candidate.get(field) != card.get(field) for field in ("nmID", "photos", "video"))
+        for candidate in matches[1:]
+    ):
+        raise Stop("ambiguous_card_media")
     nm_id = card.get("nmID")
     if type(nm_id) is not int or nm_id <= 0:
         raise Stop("invalid_nm_id")
