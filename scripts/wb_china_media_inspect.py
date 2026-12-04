@@ -210,3 +210,63 @@ def append_media(client, request, request_id, mark_write_pending):
                 return {"outcome": "verified", "nmID": current["nmID"],
                         "photo_count": len(observed), "wb_writes": 1}
     raise Stop("wb_write_sent_readback_unverified")
+
+
+def remove_added_slide(client, request, mark_write_pending):
+    article = request.get("vendorCode")
+    current = inspect_card(client, article, request.get("nmID"))
+    if current["video"]:
+        raise Stop("video_present_needs_verified_preservation")
+    reference = request.get("referenceHashes")
+    if not isinstance(reference, list) or not 1 <= len(reference) <= 29 or any(
+        not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+        for value in reference
+    ):
+        raise Stop("invalid_reference_hashes")
+    files = load_bundle(client, request, "slide")
+    if len(files) != 1:
+        raise Stop("rollback_requires_one_slide")
+    approved_slide = image_signature(files[0], png_required=True)
+
+    def media_snapshot(card):
+        urls = [photo_url(photo) for photo in card["photos"]]
+        signatures = [
+            image_signature(client.call(url, limit=32 * 1024 * 1024, auth=False))
+            for url in urls
+        ]
+        hashes = [hashlib.sha256(image.tobytes()).hexdigest() for image in signatures]
+        positions = [i for i, image in enumerate(signatures) if same_image(image, approved_slide)]
+        return urls, hashes, positions
+
+    urls, hashes, positions = media_snapshot(current)
+    if not positions and hashes == reference:
+        return {"outcome": "original_order_verified", "nmID": current["nmID"],
+                "photo_count": len(hashes), "wb_writes": 0}
+    if request.get("operation") == "media_verify_removal":
+        raise Stop("removal_not_verified")
+    if len(positions) != 1 or positions[0] != len(urls) - 2:
+        raise Stop("target_slide_not_unique_at_penultimate")
+    index = positions[0]
+    if hashes[:index] + hashes[index + 1:] != reference:
+        raise Stop("remaining_photos_differ_from_checkpoint")
+    if inspect_card(client, article, current["nmID"]) != current:
+        raise Stop("media_changed_before_write")
+
+    mark_write_pending(reference)
+    response = json.loads(client.call(
+        "https://content-api.wildberries.cn/content/v3/media/save", "POST",
+        {"nmId": current["nmID"], "data": urls[:index] + urls[index + 1:]},
+        {"Authorization": os.environ["WB_TOKEN_3"]}, limit=128 * 1024, auth=False,
+    ))
+    if response.get("error") is not False:
+        raise Stop("wb_rejected_media_save")
+    for delay in (10, 25, 45, 70):
+        time.sleep(delay)
+        actual = inspect_card(client, article, current["nmID"])
+        if actual["video"] or len(actual["photos"]) != len(reference):
+            continue
+        _, observed, remaining_positions = media_snapshot(actual)
+        if observed == reference and not remaining_positions:
+            return {"outcome": "removed_verified", "nmID": current["nmID"],
+                    "photo_count": len(observed), "wb_writes": 1}
+    raise Stop("removal_submitted_readback_unverified")
