@@ -266,7 +266,7 @@ def run():
             pending_write = True
             client.put(key,{**request,'status':'running','write_state':'submission_pending','run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
-            if request.get('operation') not in ('media_inspect', 'media_append'):
+            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
             if not 0<=age.total_seconds()<3600:raise Stop('request_expired')
@@ -286,7 +286,22 @@ def run():
                     'video_field_present': card['video_field_present'],
                     'wb_writes': 0,
                 }
-            elif request.get('operation') == 'media_append':
+            elif request.get('operation') == 'media_catalog':
+                if request.get('cabinet') != 'china':
+                    raise Stop('cabinet_not_supported')
+                catalog = client.catalog()
+                if len({c.get('nmID') for c in catalog}) != len(catalog):
+                    raise Stop('duplicate_catalog_identity')
+                result = {
+                    **request, 'status': 'ready', 'finished_at': stamp(),
+                    'run_id': os.environ.get('GITHUB_RUN_ID'), 'wb_writes': 0,
+                    'cards': [
+                        {'vendorCode': c['vendorCode'], 'nmID': c['nmID'],
+                         'photo_count': len(c.get('photos') or []), 'has_video': bool(c.get('video'))}
+                        for c in catalog
+                    ],
+                }
+            elif request.get('operation') in ('media_append', 'media_penultimate'):
                 from wb_china_media_inspect import append_media
 
                 if request.get('cabinet') != 'china' or type(request.get('nmID')) is not int:
