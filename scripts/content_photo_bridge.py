@@ -275,13 +275,11 @@ def run():
     if bucket.get('public') is not False:raise Stop('private_bucket_required')
     rows=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>status':'eq.queued','select':'cache_key,payload','order':'updated_at.asc','limit':5})
     cards=None;processed=0
-    held_batches=set()
     for row in rows:
         key=row['cache_key'];request=row['payload'];ident=key.removeprefix(ROOT+'request:')
         if str(uuid.UUID(ident))!=ident:raise Stop('request_identity')
         batch=request.get('batch')
         tracked_batch=isinstance(batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',batch) and request.get('operation')=='media_penultimate'
-        if tracked_batch and batch in held_batches:continue
         if (client.get(key) or {}).get('status') != 'queued':continue
         if not client.claim(ident):continue
         pending_write = False
@@ -380,18 +378,12 @@ def run():
                 if isinstance(parent_key,str) and re.fullmatch(re.escape(ROOT)+r'request:[a-f0-9-]{36}',parent_key):
                     parent = client.get(parent_key) or {}
                     parent_batch = parent.get('batch')
-                    if (parent.get('status') == 'failed' and parent.get('safe_error') == 'wb_write_sent_readback_unverified'
+                    if (parent.get('status') == 'failed' and parent.get('wb_writes') is None and parent.get('referenceHashes') == request.get('referenceHashes')
                             and parent.get('vendorCode') == result['vendorCode'] and parent.get('nmID') == result['nmID']
                             and isinstance(parent_batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',parent_batch)):
-                        held = client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>batch':'eq.'+parent_batch,
-                                             'payload->>status':'eq.held','select':'cache_key,payload','limit':1000})
                         parent.pop('safe_error',None)
                         client.put(parent_key,{**parent,'status':'ready','outcome':'verified_later',
                                                'photo_count':result['photos'],'wb_writes':1,'verification_run_id':result['run_id']})
-                        for job in held:
-                            payload=job['payload']
-                            payload.pop('hold_reason',None)
-                            client.put(job['cache_key'],{**payload,'status':'queued'})
         except Exception as error:
             from content_photo_drive import DriveError
             from content_gallery_pipeline import GalleryError,NeedsSourceReview
@@ -405,18 +397,11 @@ def run():
                 client.put(ROOT+'request:'+str(uuid.uuid4()),{
                     **request, 'retry_of':key, 'status':'queued', 'created_at':stamp(),
                 })
-            if tracked_batch and pending_write:
-                held_batches.add(batch)
-                queued=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>batch':'eq.'+batch,
-                                     'payload->>status':'eq.queued','select':'cache_key,payload','limit':1000})
-                for job in queued:
-                    client.put(job['cache_key'],{**job['payload'],'status':'held',
-                               'hold_reason':'previous_write_unverified'})
-                if code == 'wb_write_sent_readback_unverified' and checkpoint.get('referenceHashes'):
-                    client.put(ROOT+'request:'+str(uuid.uuid4()),{
-                        **request, **checkpoint, 'operation':'media_verify_penultimate',
-                        'parentRequest':key, 'status':'queued', 'created_at':stamp(),
-                    })
+            if tracked_batch and pending_write and checkpoint.get('referenceHashes'):
+                client.put(ROOT+'request:'+str(uuid.uuid4()),{
+                    **request, **checkpoint, 'operation':'media_verify_penultimate',
+                    'parentRequest':key, 'status':'queued', 'created_at':stamp(),
+                })
     client.put(ROOT+'health',{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
     print('Private media queue finished; inspect private results')
 
