@@ -267,6 +267,19 @@ def export(client,request,ident,cards):
     client.finish_archive(ident)
     return {'status':'ready','request_id':ident,'observed_at':manifest['observed_at'],'ready_at':stamp(),'cabinet':'china','card_count':len(card_info),'photo_count':len(files),'archive_url':signed,'images':images,'url_expires_at':(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=URL_TTL)).isoformat(),'archive_bytes':len(raw),'archive_sha256':hashlib.sha256(raw).hexdigest(),'storage_path':path,'cards':[{'article':c['article'],'nmID':c['nmID'],'photos':len(c['photos']),'total_photos':c['total_photos']} for c in card_info],'wb_writes':0,'paid_calls':0,'run_id':os.environ.get('GITHUB_RUN_ID'),'request':request}
 
+def queue_media_readback(client, request, parent_key, reference, attempt=1):
+    if not 1 <= attempt <= 3:
+        raise Stop('invalid_readback_attempt')
+    base = {field:request[field] for field in ('cabinet','vendorCode','nmID','sha256','bundleId','bundleParts') if field in request}
+    delay = (65, 150, 300)[attempt-1]
+    client.put(ROOT+'request:'+str(uuid.uuid4()),{
+        **base, 'operation':'media_verify_penultimate', 'parentRequest':parent_key,
+        'referenceHashes':reference, 'verification_attempt':attempt,
+        'verify_after':(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=delay)).isoformat(),
+        'status':'queued','created_at':stamp(),
+    })
+
+
 def run():
     if os.environ.get('GITHUB_REPOSITORY')!='Ekaterina11098/scheduled-worker' or os.environ.get('GITHUB_REF')!='refs/heads/main':raise Stop('runner_identity')
     client=Client();policy=client.get(ROOT+'policy')
@@ -277,6 +290,10 @@ def run():
             'select':'cache_key,payload','order':'updated_at.asc','limit':5}
     removals='(media_remove_slide,media_verify_removal)'
     rows=client.cache({**queued,'payload->>operation':'in.'+removals})
+    checks_limit=min(2,5-len(rows))
+    if checks_limit:
+        rows.extend(client.cache({**queued,'payload->>operation':'eq.media_verify_penultimate',
+                                  'payload->>verify_after':'lte.'+stamp(),'limit':checks_limit}))
     if len(rows)<5:
         priority_keys={row['cache_key'] for row in rows}
         rows.extend(row for row in client.cache(queued) if row['cache_key'] not in priority_keys)
@@ -287,6 +304,7 @@ def run():
         if str(uuid.UUID(ident))!=ident:raise Stop('request_identity')
         batch=request.get('batch')
         tracked_batch=isinstance(batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',batch) and request.get('operation')=='media_penultimate'
+        if request.get('verify_after','') > stamp():continue
         if (client.get(key) or {}).get('status') != 'queued':continue
         if not client.claim(ident):continue
         pending_write = False
@@ -386,26 +404,39 @@ def run():
 
                 if request.get('cabinet') != 'china' or type(request.get('nmID')) is not int:
                     raise Stop('invalid_append_target')
+                if tracked_batch and request.get('batch')=='china-penultimate-20261204' and not re.search(r'bag-',request.get('vendorCode',''),re.I):
+                    raise Stop('bag_scope_required')
                 report = append_media(client, request, ident, mark_write_pending)
+                deferred = report.get('outcome')=='submitted_pending_verification'
+                if deferred:
+                    queue_media_readback(client,request,key,checkpoint['referenceHashes'])
                 result = {
-                    **request, **report, 'status': 'ready', 'finished_at': stamp(),
+                    **request, **checkpoint, **report, 'status': 'submitted' if deferred else 'ready', 'finished_at': stamp(),
                     'run_id': os.environ.get('GITHUB_RUN_ID'),
                 }
             else:
                 if cards is None:cards=client.catalog()
                 result=export(client,request,ident,cards)
             client.put(key,result);processed+=1
-            if request.get('operation') == 'media_verify_penultimate' and result.get('verified'):
+            if request.get('operation') == 'media_verify_penultimate':
                 parent_key = request.get('parentRequest')
                 if isinstance(parent_key,str) and re.fullmatch(re.escape(ROOT)+r'request:[a-f0-9-]{36}',parent_key):
                     parent = client.get(parent_key) or {}
                     parent_batch = parent.get('batch')
-                    if (parent.get('status') == 'failed' and parent.get('wb_writes') is None and parent.get('referenceHashes') == request.get('referenceHashes')
+                    if (parent.get('status') in ('failed','submitted','running')
+                            and parent.get('referenceHashes') == request.get('referenceHashes')
                             and parent.get('vendorCode') == result['vendorCode'] and parent.get('nmID') == result['nmID']
                             and isinstance(parent_batch,str) and re.fullmatch(r'china-penultimate-[a-z0-9-]{1,60}',parent_batch)):
-                        parent.pop('safe_error',None)
-                        client.put(parent_key,{**parent,'status':'ready','outcome':'verified_later',
-                                               'photo_count':result['photos'],'wb_writes':1,'verification_run_id':result['run_id']})
+                        if result.get('verified'):
+                            parent.pop('safe_error',None)
+                            client.put(parent_key,{**parent,'status':'ready','outcome':'verified_later',
+                                                   'photo_count':result['photos'],'wb_writes':1,'verification_run_id':result['run_id']})
+                        elif request.get('verification_attempt',3)<3:
+                            queue_media_readback(client,request,parent_key,request['referenceHashes'],
+                                                 request['verification_attempt']+1)
+                        else:
+                            client.put(parent_key,{**parent,'status':'failed','safe_error':'deferred_verification_mismatch',
+                                                   'verification_run_id':result['run_id']})
         except Exception as error:
             from content_photo_drive import DriveError
             from content_gallery_pipeline import GalleryError,NeedsSourceReview
@@ -425,10 +456,10 @@ def run():
                     'removalRequest':key, 'status':'queued', 'created_at':stamp(),
                 })
             if tracked_batch and pending_write and checkpoint.get('referenceHashes'):
-                client.put(ROOT+'request:'+str(uuid.uuid4()),{
-                    **request, **checkpoint, 'operation':'media_verify_penultimate',
-                    'parentRequest':key, 'status':'queued', 'created_at':stamp(),
-                })
+                queue_media_readback(client,request,key,checkpoint['referenceHashes'])
+            if request.get('operation')=='media_verify_penultimate' and request.get('verification_attempt',3)<3:
+                queue_media_readback(client,request,request['parentRequest'],request['referenceHashes'],
+                                     request['verification_attempt']+1)
     client.put(ROOT+'health',{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
     print('Private media queue finished; inspect private results')
 
