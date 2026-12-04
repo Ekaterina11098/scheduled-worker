@@ -7,12 +7,13 @@ from china_cloud_cost_control import Cache,stamp,WB,validate_identity
 from china_advertising_economic_review import model_rows
 from china_campaign_routes import guangzhou_models
 from china_budget_ready_model import assess_campaign
+from china_moysklad_read import read_stock
 ROOT='china_agent:owner_package:2026-12-04:v1'
 IDS=[40945478,41055480,41270309,41967612,42088552,42404474]
 def main():
  c=Cache();a=c.get(ROOT+':approval');assert a['execution_authorized']and a['owner_id']==5122667182
  assert (c.get(ROOT+':execution')or{}).get('status')=='verified'
- key=ROOT+':conditional_budget_review:v2'
+ key=ROOT+':conditional_budget_review:v3'
  if c.get(key):print('Existing review; no replay');return
  e=dict(status='collecting',created_at=stamp(),wb_writes=0,telegram_calls=0,campaigns={});assert c.create(key,e)
  def save():c.put(key,copy.deepcopy(e))
