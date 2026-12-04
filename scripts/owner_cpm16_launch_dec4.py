@@ -6,7 +6,7 @@ import requests
 from china_cloud_cost_control import Cache,stamp,WB,validate_identity,projection
 from china_moysklad_read import read_stock
 from china_advertising_economic_review import model_rows
-ROOT='china_agent:owner_cpm16_launch:2026-12-04:v1'
+ROOT='china_agent:owner_cpm16_launch:2026-12-04:v2'
 def main():
  c=Cache();a=c.get(ROOT+':approval')
  def authority():
@@ -16,7 +16,7 @@ def main():
  if c.get(ROOT+':execution'):print('Existing execution; reconcile receipts, never replay');return
  e=dict(status='preflight',created_at=stamp(),approval_key=ROOT+':approval',steps={},wb_writes=0,telegram_calls=0,price_writes=0,stock_writes=0,moysklad_writes=0)
  assert c.create(ROOT+':execution',e)
- def save():c.put(ROOT+':execution',copy.deepcopy(e))
+ def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  original=requests.sessions.Session.request;permit=None;lastquote=0
  def guard(session,method,url,*args,**kw):
   u=urlparse(url);m=method.upper();p=u.path
