@@ -7,7 +7,7 @@ import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
 from china_advertising_economic_review import model_rows
-ROOT='china_agent:owner_panamas_scarves_apply:2026-12-04:v1'
+ROOT='china_agent:owner_panamas_scarves_apply:2026-12-04:v2'
 SOURCE='china_agent:owner_panamas_scarves:2026-12-04:v1:collection'
 def canonical(x):return json.loads(json.dumps(x))
 def member(cp,nm):return next((r for r in cp['nm_settings']if r['nm_id']==nm),None)
@@ -24,7 +24,7 @@ def main():
  original=requests.sessions.Session.request;permit=None;leased=False
  def guard(session,method,url,*args,**kw):
   u=urlparse(url);m=method.upper();p=u.path
-  private=url.startswith(c.url.rsplit('/',1)[0]+'/')and p.endswith('/telegram_api_cache')and m in('GET','POST','PATCH')
+  private=url.startswith(c.url.rsplit('/',1)[0]+'/')and (p.endswith('/telegram_api_cache')and m in('GET','POST','PATCH')or m=='GET'and p.rsplit('/',1)[-1]in('business_agent_config','analytics_snapshots'))
   read=u.hostname=='api.moysklad.ru'and m=='GET'or u.hostname=='advert-api.wildberries.ru'and(m=='GET'and p in('/adv/v1/promotion/count','/api/advert/v2/adverts','/api/advert/v1/config')or m=='POST'and p=='/api/advert/v1/bids/min')or u.hostname=='discounts-prices-api.wildberries.ru'and m=='GET'and p in('/api/v2/list/goods/filter','/api/v2/history/tasks','/api/v2/history/goods/task')or u.hostname=='marketplace-api.wildberries.ru'and m=='POST'and p in('/api/v3/stocks/2126188','/api/v3/stocks/2373413')
   write=permit==(u.hostname,m,p,kw.get('json'),kw.get('params'))
   assert private or read or write,'Transport outside exact approved scope'
