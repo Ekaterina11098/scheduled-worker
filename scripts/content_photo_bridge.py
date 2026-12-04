@@ -102,7 +102,23 @@ class Client:
         data=body if isinstance(body,bytes) else json.dumps(body).encode() if body is not None else None
         if body is not None and not isinstance(body,bytes):headers['Content-Type']='application/json'
         req=urllib.request.Request(url,data=data,headers=headers,method=method)
-        retryable = method=='GET' or url=='https://content-api.wildberries.cn/content/v2/get/cards/list'
+        wb_read = url == 'https://content-api.wildberries.cn/content/v2/get/cards/list'
+        storage = url.startswith(self.base+'/storage/v1/object/')
+        storage_upsert = storage and method == 'POST' and headers.get('x-upsert') == 'true'
+        storage_sign = url.startswith(self.base+'/storage/v1/object/sign/') and method == 'POST'
+        retryable = method=='GET' or wb_read or storage_upsert or storage_sign
+        if wb_read:
+            transport_code = 'transport_error_wb_catalog'
+        elif storage and method == 'POST':
+            transport_code = 'transport_error_storage_post'
+        elif storage:
+            transport_code = 'transport_error_storage_read'
+        elif url.startswith(self.base+'/'):
+            transport_code = 'transport_error_private_queue'
+        elif method == 'GET':
+            transport_code = 'transport_error_media_read'
+        else:
+            transport_code = 'transport_error'
         for attempt in range(3):
             try:
                 with requests.request(method,url,data=data,headers=headers,timeout=(20,90),allow_redirects=False,stream=True) as response:
@@ -122,7 +138,7 @@ class Client:
                 raise Stop('http_'+str(error.code)) from None
             except (TimeoutError,urllib.error.URLError,http.client.IncompleteRead,ConnectionError,requests.exceptions.RequestException):
                 if retryable and attempt<2:time.sleep(2*(attempt+1));continue
-                raise Stop('transport_error') from None
+                raise Stop(transport_code) from None
     def cache(self,query,method='GET',body=None,prefer='return=representation'):
         raw=self.call(self.base+'/rest/v1/telegram_api_cache?'+urllib.parse.urlencode(query),method,body,{'Prefer':prefer})
         return json.loads(raw) if raw else []
@@ -139,11 +155,13 @@ class Client:
     def claim(self,ident):
         body={'cache_key':ROOT+'claim:'+ident,'payload':{'at':stamp(),'run_id':os.environ.get('GITHUB_RUN_ID')},'updated_at':stamp(),'expires_at':'2030-01-01T00:00:00Z'}
         return bool(self.cache({'on_conflict':'cache_key'},'POST',body,'resolution=ignore-duplicates,return=representation'))
-    def catalog(self):
+    def catalog(self, text_search=None):
+        filters={'withPhoto':-1}
+        if text_search is not None:filters['textSearch']=text_search
         cursor={'limit':100};cards=[];seen=set()
         for page in range(40):
             time.sleep(max(0,1-(time.monotonic()-self.last_wb)));self.last_wb=time.monotonic()
-            body={'settings':{'sort':{'ascending':True},'cursor':cursor,'filter':{'withPhoto':-1}}}
+            body={'settings':{'sort':{'ascending':True},'cursor':cursor,'filter':filters}}
             raw=self.call('https://content-api.wildberries.cn/content/v2/get/cards/list','POST',body,{'Authorization':os.environ['WB_TOKEN_3']},limit=8_000_000)
             data=json.loads(raw);data=data.get('data',data) if 'cards' not in data else data
             rows=data['cards']
