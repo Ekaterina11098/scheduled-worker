@@ -6,7 +6,7 @@ import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
 from china_advertising_economic_review import model_rows
-ROOT='china_agent:owner_scarf22_bid:2026-12-04:v1'
+ROOT='china_agent:owner_scarf22_bid:2026-12-04:v2'
 CID=40964981
 NM=1560345286
 def main():
