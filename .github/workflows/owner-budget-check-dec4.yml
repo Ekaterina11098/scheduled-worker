@@ -24,3 +24,5 @@ jobs:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
         run: python scripts/owner_budget_check_dec4.py
+
+# Read-only v2: preserve missing stock as unknown per article.
