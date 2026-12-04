@@ -1,0 +1,26 @@
+name: Owner all December4 highDRR read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-all-high-drr-dec5.yml']
+permissions: {contents: read}
+concurrency: {group: owner-all-high-drr-dec5, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read all December4 highDRR campaigns only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_all_high_drr_dec5_read.py
+      - name: Current state typed orders minima and economics read only
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_all_high_drr_dec5_read.py
