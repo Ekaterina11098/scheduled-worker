@@ -466,7 +466,8 @@ def run():
             if request.get('operation')=='media_verify_penultimate' and request.get('verification_attempt',3)<3:
                 queue_media_readback(client,request,request['parentRequest'],request['referenceHashes'],
                                      request['verification_attempt']+1)
-    client.put(ROOT+'health',{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
+    health_key=ROOT+('health' if lane=='submit' else 'verification_health')
+    client.put(health_key,{'at':stamp(),'processed':processed,'run_id':os.environ.get('GITHUB_RUN_ID')})
     print('Private media queue finished; inspect private results')
 
 if __name__=='__main__':
