@@ -3,7 +3,7 @@ import os,json,requests
 from datetime import datetime,timezone
 from urllib.parse import urlparse
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
-ROOT='china_agent:owner_conversion_types:2026-12-04:v1'
+ROOT='china_agent:owner_conversion_types:2026-12-04:v2'
 def main():
  c=Cache();scope=c.get(ROOT+':request')
  assert scope and scope.get('read_only')is True and datetime.now(timezone.utc)<datetime.fromisoformat(scope['expires_at'])
@@ -11,8 +11,8 @@ def main():
  validate_identity(c,WB())
  assert c.create(ROOT+':result',dict(status='reading',started_at=stamp(),wb_writes=0,telegram_calls=0))
  original=requests.sessions.Session.request
- def guard(s,m,url,*a,**kw):
-  u=urlparse(url);method=m.upper()
+ def guard(s,method,url,*a,**kw):
+  u=urlparse(url);method=method.upper()
   private=u.hostname==urlparse(c.url).hostname and method in('GET','POST') and u.path.startswith('/rest/v1/')
   wb=u.hostname=='advert-api.wildberries.ru' and method=='GET' and u.path=='/api/advert/v4/fullstats'
   assert private or wb,'Read-only conversion endpoint only'
