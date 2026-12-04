@@ -401,6 +401,10 @@ def run():
             code=str(error) if isinstance(error,(Stop,DriveError,GalleryError)) else type(error).__name__
             code=re.sub('[^a-zA-Z0-9_]','',code)[:100]
             client.put(key,{**request,'status':'failed','finished_at':stamp(),'safe_error':code,**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':None if pending_write else 0})
+            if tracked_batch and not pending_write and code.startswith('transport_error') and not request.get('retry_of'):
+                client.put(ROOT+'request:'+str(uuid.uuid4()),{
+                    **request, 'retry_of':key, 'status':'queued', 'created_at':stamp(),
+                })
             if tracked_batch and pending_write:
                 held_batches.add(batch)
                 queued=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>batch':'eq.'+batch,
