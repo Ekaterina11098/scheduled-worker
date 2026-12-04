@@ -1,8 +1,6 @@
 name: IP seven fur price cuts only Dec4
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-fur-prices7-20261204.yml'
+  workflow_dispatch:
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
