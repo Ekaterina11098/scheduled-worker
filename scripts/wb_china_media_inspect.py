@@ -134,8 +134,11 @@ def append_media(client, request, request_id, mark_write_pending):
     if any(same_image(left, right) for i, left in enumerate(slides) for right in slides[i + 1:]):
         raise Stop("duplicate_uploaded_slides")
 
-    def read_signatures(urls):
-        return [image_signature(client.call(url, limit=32 * 1024 * 1024, auth=False)) for url in urls]
+    def read_signatures(urls, cache_key=None):
+        return [image_signature(client.call(
+            url if cache_key is None else url + '?media_check=' + cache_key,
+            limit=32 * 1024 * 1024, auth=False,
+        )) for url in urls]
 
     old_urls = [photo_url(photo) for photo in current["photos"]]
     old = read_signatures(old_urls)
@@ -176,7 +179,7 @@ def append_media(client, request, request_id, mark_write_pending):
     if inspect_card(client, article, current["nmID"]) != current:
         raise Stop("media_changed_before_write")
 
-    mark_write_pending()
+    mark_write_pending([hashlib.sha256(image.tobytes()).hexdigest() for image in original])
     response = json.loads(client.call(
         "https://content-api.wildberries.cn/content/v3/media/save", "POST",
         {"nmId": current["nmID"], "data": original_urls[:insertion] + staged_urls + original_urls[insertion:]},
@@ -185,12 +188,12 @@ def append_media(client, request, request_id, mark_write_pending):
     if response.get("error") is not False:
         raise Stop("wb_rejected_media_save")
     expected = original[:insertion] + slides + original[insertion:]
-    for delay in (5, 15, 30, 45, 60):
+    for attempt, delay in enumerate((5, 15, 30, 45, 60)):
         time.sleep(delay)
         actual = inspect_card(client, article, current["nmID"])
         if actual["video"] or len(actual["photos"]) != len(expected):
             continue
-        observed = read_signatures([photo_url(photo) for photo in actual["photos"]])
+        observed = read_signatures([photo_url(photo) for photo in actual["photos"]], f"{request_id}-{attempt}")
         if all(same_image(left, right) for left, right in zip(expected, observed)):
             prior = observed[:insertion] + observed[insertion + len(slides):]
             if not any(same_image(slide, photo) for slide in slides for photo in prior):
