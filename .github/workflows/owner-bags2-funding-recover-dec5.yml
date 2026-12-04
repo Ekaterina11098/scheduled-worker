@@ -1,0 +1,25 @@
+name: Owner remaining bags2 archive recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-bags2-funding-recover-dec5.yml']
+permissions: {contents: read}
+concurrency: {group: owner-bags2-funding-recover-dec5, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Assess remaining bags2 with exact archive source'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_bags2_funding_recover_dec5.py
+      - name: Evaluate conditional funding from dated exact sources
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_bags2_funding_recover_dec5.py
