@@ -3,7 +3,7 @@ import os,json,requests
 from datetime import datetime,timezone
 from urllib.parse import urlparse
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp
-ROOT='china_agent:owner_conversion_types:2026-12-04:v2'
+ROOT='china_agent:owner_conversion_types:2026-12-04:v3'
 def main():
  c=Cache();scope=c.get(ROOT+':request')
  assert scope and scope.get('read_only')is True and datetime.now(timezone.utc)<datetime.fromisoformat(scope['expires_at'])
