@@ -1,0 +1,31 @@
+name: IP fur liquidation proposal read only Dec4
+on:
+  push:
+    paths: ['.github/workflows/ip-fur-liquidation-read-20261204.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: ip-fur-proposal-read-only
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 9d9c8558fbe7a8d844e4910a5800807e546d643b
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_fur_liquidation_read_20261204.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_fur_liquidation_read_20261204.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
