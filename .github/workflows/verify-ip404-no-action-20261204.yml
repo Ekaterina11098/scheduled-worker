@@ -1,0 +1,79 @@
+name: Verify IP404 distribution no-action fix
+on:
+  push:
+    paths: ['.github/workflows/verify-ip404-no-action-20261204.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: da29cb79decb60df0f48c7f364f55278e788e9b3
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python -m unittest test_stock_ip404_no_action test_stock_china_mgt_ledger test_stock_china_mgt_daily
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+450
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST'):raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  import auto_stock as a,stock_regular_service as service
+                  from stock_card_evidence import scoped_catalog
+                  from stock_batch_plan import build_full_plan
+                  from unittest.mock import patch
+                  from stock_operation_store import canonical,digest
+                  row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:stock-daily:2026-12-04:0700',)).fetchone()
+                  data=json.loads(row[0]);source=data['source'];art='404-neufbag-beige'
+                  cards=[scoped_catalog(v,art) for v in service.restored_cards(source)[:3]]
+                  stocks=[{k:v for k,v in row.items() if k==art} for row in source['fbs'][:3]]
+                  ms={art:source['moscow_raw'][art]}
+                  original_error=None
+                  try:a.before_quantities(art,cards,stocks)
+                  except ValueError as exc:original_error=str(exc)
+                  observed=max(c.evidence.get('observed_at',0) for c in cards)+5
+                  with patch('stock_card_evidence.time.time',return_value=observed):
+                      result=build_full_plan(g,a,ms,cards,stocks,source['sales'][:3])
+                  if result['blocked'] or result['articles'] or result['manual'] or result['total_operations'] or len(result.get('nonparticipating',[]))!=1:raise RuntimeError('IP404 no-action scope failed saved real-source verification')
+                  if stocks[1][art] is not None:raise RuntimeError('Unknown stock was coerced')
+                  result.update(original_error=original_error,source_scope='technical:stock-daily:2026-12-04:0700',source_fbs_unknown=True,business_writes=0)
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:ip404-no-action-verification:2026-12-04',canonical(result),'{}',digest({}),'owner-offline-verification',time.time()))
+                  print(json.dumps(result),flush=True)
+          PY
