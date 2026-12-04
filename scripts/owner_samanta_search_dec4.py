@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_samanta_search:2026-12-04:v1'
+ROOT='china_agent:owner_samanta_search:2026-12-04:v2'
 CID=42497529
 SOURCE_CID=42404474
 NMS={2361542982:'366-SamantaBag-black',2361543285:'367-SamantaBag-coffee'}
@@ -96,7 +96,23 @@ def main():
   cards={}
   for nm in NMS:
    raw=api('/content/v2/get/cards/list','POST',dict(settings=dict(cursor=dict(limit=100),filter=dict(textSearch=str(nm),withPhoto=-1))),host='content-api.wildberries.ru');found=[r for r in raw.get('cards',[])if r['nmID']==nm and r['vendorCode']==NMS[nm]]
-   assert len(found)==1,'Exact card dimensions missing';cards[nm]={k:found[0][k]for k in('nmID','vendorCode','dimensions')}
+   if len(found)!=1:
+    barcodes=[r['sku']for r in published['stocks']if chars[r['chrtId']]==nm]
+    for barcode in barcodes:
+     raw=api('/content/v2/get/cards/list','POST',dict(settings=dict(cursor=dict(limit=100),filter=dict(textSearch=barcode,withPhoto=-1))),host='content-api.wildberries.ru');found=[r for r in raw.get('cards',[])if r['nmID']==nm and r['vendorCode']==NMS[nm]]
+     if len(found)==1:break
+   if len(found)==1:cards[nm]={k:found[0][k]for k in('nmID','vendorCode','dimensions')}
+  if set(cards)!=set(NMS):
+   cursor={'limit':100}
+   for page in range(20):
+    raw=api('/content/v2/get/cards/list','POST',{'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}},host='content-api.wildberries.ru')
+    for r in raw.get('cards',[]):
+     if r['nmID']in NMS and r['vendorCode']==NMS[r['nmID']]:cards[r['nmID']]={k:r[k]for k in('nmID','vendorCode','dimensions')}
+    if set(cards)==set(NMS):break
+    cc=raw.get('cursor',{})
+    if cc.get('total',0)<100:break
+    cursor={'limit':100,'updatedAt':cc['updatedAt'],'nmID':cc['nmID']}
+  assert set(cards)==set(NMS),'Exact live card dimensions missing after alternate read'
   route=c.get('china_agent:campaign_economics_routes:v1')['campaigns']['41779660'];assert route['warehouse_id']==stock['warehouse_id']and route['published_warehouse_id']==2373413 and route['planned_buyout']==.4 and route['tariff_cny_per_kg']==43 and route['tariff_fixed_cny']==8
   models={}
   for nm,art in NMS.items():
