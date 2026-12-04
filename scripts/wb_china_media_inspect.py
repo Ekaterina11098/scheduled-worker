@@ -126,7 +126,10 @@ def append_media(client, request, request_id, mark_write_pending):
     current = inspect_card(client, article, request.get("nmID"))
     if current["video"]:
         raise Stop("video_present_needs_verified_preservation")
-    files = load_bundle(client, request, article)
+    penultimate = request.get("operation") == "media_penultimate"
+    files = load_bundle(client, request, "slide" if penultimate else article)
+    if penultimate and len(files) != 1:
+        raise Stop("penultimate_requires_one_slide")
     slides = [image_signature(raw, png_required=True) for raw in files]
     if any(same_image(left, right) for i, left in enumerate(slides) for right in slides[i + 1:]):
         raise Stop("duplicate_uploaded_slides")
@@ -136,35 +139,52 @@ def append_media(client, request, request_id, mark_write_pending):
 
     old_urls = [photo_url(photo) for photo in current["photos"]]
     old = read_signatures(old_urls)
-    if len(old) >= len(slides) and all(
-        same_image(left, right) for left, right in zip(old[-len(slides):], slides)
-    ) and not any(same_image(slide, earlier) for slide in slides for earlier in old[:-len(slides)]):
-        return {"outcome": "already_present", "nmID": current["nmID"], "photo_count": len(old), "wb_writes": 0}
-    if any(same_image(slide, photo) for slide in slides for photo in old):
-        raise Stop("existing_slide_outside_expected_sequence")
-    if len(slides) + len(old) > 30:
+    original_positions = list(range(len(old)))
+    slide_positions = [i for i, photo in enumerate(old) if any(same_image(slide, photo) for slide in slides)]
+    if penultimate:
+        if len(slide_positions) > 1:
+            raise Stop("multiple_existing_slide_matches")
+        if slide_positions:
+            original_positions.remove(slide_positions[0])
+        if not original_positions:
+            raise Stop("no_last_photo_for_insertion")
+        insertion = len(original_positions) - 1
+        if slide_positions == [insertion]:
+            return {"outcome": "already_present", "nmID": current["nmID"], "photo_count": len(old), "wb_writes": 0}
+    else:
+        insertion = len(old)
+        if slide_positions == list(range(len(old) - len(slides), len(old))) and all(
+            same_image(left, right) for left, right in zip(old[-len(slides):], slides)
+        ):
+            return {"outcome": "already_present", "nmID": current["nmID"], "photo_count": len(old), "wb_writes": 0}
+        if slide_positions:
+            raise Stop("existing_slide_outside_expected_sequence")
+    if len(slides) + len(original_positions) > 30:
         raise Stop("wb_photo_limit")
 
-    staged_urls = []
-    for index, raw in enumerate(files, 1):
-        path = f"content-photo-bridge/v1/media-inbox/{request_id}/{index:02}.png"
-        client.storage_upload(path, raw, "image/png")
-        url = client.signed_url(path)
-        if client.call(url, auth=False) != raw:
-            raise Stop("staged_media_mismatch")
-        staged_urls.append(url)
+    staged_urls = [old_urls[slide_positions[0]]] if penultimate and slide_positions else []
+    if not staged_urls:
+        for index, raw in enumerate(files, 1):
+            path = f"content-photo-bridge/v1/media-inbox/{request_id}/{index:02}.png"
+            client.storage_upload(path, raw, "image/png")
+            url = client.signed_url(path)
+            if client.call(url, auth=False) != raw:
+                raise Stop("staged_media_mismatch")
+            staged_urls.append(url)
+    original_urls = [old_urls[i] for i in original_positions]
+    original = [old[i] for i in original_positions]
     if inspect_card(client, article, current["nmID"]) != current:
         raise Stop("media_changed_before_write")
 
     mark_write_pending()
     response = json.loads(client.call(
         "https://content-api.wildberries.cn/content/v3/media/save", "POST",
-        {"nmId": current["nmID"], "data": old_urls + staged_urls},
+        {"nmId": current["nmID"], "data": original_urls[:insertion] + staged_urls + original_urls[insertion:]},
         {"Authorization": os.environ["WB_TOKEN_3"]}, limit=128 * 1024, auth=False,
     ))
     if response.get("error") is not False:
         raise Stop("wb_rejected_media_save")
-    expected = old + slides
+    expected = original[:insertion] + slides + original[insertion:]
     for delay in (5, 15, 30, 45, 60):
         time.sleep(delay)
         actual = inspect_card(client, article, current["nmID"])
@@ -172,7 +192,7 @@ def append_media(client, request, request_id, mark_write_pending):
             continue
         observed = read_signatures([photo_url(photo) for photo in actual["photos"]])
         if all(same_image(left, right) for left, right in zip(expected, observed)):
-            prior = observed[:len(old)]
+            prior = observed[:insertion] + observed[insertion + len(slides):]
             if not any(same_image(slide, photo) for slide in slides for photo in prior):
                 return {"outcome": "verified", "nmID": current["nmID"],
                         "photo_count": len(observed), "wb_writes": 1}
