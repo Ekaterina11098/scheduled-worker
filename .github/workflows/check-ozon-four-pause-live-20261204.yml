@@ -1,0 +1,76 @@
+name: Check live four Ozon zero-only pause
+on:
+  push:
+    paths: ['.github/workflows/check-ozon-four-pause-live-20261204.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: stock_deploy_support.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 54d706d13386ca52b83779cab921b7fc66ae335d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g,stock_deploy_support as support
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          g.RUN_DEADLINE=time.monotonic()+450
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if method not in ('GET','POST'):raise RuntimeError('Read only audit')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with cloud_writer(support.runtime_db()):
+              with support.runtime_db() as db:
+                  shared=SharedRequests(Store(db,postgres=True),budget=g.check_run_budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
+                  import requests,uuid,os
+                  from stock_ozon_execution import validate_gateway,readback_group
+                  from stock_ozon_scope import load_scope
+                  from stock_operation_store import canonical,digest
+                  validate_gateway()
+                  row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:owner-ozon-four-zero:2026-12-04',)).fetchone()
+                  root=json.loads(row[0]);locations=root['locations'];config=load_scope()
+                  values=readback_group(g,list(locations.values()))
+                  final={art:values[loc['sku']] for art,loc in locations.items()}
+                  if any(v!=0 for v in final.values()):raise RuntimeError('Ozon zeros changed')
+                  denied={}
+                  for art,loc in locations.items():
+                      if config['replenishment_paused'][loc['offer_id'].lower()].get('max_fbs')!=0:raise RuntimeError('Owner pause missing')
+                      response=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-write',
+                          headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},
+                          json={'stocks':[{'offer_id':loc['offer_id'],'warehouse_id':loc['warehouse'],'stock':1}],'journal_claims':[{'run':'cloud:'+str(uuid.uuid4()),'seq':0}]},timeout=(5,30))
+                      if response.status_code!=403 or response.json().get('error')!='owner_zero_only':raise RuntimeError('Backend must reject before any journal or upstream write')
+                      denied[loc['offer_id']]=True
+                  result=dict(complete=True,observed_at=time.time(),final=final,backend_positive_denied=denied,scope_digest=digest(config),business_writes=0,ip_stock_writes=0)
+                  with db.transaction():
+                      db.execute('INSERT INTO stock_runs VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',('technical:ozon-four-pause-live-proof:2026-12-04',canonical(result),'{}',digest({}),'owner-verification',time.time()))
+                  print(json.dumps(result),flush=True)
+          PY
