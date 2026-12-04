@@ -273,7 +273,13 @@ def run():
     if not policy or policy.get('enabled') is not True:print('Photo export disabled');return
     bucket=json.loads(client.call(client.base+'/storage/v1/bucket/'+BUCKET,limit=10000))
     if bucket.get('public') is not False:raise Stop('private_bucket_required')
-    rows=client.cache({'cache_key':'like.'+ROOT+'request:*','payload->>status':'eq.queued','select':'cache_key,payload','order':'updated_at.asc','limit':5})
+    queued={'cache_key':'like.'+ROOT+'request:*','payload->>status':'eq.queued',
+            'select':'cache_key,payload','order':'updated_at.asc','limit':5}
+    removals='(media_remove_slide,media_verify_removal)'
+    rows=client.cache({**queued,'payload->>operation':'in.'+removals})
+    if len(rows)<5:
+        rows+=client.cache({**queued,'or':'(payload->>operation.is.null,payload->>operation.not.in.'+removals+')',
+                            'limit':5-len(rows)})
     cards=None;processed=0
     for row in rows:
         key=row['cache_key'];request=row['payload'];ident=key.removeprefix(ROOT+'request:')
@@ -290,7 +296,7 @@ def run():
             pending_write = True
             client.put(key,{**request,'status':'running','write_state':'submission_pending',**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
-            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate', 'media_verify_penultimate'):
+            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate', 'media_verify_penultimate', 'media_remove_slide', 'media_verify_removal'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
             max_age=86400 if tracked_batch else 3600
@@ -359,6 +365,21 @@ def run():
                     'verified':not card['video'] and positions==[count-1] and observed==reference,
                     'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':0,
                 }
+            elif request.get('operation') in ('media_remove_slide','media_verify_removal'):
+                from wb_china_media_inspect import remove_added_slide
+
+                parent_key=request.get('insertionRequest')
+                if (request.get('cabinet')!='china' or type(request.get('nmID')) is not int
+                        or not isinstance(parent_key,str) or not re.fullmatch(re.escape(ROOT)+r'request:[a-f0-9-]{36}',parent_key)):
+                    raise Stop('invalid_removal_target')
+                parent=client.get(parent_key) or {}
+                if (parent.get('operation')!='media_penultimate' or parent.get('status')!='ready'
+                        or parent.get('wb_writes')!=1
+                        or any(parent.get(field)!=request.get(field) for field in ('vendorCode','nmID','bundleId','sha256','bundleParts'))):
+                    raise Stop('verified_insert_required_for_removal')
+                report=remove_added_slide(client,request,mark_write_pending)
+                result={**request,**report,'status':'ready','finished_at':stamp(),
+                        'run_id':os.environ.get('GITHUB_RUN_ID')}
             elif request.get('operation') in ('media_append', 'media_penultimate'):
                 from wb_china_media_inspect import append_media
 
@@ -396,6 +417,11 @@ def run():
             if tracked_batch and not pending_write and code.startswith('transport_error') and not request.get('retry_of'):
                 client.put(ROOT+'request:'+str(uuid.uuid4()),{
                     **request, 'retry_of':key, 'status':'queued', 'created_at':stamp(),
+                })
+            if request.get('operation') == 'media_remove_slide' and pending_write and checkpoint.get('referenceHashes'):
+                client.put(ROOT+'request:'+str(uuid.uuid4()),{
+                    **request, **checkpoint, 'operation':'media_verify_removal',
+                    'removalRequest':key, 'status':'queued', 'created_at':stamp(),
                 })
             if tracked_batch and pending_write and checkpoint.get('referenceHashes'):
                 client.put(ROOT+'request:'+str(uuid.uuid4()),{
