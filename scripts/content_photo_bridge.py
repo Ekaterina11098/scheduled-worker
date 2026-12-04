@@ -352,7 +352,7 @@ def run():
                     ],
                 }
             elif request.get('operation') == 'media_verify_penultimate':
-                from wb_china_media_inspect import image_signature, inspect_card, load_bundle, same_image
+                from wb_china_media_inspect import image_signature, inspect_card, load_bundle, read_photo_signatures, same_image
 
                 if request.get('cabinet') != 'china' or type(request.get('nmID')) is not int:
                     raise Stop('invalid_verification_target')
@@ -368,9 +368,8 @@ def run():
                     raise Stop('penultimate_requires_one_slide')
                 slide = image_signature(files[0], png_required=True)
                 observed=[];positions=[]
-                for index,photo in enumerate(card['photos'],1):
-                    raw=client.call(photo_url(photo),limit=32*1024*1024,auth=False)
-                    image=image_signature(raw)
+                images=read_photo_signatures(client,[photo_url(photo) for photo in card['photos']])
+                for index,image in enumerate(images,1):
                     if same_image(slide,image):
                         positions.append(index)
                     else:
