@@ -1,0 +1,99 @@
+name: China approved deadstock search launch
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/china-deadstock27-search-dec5.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-deadstock27-search-dec5
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          PYTHONPATH: scripts
+        run: |
+          python -u - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          root='china_agent:owner_deadstock29_search:2026-12-05:v3'
+          c=Cache(); a=c.get(root+':approval')
+          assert a and a['owner_id']==5122667182 and a['bid']==28 and a['budget']==100 and a['auto_topup'] is False
+          ids=a['ids']; assert len(ids)==len(set(ids))==27
+          e={'status':'preflight','steps':{},'run_id':os.environ['GITHUB_RUN_ID']}
+          assert c.create(root+':execution',e)
+          def save(): c.put(root+':execution',e)
+          def api(path,method='GET',body=None,params=None):
+              time.sleep(1.4)
+              r=requests.request(method,'https://advert-api.wildberries.ru'+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,55),allow_redirects=False)
+              assert r.ok, f'{path} HTTP {r.status_code}: {r.text[:250]}'
+              return r.json() if r.content else None
+          def write(label,path,method='POST',body=None,params=None):
+              assert c.get(root+':approval')==a and label not in e['steps']
+              e['steps'][label]='submitting'; save()
+              value=api(path,method,body,params)
+              e['steps'][label]='accepted'; save()
+              return value
+          def states(ids):
+              out=[]
+              for i in range(0,len(ids),50):
+                  out.extend(api('/api/advert/v2/adverts',params={'ids':','.join(map(str,ids[i:i+50]))})['adverts'])
+              return out
+          def wait(check):
+              for i in range(10):
+                  try:return check()
+                  except AssertionError:
+                      if i==9:raise
+                      time.sleep(4)
+          try:
+              validate_identity(c,WB())
+              cfg=api('/api/advert/v1/config')
+              assert cfg['currency']=='CNY' and cfg['minTopUp']<=10000 and 28%cfg['cpcStep']==0
+              wallet=api('/adv/v1/balance'); assert wallet['currency']=='CNY'
+              source=0 if wallet.get('balance',0)>=100 else 1 if wallet.get('net',0)>=100 else None
+              assert source is not None,'Insufficient advertising wallet'
+              listing=api('/adv/v1/promotion/count')
+              existing=sorted({n['advertId'] for g in listing['adverts'] for n in g['advert_list']})
+              assert not any(x['settings']['name']==a['name'] for x in states(existing)), 'Campaign name already exists'
+              result=write('create','/adv/v2/seacat/save-ad',body={'name':a['name'],'nms':ids,'bid_type':'manual','payment_type':'cpc','placement_types':['search']})
+              cid=result if type(result) is int else result['advertId']
+              assert type(cid) is int and cid>0 and cid not in existing
+              e['campaign_id']=cid; save()
+              def check(status,bids=False):
+                  rows=states([cid]); assert len(rows)==1
+                  cp=rows[0]; settings=cp['settings']
+                  assert cp['id']==cid and cp['status']==status and cp['currency']=='CNY' and cp['bid_type']=='manual'
+                  assert settings['name']==a['name'] and settings['payment_type']=='cpc' and settings['placements']=={'search':True,'recommendations':False}
+                  assert sorted(n['nm_id'] for n in cp['nm_settings'])==ids
+                  if bids: assert all(n['bids_kopecks']['search']==28 and n['bids_kopecks'].get('recommendations',0)==0 for n in cp['nm_settings'])
+                  return cp
+              e['draft']=wait(lambda:check(4));e['steps']['create']='verified';save()
+              quote=api('/api/advert/v1/bids/min','POST',{'advert_id':cid,'nm_ids':ids,'payment_type':'cpc','placement_types':['search']})
+              mins={x['nm_id']:next(b['value'] for b in x['bids'] if b['currency']=='CNY' and b['type']=='search') for x in quote['bids']}
+              e['minimums']=mins;save()
+              assert set(mins)==set(ids) and all(0<v<=28 for v in mins.values()),'WB minimum incompatible with approved CPC'
+              write('bids','/api/advert/v1/bids','PATCH',{'bids':[{'advert_id':cid,'nm_bids':[{'nm_id':n,'bid_kopecks':28,'placement':'search'} for n in ids]}]})
+              wait(lambda:check(4,True));e['steps']['bids']='verified';save()
+              def budget(expected):
+                  rows=api('/api/advert/v2/budget','POST',{'advertIds':[cid]})['adverts']
+                  assert len(rows)==1 and rows[0]['advertId']==cid and rows[0]['total']==expected
+                  return rows[0]['total']
+              budget(0)
+              write('deposit','/adv/v1/budget/deposit',body={'sum':100,'type':source},params={'id':cid})
+              e['funded']=wait(lambda:budget(100));e['steps']['deposit']='verified';save()
+              write('start','/adv/v0/start','GET',params={'id':cid})
+              e['after']=wait(lambda:check(9,True));e['steps']['start']='verified'
+              e.update(status='verified',verified_at=stamp(),auto_topup=False);save()
+          except Exception as exc:
+              e.update(status='attention',reason=str(exc)[:180] or type(exc).__name__);save();raise
+          PY
