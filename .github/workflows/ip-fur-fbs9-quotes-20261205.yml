@@ -1,0 +1,31 @@
+name: IP nine FBS fur economics quotes Dec5
+on:
+  push:
+    paths:
+      - '.github/workflows/ip-fur-fbs9-quotes-20261205.yml'
+permissions: {contents: read}
+concurrency:
+  group: ip-fur-fbs9-read-only
+  cancel-in-progress: false
+jobs:
+  quotes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a4f71abeee93b43bae38e7b14560d694d1c8cb62
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_fur_fbs9_quotes_20261205.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_fur_fbs9_quotes_20261205.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
