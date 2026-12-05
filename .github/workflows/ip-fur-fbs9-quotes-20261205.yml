@@ -1,8 +1,6 @@
 name: IP nine FBS fur economics quotes Dec5
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-fur-fbs9-quotes-20261205.yml'
+  workflow_dispatch:
 permissions: {contents: read}
 concurrency:
   group: ip-fur-fbs9-read-only
