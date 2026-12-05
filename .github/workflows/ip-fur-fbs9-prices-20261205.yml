@@ -1,8 +1,6 @@
 name: IP nine approved fur prices API only Dec5
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-fur-fbs9-prices-20261205.yml'
+  workflow_dispatch:
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
