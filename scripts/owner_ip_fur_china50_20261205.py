@@ -11,8 +11,15 @@ def main():
  claim=json.loads(base64.urlsafe_b64decode(wb.token.split('.')[1]+'==='))
  assert int(claim['s'])&(1<<3),'Price write scope missing'
  def call(path,method='GET',body=None):
-  time.sleep(2)
-  r=requests.request(method,'https://'+HOST+path,headers={'Authorization':wb.token},json=body,timeout=45)
+  for attempt in range(4):
+   time.sleep(7)
+   r=requests.request(method,'https://'+HOST+path,headers={'Authorization':wb.token},json=body,timeout=45)
+   if r.status_code!=429 or method!='GET':break
+   raw=r.headers.get('Retry-After') or r.headers.get('X-Ratelimit-Retry') or r.headers.get('X-Ratelimit-Reset') or '60'
+   try:delay=float(raw)
+   except ValueError:delay=60
+   if delay>time.time()-86400:delay=max(0,delay-time.time())
+   time.sleep(min(180,max(10,delay)+3))
   if not r.ok:raise RuntimeError('Price API HTTP '+str(r.status_code))
   j=r.json();assert not j.get('error'),'WB rejected';return j.get('data',j)
  def prices():
