@@ -5,6 +5,7 @@ from china_codex_cloud import DB as RawDB,stamp
 from urllib.error import HTTPError,URLError
 from ooo_daily_review import review
 from ooo_composition_review import context as composition_context
+from ooo_report_executor import Executor,validate
 MSK=datetime.timezone(datetime.timedelta(hours=3))
 class ReadRetryDB:
  def __init__(self,db):self.db=db
@@ -26,6 +27,20 @@ def execute(code,path):
 def canonical(v):return json.dumps(v,sort_keys=True,separators=(',',':'))
 
 class ReportNotReady(RuntimeError):pass
+def preflight_proposal_plan(z,a):
+ """Use the executor's pure preparation before rendering/binding a new report."""
+ manifest={'cabinet':'token_1','currency':'KGS','actions':[{k:v for k,v in x.items()if k!='article'}for x in z['actions']],'topups':z['funding'],'other_changes':[]}
+ if not manifest['actions']and not manifest['topups']:return
+ validate(manifest)
+ ids={x['cid']for x in manifest['actions']}|{x['cid']for x in manifest['topups']}
+ before={str(cid):a['configurations'][str(cid)]for cid in ids}
+ Executor(db=object(),token='unused-pure-preflight',request=lambda *args,**kwargs:None).prepare(manifest,before)
+
+def pause_rendering(renderer):
+ """Show campaign pauses explicitly; no invented SKU or hidden action."""
+ renderer=renderer.replace("for x in z['actions']:\n key=","for x in z['actions']:\n if x['kind']=='pause_campaign':continue\n key=",1)
+ renderer=renderer.replace("  label=v['article']","  if v['kind']=='pause_campaign':rows.append('Приостановить РК.');continue\n  label=v['article']",1)
+ return renderer
 REQUIRED_CAMPAIGNS={39605581,39605579,40385586,41515989,41516310,41516903,41517233,41517533,39605582}
 def require_complete_statistics(rows,days,configurations=None):
  by_id={r['advertId']:r for r in rows}
@@ -96,6 +111,7 @@ def worker(slot,day=None,verify=False,prepare_only=False):
   for cid in a['configurations']:a['campaigns'].setdefault(cid,{p:{}for p in ['day','three','fourteen','today']})
   a['composition_context']=composition_context(db,a['configurations'],evidence['sources']['configurations']['observed_at'],evidence,day,persist=not verify)
   z=review(a,evidence,day)
+  preflight_proposal_plan(z,a)
   quality=None
   if slot=='morning':quality=require_complete_statistics(evidence['sources']['advertising14']['data'],[(date-datetime.timedelta(days=i)).isoformat()for i in (3,2,1)],a['configurations'])
   (R/'work/ooo_morning12_analysis.json').write_text(json.dumps(a),encoding='utf-8');(R/'work/ooo_morning12_review.json').write_text(json.dumps(z),encoding='utf-8')
@@ -107,7 +123,8 @@ def worker(slot,day=None,verify=False,prepare_only=False):
    renderer=renderer.replace('cid in [41516903,41517233]','str(cid) in z["internal_analysis"]["missing_required_day"]')
    renderer=renderer.replace("if c['id']==39605581:","if any(f['cid']==c['id'] for f in z['funding']):")
    renderer=renderer.replace('budget_reserve_amount=1200','budget_reserve_amount=next(f["amount_kgs"] for f in z["funding"]if f["cid"]==c["id"])')
-   renderer=renderer.replace("==0\n# No China", "==len(z['actions'])\n# No China")
+   renderer=pause_rendering(renderer)
+   renderer=renderer.replace("==0\n# No China", "+sum(v['kind']=='pause_campaign'for v in z['actions'])==len(z['actions'])\n# No China")
    renderer=renderer.replace("'action_count':0","'action_count':len(z['actions'])")
    renderer=renderer.replace("'Исключить из РК.'if v['kind']=='exclude_sku'else('Рекомендации'if v['placement']=='recommendations'else'Поиск')+': снизить 3,60 → 3,25 KGS.'","'Исключить из РК.'if v['kind']=='exclude_sku'else('Рекомендации'if v['placement']=='recommendations'else'Поиск')+': снизить '+format(v['from_minor']/100,'.2f').replace('.',',')+' → '+format(v['to_minor']/100,'.2f').replace('.',',')+' KGS.'")
    missing=z['internal_analysis']['missing_required_day'];renderer=renderer.replace('Нет полной строки WB у РК 41516903 и 41517233','Пропуски WB: '+(', '.join(missing)if missing else 'нет'))
@@ -239,5 +256,3 @@ def run():
    failures.append(slot)
  if failures:raise RuntimeError('Report slots pending: '+','.join(failures))
 if __name__=='__main__':run()
-
-

@@ -66,6 +66,26 @@ def minimum_bid_exclusions(a,e,day):
    if ready:result.append({'kind':'exclude_sku','cid':m['cid'],'nm':r['nm'],'article':r['article']})
  return result,checks
 
+def executable_campaign_actions(actions,configurations):
+ """Propose an explicit pause instead of removing the last campaign member.
+
+ Already paused campaigns need no status action. Members are retained.
+ This normalizes proposals only and never performs a WB write.
+ """
+ result=list(actions);checks=[]
+ for cid in sorted({x['cid']for x in actions}):
+  cfg=configurations.get(str(cid))
+  if cfg is None:raise ValueError('Action campaign configuration missing')
+  members={x['nm_id']for x in cfg.get('nm_settings',[])}
+  cuts={x['nm']for x in actions if x['cid']==cid and x['kind']=='exclude_sku'}
+  adds={x['nm']for x in actions if x['cid']==cid and x['kind']=='add_sku'}
+  if members and not(members-cuts|adds):
+   result=[x for x in result if x['cid']!=cid]
+   if cfg['status']==9:result.append({'kind':'pause_campaign','cid':cid})
+   elif cfg['status']!=11:raise ValueError('Unsupported whole-campaign proposal status')
+   checks.append({'cid':cid,'retained_members':sorted(members),'replaced_exclusions':sorted(cuts),'proposal':'pause_campaign'if cfg['status']==9 else'already_paused_noop','requires_separate_approval':cfg['status']==9,'wb_writes':0})
+ return result,checks
+
 def evaluate_funding(cid,cfg,campaign,balance,rows,missing_days):
  """Evaluate active AND paused campaigns; return proposals, never resume permissions."""
  members=[r for r in rows if any(m['cid']==int(cid)for m in r['members'])]
@@ -119,7 +139,11 @@ def review(a,e,day):
  exclusions,minimum_checks=minimum_bid_exclusions(a,e,day)
  actions.extend(exclusions)
  actions=list({(v['cid'],v.get('nm'),v['kind'],v.get('placement')):v for v in actions}.values())
+ actions,campaign_action_checks=executable_campaign_actions(actions,a['configurations'])
+ no_funding={x['cid']for x in campaign_action_checks}
  for cid,cfg in a['configurations'].items():
+  if int(cid)in no_funding:
+   funding_checks.append({'cid':int(cid),'decision':'whole_campaign_paused_or_proposed_pause_no_funding','resume_authorized':False,'campaign_action_check':next(x for x in campaign_action_checks if x['cid']==int(cid))});continue
   check=funding_assessment(evaluate_funding,cid,cfg,a['campaigns'].get(cid,{}),a['budgets'].get(cid),a['rows'],missing.get(cid,[]),e,day,a.get('composition_context',{}).get(str(cid),{}))
   funding_checks.append(check)
   if check['decision']=='propose_topup':funding.append({'cid':int(cid),'amount_kgs':check['amount_kgs']})
@@ -128,4 +152,3 @@ def review(a,e,day):
  for check in minimum_checks:
   next(r for r in checks if r['nm']==check['nm']).setdefault('minimum_bid_review',[]).append(check)
  return {'status':'reviewed_proposals_only','actions':actions,'funding':funding,'budgets':a['budgets'],'internal_analysis':{'catalogue':351,'sku_checks':checks,'funding_checks':funding_checks,'missing_required_day':missing,'sources_at':a['sources_at'],'historical_coverage':e.get('advertising_coverage'),'rules':'No zero fill. DRR native campaign first; no averages. No automatic pause/exclusion from no orders. Bid reductions only unambiguous serving placement above cached minimum. No raise/add without robust placement evidence. Active and paused campaigns both evaluated with recorded reasons; paused proposals require recent delivery and composition economics review, never authorize resume. Funding only actual one-day cash shortfall with native day/3d DRR<=5 and positive dated RUB-before-ad stock scenario; minimum1200 not authorization. No actual profit or FX conversion claimed. Recent minimum-bid changes never reissued.','economics':'RUB scenario before advertising only, mature cohort date explicit, no confirmed KGS/RUB FX or actual profit claim. Associated orders not proof of direct SKU efficacy.','wb_writes':0,'model_calls':0}}
-
