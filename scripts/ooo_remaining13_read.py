@@ -28,7 +28,7 @@ def cohorts(orders,sales,ids):
  return out
 def main():
  db=DB();a=db.get(ROOT+':request')or{};old=db.get(ROOT+':summary')or{}
- if old.get('status')=='complete':print('Complete dated read retained; no repeats');return
+ if old.get('status')=='complete'and all((db.get(ROOT+':'+n)or{}).get('status')=='complete'for n in('decision_configuration','decision_budget','decision_funnel')):print('Complete dated read retained; no repeats');return
  if a.get('status')!='approved_read_only'or a.get('cabinet')!='token_1'or len(a.get('nm_ids',[]))!=13 or a.get('telegram_allowed')is not False:raise Stop('Exact read-only authorization required')
  verified=db.get(a['source_execution_key'])or{}
  if verified.get('status')!='verified':raise Stop('Actual post-exclusion readback missing')
@@ -36,9 +36,14 @@ def main():
  if {x['nm_id']for x in cfg['nm_settings']}!=ids or cfg['status']!=11:raise Stop('Verified13-SKU baseline differs')
  wb=os.environ['WB_TOKEN_1'];ex=Executor(db=db,token=wb);ex.identity();deadline=time.time()+130*60
  allowed={('GET','statistics-api.wildberries.ru','/api/v1/supplier/orders'),('GET','statistics-api.wildberries.ru','/api/v1/supplier/sales'),('GET','advert-api.wildberries.ru','/adv/v1/promotion/count'),('GET','advert-api.wildberries.ru','/adv/v3/fullstats'),('POST','advert-api.wildberries.ru','/api/advert/v2/budget'),('GET','discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter'),('GET','common-api.wildberries.ru','/api/v1/tariffs/commission')}
+ allowed.add(('GET','advert-api.wildberries.ru','/api/advert/v2/adverts'))
+ allowed.add(('POST','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products'))
  def read(method,host,path,params=None,body=None):
   if(method,host,path)not in allowed:raise Stop('Read outside endpoint allowlist')
-  if method=='POST'and body!={'advertIds':[a['cid']]}:raise Stop('Only exact budget READ is allowed')
+  if method=='POST':
+   budget_read=path=='/api/advert/v2/budget'and body=={'advertIds':[a['cid']]}
+   funnel_read=path=='/api/analytics/v3/sales-funnel/products'and isinstance(body,dict)and set(body.get('nmIds',[]))==ids and body.get('selectedPeriod')=={'start':'2026-11-21','end':'2026-12-04'}
+   if not(budget_read or funnel_read):raise Stop('Only exact budget/funnel READ is allowed')
   key='wb-pause:'+hashlib.sha256((wb+host+path).encode()).hexdigest()
   while time.time()<deadline:
    until=float((db.get(key)or{}).get('until',0))
@@ -89,7 +94,21 @@ def main():
   fields=('srid','nmId','supplierArticle','date','lastChangeDate','isCancel')if kind=='orders'else('srid','nmId','supplierArticle','date','lastChangeDate','saleID')
   return [{k:r.get(k)for k in fields}for r in values if r.get('nmId')in catalogue]
  orders=stage('orders',lambda:statistics('orders'));sales=stage('sales',lambda:statistics('sales'));stage('cohorts',lambda:cohorts(orders,sales,ids))
- db.put(ROOT+':summary',{'status':'complete','finished_at':stamp(),'run_id':os.environ['GITHUB_RUN_ID'],'cid':a['cid'],'nm_ids':sorted(ids),'source_composition_verified_at':verified['verified_at'],'wb_writes':0,'telegram_calls':0,'model_calls':0,'moysklad_writes':0})
+ # Refresh decision-time composition, cash and saleable stocks after a long
+ # supplier-history cooldown. Completed historical stages are never recollected.
+ def final_configuration():
+  values=read('GET','advert-api.wildberries.ru','/api/advert/v2/adverts',params={'ids':str(a['cid'])})['adverts']
+  if len(values)!=1 or values[0]['currency']!='KGS'or {n['nm_id']for n in values[0]['nm_settings']}!=ids:raise Stop('Actual remaining composition changed')
+  return values[0]
+ stage('decision_configuration',final_configuration)
+ value=stage('decision_budget',lambda:read('POST','advert-api.wildberries.ru','/api/advert/v2/budget',body={'advertIds':[a['cid']]}));verify_budgets(value,[a['cid']])
+ def final_funnel():
+  value=read('POST','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products',body={'selectedPeriod':{'start':'2026-11-21','end':'2026-12-04'},'pastPeriod':{'start':'2026-11-07','end':'2026-11-20'},'nmIds':sorted(ids),'skipDeletedNm':False,'limit':1000,'offset':0})
+  rows=value['data']['products']
+  if {r['product']['nmId']for r in rows}!=ids:raise Stop('Decision stock/funnel coverage incomplete')
+  return value
+ stage('decision_funnel',final_funnel)
+ db.put(ROOT+':summary',{'status':'complete','finished_at':stamp(),'run_id':os.environ['GITHUB_RUN_ID'],'cid':a['cid'],'nm_ids':sorted(ids),'source_composition_verified_at':verified['verified_at'],'decision_sources_complete':True,'wb_writes':0,'telegram_calls':0,'model_calls':0,'moysklad_writes':0})
  print('Remaining composition fresh read saved privately; zero WB writes/TG/model calls')
 if __name__=='__main__':main()
 
