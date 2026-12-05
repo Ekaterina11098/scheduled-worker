@@ -23,11 +23,9 @@ def main():
   if not r.ok:raise RuntimeError('Price API HTTP '+str(r.status_code))
   j=r.json();assert not j.get('error'),'WB rejected';return j.get('data',j)
  def prices():
-  rows=[]
-  for offset in range(0,20000,1000):
-   part=call('/api/v2/list/goods/filter?limit=1000&offset='+str(offset))['listGoods'];rows+=part
-   if len(part)<1000:return {p['nmID']:p for p in rows}
-  raise ValueError('Pagination incomplete')
+  rows=call('/api/v2/list/goods/filter','POST',{'nmList':[x[0] for x in ITEMS]})['listGoods']
+  assert len(rows)==8 and {p['nmID'] for p in rows}=={x[0] for x in ITEMS},'Exact eight price coverage'
+  return {p['nmID']:p for p in rows}
  e=db.get(ROOT+':execution')
  if e and e['status'] in ('done','uncertain'):return
  if not e:
