@@ -74,7 +74,8 @@ jobs:
         run: |
           python warehouse_id_patch.py private-source
           python - <<'PY'
-          import os,json,time
+          import os,json,time,sys
+          sys.path.insert(0,'private-source')
           from stock_supervision import resolve_destination
           import stock_regular_service as service
           from stock_regular_job import connection,send
