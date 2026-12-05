@@ -1,0 +1,32 @@
+name: December3 raise audit read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-dec3-raise-audit-dec5.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read verified December3 raises and later confounders'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          from china_cloud_cost_control import Cache,stamp
+          from china_advertising_v2 import history,event_time
+          from zoneinfo import ZoneInfo
+          c=Cache();s=c.get('china_agent:owner_growth_today:2026-12-05:v1:source_preview')
+          h=history(s['executions'])+s.get('verified_composition_changes',[])
+          rows=[x for x in h if str(event_time(x['at']).astimezone(ZoneInfo('Europe/Moscow')).date())=='2026-12-03' and x['kind']=='bid' and x.get('target',0)>x.get('old',0)]
+          later=[x for x in h if str(event_time(x['at']).astimezone(ZoneInfo('Europe/Moscow')).date())>='2026-12-04' and x['kind']in('bid','price','added','excluded')]
+          c.create('china_agent:owner_dec3_raise_effect:2026-12-05:v1:history',dict(status='complete',rows=rows,later=later,observed_at=stamp(),wb_writes=0))
+          PY
