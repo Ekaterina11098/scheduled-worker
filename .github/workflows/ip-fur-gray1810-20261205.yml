@@ -1,0 +1,33 @@
+name: IP one gray scarf1810 API only Dec5
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ip-fur-gray1810-20261205.yml'
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-advertising-agent
+  cancel-in-progress: false
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    timeout-minutes: 245
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: be3a27f326b1d84d4726fb91a76a1bb94ac74402
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_fur_fbs9_prices_20261205_v2.py
+            scripts/ip_fur_gray1810_20261205.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_fur_gray1810_20261205.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
