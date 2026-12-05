@@ -1,0 +1,33 @@
+name: Growth dates read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-more-growth-dates-dec5.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Check common completed windows for remaining growth shortlist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          from china_cloud_cost_control import Cache,stamp
+          from china_advertising_decision_contract import changed_day
+          c=Cache();s=c.get('china_agent:owner_growth_today:2026-12-05:v1:source_preview');f=c.get('china_agent:owner_more_growth:2026-12-05:v1:collection')
+          want=[(40933588,1473243914),(40933588,1473243918),(41298169,1473243905),(41055480,1473243897),(41055480,1473243908),(41298169,1473245492),(40945502,1560345290)]
+          out=[]
+          for cid,nm in want:
+           cp=next(x for x in f['data']['campaigns']['data']['adverts'] if x['id']==cid)
+           out.append(dict(cid=cid,nm=nm,changed_day=changed_day(s,cp,nm)))
+          c.create('china_agent:owner_more_growth:2026-12-05:v1:eligibility',dict(status='complete',rows=out,observed_at=stamp(),wb_writes=0))
+          PY
