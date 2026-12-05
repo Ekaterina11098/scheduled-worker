@@ -1,0 +1,25 @@
+name: Owner corrected morning preview only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-growth-today-preview-dec5.yml']
+permissions: {contents: read}
+concurrency: {group: owner-growth-today-preview-dec5, cancel-in-progress: false}
+jobs:
+  preview:
+    if: github.event.head_commit.message == 'Build current full-cabinet growth proposals'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_growth_today_dec5_preview.py
+      - name: Preview common decision contract without publishing
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scripts/owner_growth_today_dec5_preview.py
