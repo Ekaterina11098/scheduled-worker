@@ -25,3 +25,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+
+# Resume preflight after read-only WB cooldown; price submission has not occurred.
