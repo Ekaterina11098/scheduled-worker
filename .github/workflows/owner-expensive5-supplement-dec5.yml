@@ -1,0 +1,40 @@
+name: Expensive bags read supplement
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-expensive5-supplement-dec5.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Complete expensive bag route and budget reads'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import os,json,requests
+          from china_cloud_cost_control import Cache,stamp
+          from china_moysklad_read import read_stock
+          c=Cache();key='china_agent:owner_expensive5:2026-12-05:v1:supplement'
+          if not c.get(key):
+           out=dict(status='reading',data={},errors={},wb_writes=0,telegram_calls=0)
+           try:
+            r=requests.post('https://advert-api.wildberries.ru/api/advert/v2/budget',json=dict(advertIds=[40933588,41270309,41298169,41055480]),headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=55);assert r.ok,'Budget HTTP '+str(r.status_code)
+            out['data']['budgets']=dict(data=r.json(),observed_at=stamp())
+           except Exception as ex:out['errors']['budgets']=type(ex).__name__+str(ex)[:100]
+           try:out['data']['gua143']=read_stock(['143-ReginaBag-black'],'guangzhou')
+           except Exception as ex:out['errors']['gua143']=type(ex).__name__+str(ex)[:100]
+           out.update(status='complete'if not out['errors']else'partial',observed_at=stamp());c.create(key,out)
+           print(json.dumps(dict(status=out['status'],errors=out['errors'])))
+          PY
