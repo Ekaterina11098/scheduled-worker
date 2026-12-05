@@ -5,7 +5,7 @@ on:
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   prices:
     runs-on: ubuntu-latest
@@ -27,3 +27,5 @@ jobs:
           WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
 
 # Resume preflight after read-only WB cooldown; price submission has not occurred.
+
+# Replace read-only stalled preflight with exact eight-SKU read; durable write state prevents replay.
