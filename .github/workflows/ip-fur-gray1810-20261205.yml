@@ -1,9 +1,6 @@
 name: IP one gray scarf1810 API only Dec5
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/ip-fur-gray1810-20261205.yml'
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
