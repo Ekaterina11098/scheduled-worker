@@ -81,7 +81,7 @@ jobs:
           from stock_regular_job import connection,send
           from stock_cabinet_policy import IP_FUR_ALLOWED
           resolve_destination()
-          base=service.planner
+          base=service.plan_source
           def restricted(*args,**kwargs):
               plan=base(*args,**kwargs)
               for field in ('articles','manual','blocked'):
@@ -89,7 +89,7 @@ jobs:
               ops=[o for r in plan['articles'] for o in r.get('operations',[])]
               plan.update(total_operations=len(ops),total_articles=len(plan['articles']),decreases=sum(o['target']<o['before'] for o in ops),increases=sum(o['target']>o['before'] for o in ops))
               return plan
-          service.planner=restricted
+          service.plan_source=restricted
           result=service.run(connection,send,'2026-12-05:owner-ip-panama-scarf')
           print(json.dumps(result),flush=True)
           PY
