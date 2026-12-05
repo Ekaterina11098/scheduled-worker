@@ -1,0 +1,26 @@
+name: Owner morning all December4 highDRR read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-growth-today-dec5.yml']
+permissions: {contents: read}
+concurrency: {group: owner-growth-today-dec5, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read full cabinet growth candidates without execution'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_growth_today_dec5_read.py
+      - name: Read current campaigns typed orders minima and own economics
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: python scripts/owner_growth_today_dec5_read.py
