@@ -1,0 +1,30 @@
+name: Yesterday change receipts read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-yesterday-changes-dec5.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.event.head_commit.message == 'Read exact yesterday bid change history for outcome review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          from china_cloud_cost_control import Cache,stamp
+          from china_advertising_v2 import history,event_time
+          from zoneinfo import ZoneInfo
+          c=Cache();s=c.get('china_agent:owner_growth_today:2026-12-05:v1:source_preview')
+          rows=[x for x in history(s['executions']) if str(event_time(x['at']).astimezone(ZoneInfo('Europe/Moscow')).date())=='2026-12-04']
+          c.create('china_agent:owner_yesterday_effect:2026-12-05:v1:changes',dict(status='complete',rows=rows,observed_at=stamp(),wb_writes=0,source='owner_growth_today source_preview executions through14:32Dec5'))
+          PY
