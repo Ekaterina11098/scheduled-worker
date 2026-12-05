@@ -1,0 +1,22 @@
+name: Owner corrected budget preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-budget-preview-v2-dec5.yml']
+permissions: {contents: read}
+jobs:
+  preview:
+    if: github.event.head_commit.message == 'Calculate full-cabinet budget preview'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_budget_review_dec5_preview_v2.py
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scripts/owner_budget_review_dec5_preview_v2.py
