@@ -1,0 +1,44 @@
+"""Read-only current scope/bids/minima/stock/prices for owner SKU review. No WB mutations."""
+import sys,json,time,datetime,hashlib,requests
+sys.path.insert(0,'scripts')
+from owner_ad_tests23 import State,ReadWB,stamp
+ROOT='ip_agent:sku_review:2026-12-06:v1:missing047';HOST='advert-api.wildberries.ru'
+db=State();wb=ReadWB(db,'token_2');s=dict(status='reading',started_at=stamp(),wb_writes=0,telegram=0,source_calls=0);deadline=time.time()+5400
+def save():db.put(ROOT,s)
+def call(label,host,path,method='GET',params=None,body=None):
+ allowed={('GET',HOST,'/adv/v1/promotion/count'),('GET',HOST,'/api/advert/v3/adverts'),('POST',HOST,'/api/advert/v1/bids/min'),('POST','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products'),('POST','discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter')}
+ if(method,host,path)not in allowed:raise PermissionError('Read-only endpoints only')
+ key='wb-pause:'+hashlib.sha256((wb.token+host+path).encode()).hexdigest()
+ for attempt in range(3):
+  until=float((db.get(key)or{}).get('until',0))
+  if host=='discounts-prices-api.wildberries.ru':until=max(until,float((db.get('wb-price-category:token_2:until')or{}).get('until',0)))
+  if until>deadline:raise RuntimeError('Bounded cooldown exceeded')
+  while until>time.time():
+   s.update(status='waiting_provider',resume_after=datetime.datetime.fromtimestamp(until,datetime.timezone.utc).isoformat(),wait_endpoint=path);save();time.sleep(min(25,max(.1,until-time.time())))
+  s['source_calls']+=1;save()
+  r=requests.request(method,'https://'+host+path,headers={'Authorization':wb.token},params=params,json=body,timeout=(10,70),allow_redirects=False)
+  raw=r.headers.get('X-Ratelimit-Retry')or r.headers.get('Retry-After')or r.headers.get('X-Ratelimit-Reset')
+  try:delay=float(raw or 0)
+  except ValueError:delay=0
+  if delay>time.time()-86400:delay=max(0,delay-time.time())
+  floor=3605 if path=='/api/advert/v3/adverts' else 905 if host=='discounts-prices-api.wildberries.ru' else 0
+  if floor or r.status_code==429 or r.headers.get('X-Ratelimit-Remaining')=='0':db.put(key,dict(until=time.time()+max(floor,delay,3)+5,basis='provider_header_and_documented_interval'))
+  if host=='discounts-prices-api.wildberries.ru':db.put('wb-price-category:token_2:until',dict(until=time.time()+max(905,delay)+5,basis='shared_price_category'))
+  if r.status_code==429:continue
+  data=r.json()if r.content else{}
+  s[label]=dict(http=r.status_code,data=data,observed_at=stamp());save()
+  if not r.ok:raise RuntimeError('Read HTTP'+str(r.status_code)+' '+path)
+  return data
+ raise RuntimeError('Bounded429retry exhausted')
+if db.get(ROOT):raise SystemExit('Existing missing-only read, no duplicate')
+if not db.put(ROOT,s,once=True):raise SystemExit('Already claimed')
+try:
+ wb.identity()
+ previous=db.get('ip_agent:sku_review:2026-12-06:v1:read')or{}
+ if not previous.get('configs'):raise ValueError('Saved active scope absent')
+ if any(n['nmId']==264715239 for c in previous['configs']['data']['adverts']for n in c['nms']):raise ValueError('047 already active')
+ call('stock','seller-analytics-api.wildberries.ru','/api/analytics/v3/sales-funnel/products','POST',body={'selectedPeriod':{'start':'2026-12-06','end':'2026-12-06'},'pastPeriod':{'start':'2026-12-05','end':'2026-12-05'},'nmIds':[264715239],'skipDeletedNm':False,'limit':1000,'offset':0})
+ call('prices','discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter','POST',body={'nmList':[264715239]})
+ s.update(status='complete',finished_at=stamp());save()
+except Exception as e:s.update(status='attention',error=str(e)if isinstance(e,(PermissionError,ValueError,RuntimeError,KeyError))else type(e).__name__,finished_at=stamp());save()
+print(json.dumps({k:s.get(k)for k in('status','source_calls','error','wb_writes')}))
