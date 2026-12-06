@@ -1,9 +1,6 @@
 name: Owner read-only coat7 reserve06Dec
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/owner-coat7-reserve-20261206.yml']
 permissions:
   contents: read
 concurrency:
