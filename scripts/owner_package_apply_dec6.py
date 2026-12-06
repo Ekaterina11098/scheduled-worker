@@ -149,7 +149,7 @@ def main():
   statistics=ad('/adv/v3/fullstats',params={'ids':','.join(map(str,FUNDS)),'beginDate':'2026-12-03','endDate':'2026-12-06'})
   e.update(before=before,prices_before=pr,budgets_before=bal,config=cfg,stock_msk_671=fresh_msk,stock_gua=gua,gua_models=gm_out,published_stock=published,statistics=statistics,addition_profit_at5=margin,keep366367_before=keep_before,preflight_completed_at=stamp())
   # Check recent private funding records and balance growth before any deposit.
-  recent=c.req('GET',{'cache_key':'like.china_agent:*','updated_at':'gte.2026-12-06T06:07:37Z','select':'cache_key,payload','order':'updated_at.desc','limit':1000})
+  recent=c.req('GET',{'or':'(cache_key.like.china_agent:*:step:fund:*,cache_key.like.china_agent:*:step:deposit:*)','updated_at':'gte.2026-12-06T06:07:37Z','select':'cache_key,payload','order':'updated_at.desc','limit':100})
   suspected=[]
   for r in recent:
    key=r['cache_key'];p=r['payload']
