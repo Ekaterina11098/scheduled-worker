@@ -1,0 +1,66 @@
+name: Scoped marketplace read
+on:
+  push:
+    branches: ['codex/fbs-read-1796545156777']
+    paths: ['.github/workflows/codex-scoped-marketplace-read.yml']
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TOKEN: ${{ secrets.WB_TOKEN_2 }}
+      CACHE_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      CACHE_URL: ${{ secrets.SUPABASE_URL }}
+    steps:
+      - name: Read and aggregate
+        run: |
+          python3 - <<'PY'
+          import collections, datetime as dt, json, os, re, urllib.request, urllib.parse, urllib.error
+          tz = dt.timezone(dt.timedelta(hours=3))
+          def request(url, headers, body=None):
+              req = urllib.request.Request(url, headers=headers, data=body)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.loads(resp.read())
+          def wb(path, **args):
+              suffix = "?" + urllib.parse.urlencode(args) if args else ""
+              return request("https://marketplace-api.wildberries.ru/api/v3/orders" + path + suffix, {"Authorization": os.environ["TOKEN"]})
+          def day(row):
+              return dt.datetime.fromisoformat(row["createdAt"].replace("Z","+00:00")).astimezone(tz).date().isoformat()
+          def aggregate(rows):
+              counts = collections.Counter()
+              for row in rows:
+                  article = row["article"]
+                  category = "panama" if re.search(r"furpanama",article,re.I) else "scarf" if re.search(r"fur(?:big)?scarf",article,re.I) else "other"
+                  counts[(day(row),category,article if category != "other" else "")] += 1
+              return [[*k,v] for k,v in sorted(counts.items())]
+          def run():
+              fresh = wb("/new")["orders"]
+              end = dt.datetime.now(tz)
+              start = dt.datetime.combine(end.date()-dt.timedelta(days=2),dt.time.min,tz)
+              cursor, rows, visited = 0, {}, set()
+              while cursor not in visited:
+                  visited.add(cursor)
+                  page = wb("",limit=1000,next=cursor,dateFrom=int(start.timestamp()),dateTo=int(end.timestamp()))
+                  incoming = page["orders"]
+                  for row in incoming:
+                      rows[row["id"]] = row
+                  if not incoming or not page["next"]:
+                      break
+                  cursor = page["next"]
+              else:
+                  raise ValueError("Repeated cursor")
+              data = {"as_of":end.isoformat(),"new_total":len(fresh),"new":aggregate(fresh),"all":aggregate(rows.values())}
+              secret = os.environ["CACHE_KEY"]
+              body = json.dumps({"cache_key":"codex:codex/fbs-read-1796545156777","payload":data,"expires_at":(end+dt.timedelta(days=1)).isoformat()}).encode()
+              request(os.environ["CACHE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache",{"apikey":secret,"Authorization":"Bearer "+secret,"Content-Type":"application/json","Prefer":"return=representation"},body)
+              print("Scoped read complete")
+          try:
+              run()
+          except urllib.error.HTTPError as ex:
+              print("API request failed: HTTP",ex.code)
+              raise SystemExit(1)
+          except Exception as ex:
+              print("Read failed:",type(ex).__name__)
+              raise SystemExit(1)
+          PY
