@@ -1,0 +1,22 @@
+name: Owner panama315 readonly final readback
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-panama315-readback-dec6.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.event.head_commit.message == 'Verify panama315 final state read only no replay'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: python scripts/owner_panama315_readback_dec6.py
