@@ -37,9 +37,9 @@ try:
  inv=call('inventory',HOST,'/adv/v1/promotion/count')
  ids=sorted({x['advertId']for g in inv.get('adverts',[])if g['status']==9 for x in g.get('advert_list',[])})
  s['active_ids']=ids;save()
- conf=call('configs',HOST,'/api/advert/v3/adverts',params={'ids':','.join(map(str,ids))})['adverts']
- if {x['id']for x in conf}!=set(ids)or any(x['status']!=9 or x['currency']!='RUB'for x in conf):raise ValueError('Active coverage/currency mismatch')
- nms=sorted({x['nm_settings'][i]['nm_id']for x in conf for i in range(len(x['nm_settings']))})
+ conf=call('configs',HOST,'/api/advert/v3/adverts',params={'advertIds':','.join(map(str,ids))})['adverts']
+ if {x['advertId']for x in conf}!=set(ids)or any(x['status']!=9 or x['currency']!='RUB'for x in conf):raise ValueError('Active coverage/currency mismatch')
+ nms=sorted({n['nmId']for x in conf for n in x['nms']})
  # Existing full saved source provides candidates with own demand and FBO.
  src=db.get('advertising:ip:scheduled_source:v1:2026-12-06:morning')or{}
  raw=db.db('GET','analytics_snapshots',{'id':'eq.23986','select':'payload'})[0]['payload'][0]['data']['data']['data']
@@ -54,10 +54,10 @@ try:
  call('prices','discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter','POST',body={'nmList':wanted})
  groups={}
  for c in conf:
-  for x in c['nm_settings']:
-   sub=x['subject']['id'];placements=tuple(k for k in ('search','recommendations')if c['settings']['placements'].get(k,False))
-   group=(sub,c['settings']['payment_type'],placements)
-   groups.setdefault(group,(c['id'],x['nm_id']))
+  for x in c['nms']:
+   sub=x['subject']['id'];placements=tuple(k for k in ('search','recommendations')if k in c['settings']['placements'])
+   group=(sub,c['settings']['paymentType'],placements)
+   groups.setdefault(group,(c['advertId'],x['nmId']))
  for (sub,pay,places),(cid,nm)in groups.items():
   call('minimum_'+str(sub)+'_'+str(cid),HOST,'/api/advert/v1/bids/min','POST',body={'advert_id':cid,'nm_ids':[nm],'payment_type':pay,'placement_types':['recommendation'if p=='recommendations'else p for p in places]})
  s.update(status='complete',finished_at=stamp());save()
