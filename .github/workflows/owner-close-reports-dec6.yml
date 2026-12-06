@@ -1,0 +1,23 @@
+name: Owner close Dec6 report keyboards and notify
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-close-reports-dec6.yml']
+permissions: {contents: read}
+jobs:
+  close:
+    if: github.event.head_commit.message == 'Close Dec6 report keyboards and send owner requested completion notice'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python -m py_compile scripts/owner_close_reports_dec6.py
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          CHINA_TELEGRAM_BOT_TOKEN: ${{ secrets.CHINA_TELEGRAM_BOT_TOKEN }}
+        run: python scripts/owner_close_reports_dec6.py
