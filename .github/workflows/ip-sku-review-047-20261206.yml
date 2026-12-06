@@ -1,9 +1,6 @@
 name: IP missing047 review read-only Dec6
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/ip-sku-review-047-20261206.yml'
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
