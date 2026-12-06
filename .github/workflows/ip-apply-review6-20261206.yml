@@ -1,9 +1,6 @@
 name: IP apply six approved PNG actions Dec6
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/ip-apply-review6-20261206.yml'
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
