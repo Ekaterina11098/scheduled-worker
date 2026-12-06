@@ -1,0 +1,124 @@
+name: Owner read-only coat7 reserve06Dec
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-coat7-reserve-20261206.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_supervision.py
+            stock_supervised_entry.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: f14f921debe3a3e1995d2f05f2188de26f6770af
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-stock-supervision-v1-
+      - name: Fresh stock calculation and verified stock reports
+        id: supervision
+        env:
+          STOCK_SUPERVISION_CACHE_DIR: ${{ runner.temp }}/stock-supervision
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: ${{ github.event_name == 'workflow_dispatch' && inputs.slot || ((github.event.schedule == '0 2 * * *' || github.event.schedule == '10,20,30,40,50 2 * * *' || github.event.schedule == '*/10 3-8 * * *') && '0700' || '1630') }}
+          STOCK_NOTIFICATIONS_ENABLED: 'true'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python - <<'PY'
+          import json,time
+          import tg_agent_new as g
+          from stock_deploy_support import runtime_db
+          from stock_operation_store import Store,canonical,digest
+          from stock_shared_requests import SharedRequests
+          from stock_execution_fence import cloud_writer
+          from stock_approved_warehouses import install
+          from stock_unposted_source import collect
+          ROOT='technical:owner-coat7-reserve-audit:2026-12-06'
+          ART='7-furcoat-black'
+          class ReadOnlyLedgerShared(SharedRequests):
+              def put(self,key,value,ttl):
+                  if key.startswith('stock-current-order-reserve-v'):return
+                  return super().put(key,value,ttl)
+          original=g.api
+          def readonly(method,url,*args,**kwargs):
+              if 'moysklad' in url and method.upper()!='GET':raise RuntimeError('MS mutation blocked')
+              if 'wildberries' in url and method.upper() in ('PUT','PATCH','DELETE'):raise RuntimeError('WB mutation blocked')
+              return original(method,url,*args,**kwargs)
+          g.api=readonly
+          with runtime_db() as lock:
+              with cloud_writer(lock):
+                  with runtime_db() as db:
+                      s=Store(db,postgres=True);shared=ReadOnlyLedgerShared(s)
+                      g.STOCK_REQUEST_GATE=shared;g.STOCK_SHARED_ORDERS=shared
+                      g._CACHE_GET=lambda k:None;g._CACHE_SET=lambda *a:None;g.check_run_budget=lambda:None
+                      install(g)
+                      source=json.loads(s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-06:0700',)).fetchone()[0])['source']
+                      final=collect(g,source)
+                      result=dict(complete=True,business_writes=0,article=ART,physical=final['physical_moscow'].get(ART),pending=final['pending'].get(ART,0),native=final.get('native_reserves',{}).get(ART),free=final['available_moscow'].get(ART),blocked=final['blocked'].get(ART),orders_observed_at=final['observed_at'],physical_observed_at=final['physical_observed_at'],orders=[u for u in final['units'] if u['article']==ART],debit_evidence=[u for u in final['current_debit_evidence'] if u['article']==ART],proof=[u for u in final.get('proof',[]) if u['article']==ART])
+                      with s.transaction():s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(ROOT,canonical(result),'{}',digest({}),'technical-no-executor',time.time()))
+                      print(json.dumps(result),flush=True)
+          
+          PY
+      - uses: actions/cache/save@v4
+        if: always() && steps.supervision.outputs.cache_changed == 'true'
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
+
+# Owner26Nov: MS demand document dates limited to trailing seven days; prior reserve ledger retained.
