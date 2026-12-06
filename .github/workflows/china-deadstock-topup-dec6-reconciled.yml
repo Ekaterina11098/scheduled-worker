@@ -1,0 +1,75 @@
+name: China approved one-time deadstock top-up
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/china-deadstock-topup-dec6-reconciled.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-deadstock-topup-dec6-reconciled
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          PYTHONPATH: scripts
+        run: |
+          python -u - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache(); cid=42539415; key='china_agent:owner_deadstock_topup:2026-12-06:v2:execution'
+          e={'status':'preflight','run_id':os.environ['GITHUB_RUN_ID'],'campaign_id':cid}
+          assert c.create(key,e), 'Existing operation; do not repeat'
+          def save(): c.put(key,e)
+          def api(path,method='GET',body=None,params=None):
+              time.sleep(1.2)
+              result=requests.request(method,'https://advert-api.wildberries.ru'+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,45),allow_redirects=False)
+              assert result.ok,f'{path} HTTP {result.status_code}'
+              return result.json() if result.content else None
+          def campaign():
+              row,=api('/api/advert/v2/adverts',params={'ids':str(cid)})['adverts']
+              assert row['id']==cid and row['currency']=='CNY'
+              return row
+          def budget():
+              row,=api('/api/advert/v2/budget','POST',{'advertIds':[cid]})['adverts']
+              assert row['advertId']==cid and row['currency']=='CNY'
+              return row['total']
+          try:
+              prior=c.get('china_agent:owner_deadstock_topup:2026-12-06:v1:execution')
+              assert prior and prior['previous_status']=='preflight', 'Prior write requires reconciliation'
+              validate_identity(c,WB())
+              receipt=c.get('china_agent:owner_deadstock29_search:2026-12-05:v4:execution')
+              assert receipt['status']=='verified' and receipt['campaign_id']==cid
+              before=campaign()
+              def config(row):
+                  return [row['settings']['name'],row['settings']['payment_type'],row['settings']['placements'],row['bid_type'],sorted((x['nm_id'],x['bids_kopecks'].get('search',0),x['bids_kopecks'].get('recommendations',0)) for x in row['nm_settings'])]
+              e['config_matches']=config(before)==config(receipt['after']);save()
+              assert e['config_matches'], 'Campaign composition, placements or bids differ from launch'
+              wallet=api('/adv/v1/balance')
+              assert wallet['currency']=='CNY'
+              source=0 if wallet.get('balance',0)>=100 else 1 if wallet.get('net',0)>=100 else None
+              assert source is not None,'Insufficient advertising wallet'
+              old=budget()
+              e.update(status='submitting',before_budget=old,before_status=before['status']);save()
+              result=api('/adv/v1/budget/deposit','POST',{'sum':100,'type':source,'return':True},{'id':cid})
+              e.update(status='accepted',response=result);save()
+              for _ in range(6):
+                  new=budget()
+                  if new>old: break
+                  time.sleep(4)
+              after=campaign()
+              assert new>old,'Deposit accepted but budget increase not verified'
+              assert config(after)==config(before),'Campaign settings changed concurrently'
+              e.update(status='verified',after_budget=new,after_status=after['status'],funded_cny=100,verified_at=stamp());save()
+          except Exception as x:
+              e.update(previous_status=e['status'],status='attention',reason=str(x)[:220] or type(x).__name__);save();raise
+          PY
