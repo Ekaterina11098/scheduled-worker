@@ -1,12 +1,6 @@
 name: Owner449 one unit and client cancellation audit07Dec
 on:
-  schedule:
-    - cron: '25,35,45,55 9 * * *'
-    - cron: '*/10 10-13 * * *'
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/owner449-client-cancel-20261207.yml']
 permissions:
   contents: read
 concurrency:
