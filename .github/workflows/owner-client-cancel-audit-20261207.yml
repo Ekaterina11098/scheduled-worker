@@ -1,9 +1,6 @@
 name: Owner WB client cancellation reserve reconciliation only07Dec
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/owner-client-cancel-audit-20261207.yml']
 permissions:
   contents: read
 concurrency:
