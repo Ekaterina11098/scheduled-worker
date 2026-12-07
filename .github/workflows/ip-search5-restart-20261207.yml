@@ -1,7 +1,5 @@
 name: IP restart approved five search SKUs Dec7
 on:
-  push:
-    paths: ['.github/workflows/ip-search5-restart-20261207.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
