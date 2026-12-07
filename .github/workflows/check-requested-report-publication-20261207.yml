@@ -1,0 +1,80 @@
+name: Check requested report publication using Documents API
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/check-requested-report-publication-20261207.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: requested-report-publication-documents
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Check official report documents privately
+        shell: python
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import os,json,gzip,datetime as dt,urllib.request,urllib.error,urllib.parse,sys
+          sys.path.insert(0,"scripts")
+          import fbs_document_chain as m
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):raise RuntimeError("Redirect blocked")
+          op=urllib.request.build_opener(NoRedirect)
+          db=m.Cache(m.Transport())
+          for cabinet,token_env in (("ip","WB_TOKEN_2"),("ooo","WB_TOKEN_1")):
+           root="weekly_report_review:"+cabinet+":20261130_20261130:"
+           access_key="weekly_report_review:"+cabinet+":documents_list_access:v1"
+           receipt_key=root+"documents_publication_probe:v1"
+           state=db.get(root+"request:v1") or {}
+           if state.get("source_requests_authorized") is not True or state.get("status") in ("cancelled","canceled"):
+            print("Requested scope disabled; no request.");continue
+           existing=db.get(receipt_key) or {}
+           if existing.get("run_id")==os.environ["GITHUB_RUN_ID"]:
+            print("This attempt is already recorded; no repeated request.");continue
+           now=dt.datetime.now(dt.timezone.utc)
+           access=db.get(access_key) or {}
+           if access.get("next_allowed_at") and m.stamp(access["next_allowed_at"])>now:
+            db.put(receipt_key,{"at":m.now(),"status":"waiting_for_documents_limit","next_allowed_at":access["next_allowed_at"],"run_id":os.environ["GITHUB_RUN_ID"]})
+            print("Documents list cooldown retained.");continue
+           token=os.environ.get(token_env)
+           if not token:
+            db.put(receipt_key,{"at":m.now(),"status":"documents_token_unavailable","run_id":os.environ["GITHUB_RUN_ID"]})
+            print("Documents token unavailable; no request.");continue
+           params={"locale":"ru","beginTime":"2026-12-06","endTime":"2026-12-07","sort":"date","order":"desc","limit":50,"offset":0}
+           next_time=now+dt.timedelta(days=1,seconds=5)
+           db.put(access_key,{"last_request_at":m.now(),"next_allowed_at":next_time.isoformat(),"status":"requesting","task":root})
+           url="https://documents-api.wildberries.ru/api/v1/documents/list?"+urllib.parse.urlencode(params)
+           req=urllib.request.Request(url,headers={"Authorization":token,"Accept-Encoding":"gzip","Accept":"application/json"})
+           status=None;headers={};data=None;error_type=None
+           try:
+            with op.open(req,timeout=90) as response:
+             status=response.status;headers=dict(response.headers.items());raw=response.read()
+             if response.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+             data=json.loads(raw) if raw else {}
+           except urllib.error.HTTPError as exc:
+            status=exc.code;headers=dict(exc.headers.items());exc.close()
+           except Exception as exc:error_type=type(exc).__name__
+           rate={k:v for k,v in headers.items() if "ratelimit" in k.casefold() or k.casefold()=="retry-after"}
+           for k,v in rate.items():
+            if k.casefold() in ("x-ratelimit-retry","retry-after","x-ratelimit-reset"):
+             try:
+              seconds=float(v)
+              if 0<=seconds<200000:next_time=max(next_time,dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=seconds+5))
+             except ValueError:pass
+           documents=data.get("data",{}).get("documents",[]) if isinstance(data,dict) else []
+           receipt={"at":m.now(),"http":status,"status":"read" if status==200 else "documents_error","parameters":params,"response":data,"documents_count":len(documents),"list_truncated":len(documents)>=50,"headers":rate,"next_allowed_at":next_time.isoformat(),"error_type":error_type,"run_id":os.environ["GITHUB_RUN_ID"]}
+           db.put(receipt_key,receipt)
+           db.put(access_key,{"last_request_at":now.isoformat(),"next_allowed_at":next_time.isoformat(),"http":status,"status":receipt["status"],"task":root})
+           print("Requested documents publication check saved privately.")
