@@ -1,4 +1,4 @@
-name: Owner single approved bid restoration
+name: Owner single approved bid restoration recovery
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   apply:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute owner approved single restoration Dec7 noTelegram'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute owner approved single restoration recovery Dec7 noTelegram'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
