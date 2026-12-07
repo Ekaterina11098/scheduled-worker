@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_645659:2026-12-07:v2'
+ROOT='china_agent:owner_645659:2026-12-07:v3'
 def member(cp,nm):return next((n for n in cp['nm_settings']if n['nm_id']==nm),None)
 def same(a,b):return {k:projection(v)for k,v in a.items()}=={k:projection(v)for k,v in b.items()}
 def main():
@@ -100,7 +100,7 @@ def main():
   bids=a['bids'];scope={r[0]for r in bids}
   inv=ad('/adv/v1/promotion/count')
   ids=sorted({x['advertId']for g in inv['adverts']if g['status']in(9,11)for x in g['advert_list']}|scope)
-  before=states(ids);e.update(stage='campaigns',before=before);save();pr=prices();bal=budgets(list(scope));pending=[]
+  before=states(ids);pr=prices();e.update(stage='identity_diagnostic',before=before,identity_prices={n:pr[n]for n in a['identities']});save();raise ValueError('Identity diagnostic complete; no WB writes')
   for bid_c,nm,zone,old,target in bids:
    cp=before[str(bid_c)]
    assert cp['currency']=='CNY'and cp['settings']['payment_type']=='cpc'and cp['status']==9 and cp['settings']['placements'][zone], 'Campaign not active CPC correct placement: '+str(bid_c)

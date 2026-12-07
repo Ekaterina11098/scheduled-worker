@@ -24,3 +24,5 @@ jobs:
         run: python scripts/owner_645659_dec7.py
 
 # Diagnose preflight; original execution had zero writes and empty steps
+
+# Read-only identity diagnostic stop
