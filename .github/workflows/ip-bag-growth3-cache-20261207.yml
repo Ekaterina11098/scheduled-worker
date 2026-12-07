@@ -1,7 +1,5 @@
 name: IP finish approved bag bids after membership cache
 on:
-  push:
-    paths: ['.github/workflows/ip-bag-growth3-cache-20261207.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
