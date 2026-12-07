@@ -25,4 +25,4 @@ jobs:
 
 # Diagnose preflight; original execution had zero writes and empty steps
 
-# Resolve approved vendor from fresh authoritative prices, not stale nm mapping
+# Exact live vendor identity resolution; compile repair before execution

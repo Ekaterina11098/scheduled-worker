@@ -139,7 +139,7 @@ def main():
    assert profit>0,'Current scenario not positive at DRR5'
    models[n]=dict(price=price,cogs=cost,scenario_buyout=q,profit_at_drr5=profit,scenario_not_actual=True,historical_logistics=True)
   e.update(stage='published_stock',models=models);save()
-  chars=[v['sizeID']for n in identitiesfor v in pr[n]['sizes']]
+  chars=[v['sizeID']for n in identities for v in pr[n]['sizes']]
   posted={}
   for wh in(2126188,2373413):posted[str(wh)]=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh),'POST',{'chrtIds':chars})
   for n in identities:
