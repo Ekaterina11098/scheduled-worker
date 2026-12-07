@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_single_restore:2026-12-07:v1'
+ROOT='china_agent:owner_single_restore:2026-12-07:v2'
 def member(cp,nm):return next((n for n in cp['nm_settings']if n['nm_id']==nm),None)
 def same(a,b):return {k:projection(v)for k,v in a.items()}=={k:projection(v)for k,v in b.items()}
 def main():
@@ -46,7 +46,7 @@ def main():
    assert r.ok,path+' HTTP '+str(r.status_code)
    return r.json()if r.content else None
  def ad(path,method='GET',body=None,params=None):return api('advert-api.wildberries.ru',path,method,body,params)
- def save():c.put(ROOT+':execution',e)
+ def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
  def states(ids):
   out={}
   for i in range(0,len(ids),50):out.update({str(x['id']):x for x in ad('/api/advert/v2/adverts',params={'ids':','.join(map(str,ids[i:i+50]))})['adverts']})
