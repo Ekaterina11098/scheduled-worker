@@ -114,6 +114,9 @@ jobs:
            proof.update(status="waiting_for_server_retry" if status==429 else "source_error",error=data,at=m.now());db.put(ROOT+"source_proof:v1",proof)
            print("Source request stopped; sanitized private diagnostic saved.");sys.exit(0 if status==429 else 1)
           if not isinstance(data,list) or not data:raise RuntimeError("Unexpected source representation")
+          # Retain the successful response privately before validating its report metadata.
+          for offset in range(0,len(data),100):
+           db.put(ROOT+"source_raw_page:"+str(cursor)+":"+str(offset),data[offset:offset+100])
           seen=set()
           for chunk in proof["chunks"]:
            for row in db.get(chunk["key"]):seen.add(str(row["rrdId"]))
@@ -121,7 +124,7 @@ jobs:
            identity=str(row["rrdId"])
            if identity in seen:raise RuntimeError("Duplicate financial source row")
            seen.add(identity)
-           if row.get("dateFrom","")[:10]!="2026-11-30" or row.get("dateTo","")[:10]!="2026-12-06":raise RuntimeError("Financial source report period differs from requested dates")
+           if (row.get("dateFrom","")[:10],row.get("dateTo","")[:10]) not in (("2026-11-30","2026-12-06"),("2026-11-30","2026-11-30"),("2026-12-01","2026-12-06")):raise RuntimeError("Financial source report period is outside the authorized weekly or month-split scope")
           for offset in range(0,len(data),100):
            key=ROOT+"source_rows:"+str(proof["rows"]+offset);batch=data[offset:offset+100];db.put(key,batch)
            proof["chunks"].append({"key":key,"rows":len(batch)})
