@@ -1,9 +1,6 @@
 name: Owner36 exact manual OOO one unit07Dec
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/owner36-ooo-manual-20261207.yml']
 permissions:
   contents: read
 concurrency:
