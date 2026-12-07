@@ -1,7 +1,5 @@
 name: IP bag growth three approved Dec7
 on:
-  push:
-    paths: ['.github/workflows/ip-bag-growth3-20261207.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
