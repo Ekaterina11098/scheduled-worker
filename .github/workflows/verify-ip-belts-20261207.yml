@@ -1,0 +1,63 @@
+name: Verify disabled IP belts no-action
+on:
+  push:
+    paths: ['.github/workflows/verify-ip-belts-20261207.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 68a13d076cbc5eb10efcb90c691ee6cb34e5e323
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
+      - env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python -m unittest test_stock_ip_belts_no_action test_stock_ip404_no_action test_stock_china_mgt_ledger test_stock_china_mgt_daily test_stock_ozon_four_pause
+          python - <<'PY'
+          import json,copy
+          import tg_agent_new as g,stock_deploy_support as support
+          import auto_stock as a,stock_regular_service as service
+          from stock_card_evidence import scoped_catalog
+          from stock_batch_plan import build_full_plan
+          from unittest.mock import patch
+          def denied(*args,**kwargs):raise AssertionError('No business API calls in replay')
+          g.api=denied
+          with support.runtime_db() as db:
+              row=db.execute('SELECT snapshot FROM stock_runs WHERE id=%s',('technical:stock-daily:2026-12-07:0700',)).fetchone()
+          data=json.loads(row[0]);source=data['source']
+          for art in ('1belts-black','6belts-black'):
+              cards=[scoped_catalog(v,art) for v in service.restored_cards(source)[:3]]
+              stocks=[{k:v for k,v in row.items() if k==art} for row in source['fbs'][:3]]
+              ms={art:source['moscow_raw'][art]} if art in source['moscow_raw'] else {}
+              old=copy.deepcopy((ms,stocks))
+              observed=max(c.evidence.get('observed_at',0) for c in cards)+5
+              with patch('stock_card_evidence.time.time',return_value=observed):
+                  result=build_full_plan(g,a,ms,cards,stocks,source['sales'][:3])
+              assert not result['blocked'] and not result['articles'] and not result['manual'] and result['total_operations']==0,result
+              assert len(result.get('nonparticipating',[]))==1,result
+              assert (ms,stocks)==old and stocks[1][art] is None
+              print(json.dumps(dict(article=art,replay=result,source='2026-12-07 morning',business_writes=0)),flush=True)
+          PY
