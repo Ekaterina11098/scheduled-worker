@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_645659:2026-12-07:v1'
+ROOT='china_agent:owner_645659:2026-12-07:v2'
 def member(cp,nm):return next((n for n in cp['nm_settings']if n['nm_id']==nm),None)
 def same(a,b):return {k:projection(v)for k,v in a.items()}=={k:projection(v)for k,v in b.items()}
 def main():
@@ -92,7 +92,7 @@ def main():
  def done(k,j,after):j.update(status='verified',after=after,verified_at=stamp());c.put(k,j)
 
  try:
-  validate_identity(c,WB())
+  e['stage']='identity';save();validate_identity(c,WB())
   for _ in range(12):
    if c.lease(ROOT):leased=True;break
    time.sleep(5)
@@ -100,33 +100,35 @@ def main():
   bids=a['bids'];scope={r[0]for r in bids}
   inv=ad('/adv/v1/promotion/count')
   ids=sorted({x['advertId']for g in inv['adverts']if g['status']in(9,11)for x in g['advert_list']}|scope)
-  before=states(ids);pr=prices();bal=budgets(list(scope));pending=[]
+  before=states(ids);e.update(stage='campaigns',before=before);save();pr=prices();bal=budgets(list(scope));pending=[]
   for bid_c,nm,zone,old,target in bids:
    cp=before[str(bid_c)]
-   assert cp['currency']=='CNY'and cp['settings']['payment_type']=='cpc'and cp['status']==9 and cp['settings']['placements'][zone]
-   assert pr[str(nm)]['vendorCode']==a['identities'][str(nm)]
+   assert cp['currency']=='CNY'and cp['settings']['payment_type']=='cpc'and cp['status']==9 and cp['settings']['placements'][zone], 'Campaign not active CPC correct placement: '+str(bid_c)
+   assert pr[str(nm)]['vendorCode']==a['identities'][str(nm)],'Vendor code differs: '+str(nm)
    m=member(cp,nm);assert m and m['bids_kopecks'][zone]in(old,target),'Unexpected current bid'
    assert 0<old<target
    if m['bids_kopecks'][zone]!=target:pending.append((bid_c,nm,zone,target))
-  minima={}
+  e['stage']='minimum';save();minima={}
   for bid_c in sorted(scope):
    rows=[r for r in pending if r[0]==bid_c]
    if not rows:continue
    zone=rows[0][2];assert all(r[2]==zone for r in rows)
    q=quote(bid_c,[r[1]for r in rows],zone);minima[str(bid_c)]=q
    assert all(0<q.get(r[1],999999)<=r[3]for r in rows),'Minimum above approved reduction'
-  ms=read_stock(list(a['identities'].values()),'msk')
+  e['stage']='stock';save();ms=read_stock(list(a['identities'].values()),'msk')
   assert ms['coverage_complete']and ms['cost_currency']=='CNY'
-  source=c.get(a['source_key']);assert source['status']=='complete'
+  e.update(stage='economics',native_stock=ms);save();source=c.get(a['source_key']);assert source['status']=='complete','Economic source incomplete'
   sm={r['article']:r for r in ms['rows']};models={}
   for n,art in a['identities'].items():
+   e['stage']='economics:'+n;save()
    row=sm[art];g=pr[n];vs={z['discountedPrice']for z in g['sizes']};assert len(vs)==1
-   price=next(iter(vs));assert price>0 and row['price']>0 and row['stock']-row['reserve']>0
+   price=next(iter(vs));assert price>0 and row['price']>0 and row['stock']-row['reserve']>0,'Missing price,cost or free stock: '+n
    base=source['full_growth_inputs']['economics']['rows'][n];assert base['period_to']>='2026-12-06'
    q=a['scenario_buyout'];cost=row['price']/100
    profit=q*(price*(1-(base['commission_pct']+base['tax_pct']+base['payment_reserve_pct'])/100)-cost)-base['logistics_cny']-.05*price
    assert profit>0,'Current scenario not positive at DRR5'
    models[n]=dict(price=price,cogs=cost,scenario_buyout=q,profit_at_drr5=profit,scenario_not_actual=True,historical_logistics=True)
+  e.update(stage='published_stock',models=models);save()
   chars=[v['sizeID']for n in a['identities']for v in pr[n]['sizes']]
   posted={}
   for wh in(2126188,2373413):posted[str(wh)]=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh),'POST',{'chrtIds':chars})
@@ -149,7 +151,7 @@ def main():
   e.update(status='verified',after=final,items=[dict(cid=r[0],nm=r[1],zone=r[2],target=r[4],status='verified'if any(x[1]==r[1]for x in pending)else'already_done')for r in bids],prices_unchanged=True,other_campaigns_unchanged=True,budget_after=budgets(list(scope)),verified_at=stamp());save()
   print('Verified private receipt saved')
  except Exception as ex:
-  e.update(status='needs_readback'if e['wb_writes']else'blocked_before_write',reason=str(ex)[:250],stopped_at=stamp());save()
+  e.update(status='needs_readback'if e['wb_writes']else'blocked_before_write',reason=type(ex).__name__+': '+str(ex)[:220],stopped_at=stamp());save()
   raise RuntimeError('Stopped inspect private receipt never replay writes')from None
  finally:
   if leased:c.release(ROOT)
