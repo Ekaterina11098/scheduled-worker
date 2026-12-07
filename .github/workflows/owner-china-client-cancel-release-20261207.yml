@@ -100,8 +100,20 @@ jobs:
               source['owner_fixed_cancel_restoration']=dict(demand_used_for_targets=False,old_demand_observed_at=baseline['started'],only_cabinet=2)
               return source
           performance.preflight=owner_preflight;service.capture=owner_capture
+          base_decision=service.resume_decision
+          def owner_decision(data,now):
+              # Prior programming failure inherited an unrelated statistics wait.
+              # Keep every real shared endpoint deadline intact; this owner plan never calls statistics.
+              if data.get('last_error')=="'order_catalog'" and not data.get('registry') and not data.get('full_plan'):
+                  return 'collect'
+              return base_decision(data,now)
+          service.resume_decision=owner_decision
           def exact(g,a,source,blocked,frozen=(),*args,**kwargs):
-              reserve=source['unposted_orders'];catalog=reserve['ledger_candidate']['order_catalog']
+              reserve=source['unposted_orders']
+              from stock_current_order_reserve import ledger_key
+              ledger=g.STOCK_SHARED_ORDERS.get(ledger_key(g,source))
+              if not ledger or ledger.get('order_catalog_complete') is not True:raise Stopped('Complete durable current-order catalog required')
+              catalog=ledger['order_catalog']
               proof=source.get('cancellation_credit') or reserve.get('cancellation_credit')
               if not proof:raise Stopped('Fresh cancellation entitlement proof missing')
               current={identity(u):u for u in catalog}
