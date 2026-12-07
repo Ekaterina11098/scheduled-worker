@@ -1,0 +1,132 @@
+name: Owner36 exact manual OOO one unit07Dec
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner36-ooo-manual-20261207.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_supervision.py
+            stock_supervised_entry.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 2a91bb99701196e2704ac7fdc629f9371a6b6f7c
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-stock-supervision-v1-
+      - name: Fresh stock calculation and verified stock reports
+        id: supervision
+        env:
+          STOCK_SUPERVISION_CACHE_DIR: ${{ runner.temp }}/stock-supervision
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: ${{ github.event_name == 'workflow_dispatch' && inputs.slot || ((github.event.schedule == '0 2 * * *' || github.event.schedule == '10,20,30,40,50 2 * * *' || github.event.schedule == '*/10 3-8 * * *') && '0700' || '1630') }}
+          STOCK_NOTIFICATIONS_ENABLED: 'true'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python - <<'PY'
+          import os,json,time,sys,math
+          sys.path.insert(0,'private-source')
+          from stock_supervision import resolve_destination
+          import stock_regular_service as service
+          import stock_performance as performance
+          from stock_regular_job import connection,send
+          from stock_operation_store import Store,canonical,digest,Stopped
+          from stock_batch_transport import locations_for_article
+          from stock_owner36_manual import install,ART,SLOT,RUN,APPROVAL,ACTION
+          resolve_destination()
+          install()
+          db=connection();s=Store(db,postgres=True)
+          reference=json.loads(s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-07:0700',)).fetchone()[0])['source']
+          with s.transaction():s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',(APPROVAL,canonical(dict(approval=ACTION,owner_command='36-ethelbag-brown: выставь освободившуюся на ООО',created=time.time())),'{}',digest(ACTION),'owner-manual-approval',time.time()))
+          base_preflight=performance.preflight;base_capture=service.capture
+          performance.preflight=lambda g,shared,orders=True:base_preflight(g,shared,orders=False)
+          def capture(g,scope=None,sales=None):
+              source=base_capture(g,{ART},reference['sales'])
+              source['owner_fixed_manual_approval']=dict(demand_used_for_target=False,approval=APPROVAL,old_demand_observed_at=reference['started'])
+              return source
+          service.capture=capture
+          def exact(g,a,source,blocked,frozen=(),*args,**kw):
+              if ART in blocked or ART in source['unposted_orders']['blocked']:raise Stopped('Article locked or capacity unknown')
+              cards=service.restored_cards(source);n=4 if ART in source.get('ozon',{}).get('locations',{}) else 3
+              before=a.before_quantities(ART,cards[:n],source['fbs'][:n])
+              if any(v is not None and (type(v) not in(int,float) or not math.isfinite(v) or v<0 or v!=int(v)) for v in before):raise Stopped('Unknown or non-integral FBS')
+              before=[None if v is None else int(v) for v in before]
+              if before[0] is None:raise Stopped('OOO card inactive or absent')
+              if (ART,0) in set(tuple(x) for x in frozen):return dict(created_at=time.time(),articles=[],manual=[],blocked=[],total_operations=0,total_articles=0,decreases=0,increases=0)
+              target=list(before);target[0]+=1
+              reserve=source['unposted_orders']
+              if sum(v or 0 for v in target)>reserve['available_moscow'][ART]:raise Stopped('Owner unit consumed by new order or existing exposure')
+              if reserve.get('native_reserves',{}).get(ART)!=0:raise Stopped('Native reserve not proven zero')
+              locations=locations_for_article(g,cards[:3],ART,source['warehouses'][:3])
+              if n==4:locations.append(source['ozon']['locations'][ART])
+              member=dict(article=ART,moscow=source['moscow_raw'][ART],available_moscow=reserve['available_moscow'][ART],pending_unposted=reserve['pending'].get(ART,0),pending_proof_digest=reserve['digest'],before=before,target=target,locations=locations,operations=[dict(cabinet=0,before=before[0],target=target[0])])
+              return dict(created_at=time.time(),articles=[member],manual=[],blocked=[],total_operations=1,total_articles=1,decreases=0,increases=1)
+          service.plan_source=exact
+          try:print(json.dumps(service.run(connection,send,SLOT)),flush=True)
+          finally:db.close()
+          
+          PY
+      - uses: actions/cache/save@v4
+        if: always() && steps.supervision.outputs.cache_changed == 'true'
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
+
+# Owner26Nov: MS demand document dates limited to trailing seven days; prior reserve ledger retained.
