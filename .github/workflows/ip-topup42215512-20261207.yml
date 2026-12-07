@@ -1,9 +1,6 @@
 name: IP single approved1000 topup Dec7
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/ip-topup42215512-20261207.yml'
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
