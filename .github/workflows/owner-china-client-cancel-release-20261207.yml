@@ -104,8 +104,8 @@ jobs:
           def owner_decision(data,now):
               # Prior programming failure inherited an unrelated statistics wait.
               # Keep every real shared endpoint deadline intact; this owner plan never calls statistics.
-              if data.get('last_error')=="'order_catalog'" and not data.get('registry') and not data.get('full_plan'):
-                  return 'collect'
+              if data.get('last_error') in ("'order_catalog'",'Invalid or unknown FBS') and not data.get('registry'):
+                  return 'execute' if data.get('full_plan') else 'collect'
               return base_decision(data,now)
           service.resume_decision=owner_decision
           def exact(g,a,source,blocked,frozen=(),*args,**kwargs):
@@ -128,7 +128,7 @@ jobs:
                   try:
                       if art in blocked or art in reserve['blocked']:raise Stopped('Unresolved order/stock lock')
                       n=4 if art in source.get('ozon',{}).get('locations',{}) else 3
-                      before=a.before_quantities(art,cards[:n],source['fbs'][:n])
+                      before=integer_quantities(a.before_quantities(art,cards[:n],source['fbs'][:n]))
                       cap=reserve['available_moscow'][art]
                       freezes=set(tuple(x) for x in frozen)|{(art,i) for i in range(n) if i!=2}
                       target,keys=restore(g,a,art,cap,cards[:n],source['fbs'][:n],source['sales'][:n],before,limited,freezes,warehouses=source['warehouses'])
@@ -147,6 +147,19 @@ jobs:
               audit=dict(complete=True,scope=AUDIT,observed_at=reserve['observed_at'],physical_observed_at=reserve['physical_observed_at'],affected=affected,rows=audit_rows,only_write_cabinet=2,planned_units=sum(m['target'][2]-m['before'][2] for m in members))
               with store.transaction():store.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(AUDIT,canonical(audit),'{}',digest({}),'technical-no-executor',time.time()))
               return dict(created_at=time.time(),articles=members,manual=[],blocked=holds,total_operations=len(members),total_articles=len(members),decreases=0,increases=len(members))
+          def integer_quantities(values):
+              import math
+              if any(v is not None and (type(v) not in (int,float) or not math.isfinite(v) or v<0 or v!=int(v)) for v in values):raise Stopped('Unknown or non-integral FBS')
+              return [None if v is None else int(v) for v in values]
+          original_prepare=service.prepare_members
+          def owner_prepare(store,g,plan,source,observed,cards,entry,registry,**kw):
+              for member in plan['articles']:
+                  if member['article'] in registry:continue
+                  member['before']=integer_quantities(member['before']);member['target']=integer_quantities(member['target'])
+                  for op in member['operations']:
+                      op['before'],op['target']=integer_quantities([op['before'],op['target']])
+              return original_prepare(store,g,plan,source,observed,cards,entry,registry,**kw)
+          service.prepare_members=owner_prepare
           service.plan_source=exact
           try:print(json.dumps(service.run(connection,send,'2026-12-07:owner-china-client-cancel-release')),flush=True)
           finally:db.close()
