@@ -1,0 +1,155 @@
+name: Owner China cancelled stock restoration07Dec
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-china-client-cancel-release-20261207.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_supervision.py
+            stock_supervised_entry.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 6fbd9cd104ffd1e20d1f1b9679b05e8eedba1965
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-stock-supervision-v1-
+      - name: Fresh stock calculation and verified stock reports
+        id: supervision
+        env:
+          STOCK_SUPERVISION_CACHE_DIR: ${{ runner.temp }}/stock-supervision
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: ${{ github.event_name == 'workflow_dispatch' && inputs.slot || ((github.event.schedule == '0 2 * * *' || github.event.schedule == '10,20,30,40,50 2 * * *' || github.event.schedule == '*/10 3-8 * * *') && '0700' || '1630') }}
+          STOCK_NOTIFICATIONS_ENABLED: 'true'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python - <<'PY'
+          import os,json,time,sys,copy
+          sys.path.insert(0,'private-source')
+          from stock_supervision import resolve_destination
+          import stock_regular_service as service
+          from stock_regular_job import connection,send
+          from stock_operation_store import Store,canonical,digest,Stopped
+          from stock_batch_transport import locations_for_article
+          from stock_cancellation_credit import target as restore
+          from stock_current_order_reserve import identity
+          ROOT='technical:stock-daily:2026-12-07:owner-china-client-cancel-release'
+          AUDIT='technical:owner-client-cancel-audit:2026-12-07'
+          resolve_destination()
+          db=connection();store=Store(db,postgres=True)
+          baseline=json.loads(store.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-07:0700',)).fetchone()[0])['source'];db.commit()
+          old_units=baseline['unposted_orders']['units']
+          wanted={identity(u):u for u in old_units if u['cabinet']==2 and u.get('wb_status')=='canceled_by_client' and u.get('supplier_status') in ('new','confirm') and not u.get('cancelled_before_ship')}
+          articles={u['article'] for u in wanted.values()}
+          base_preflight=service.preflight;base_capture=service.capture
+          def owner_preflight(g,shared,orders=True):return base_preflight(g,shared,orders=False)
+          def owner_capture(g,scope=None,sales=None):
+              selected=articles if scope is None else set(scope)&articles
+              source=base_capture(g,selected,baseline['sales'])
+              source['owner_fixed_cancel_restoration']=dict(demand_used_for_targets=False,old_demand_observed_at=baseline['started'],only_cabinet=2)
+              return source
+          service.preflight=owner_preflight;service.capture=owner_capture
+          def exact(g,a,source,blocked,frozen=(),*args,**kwargs):
+              reserve=source['unposted_orders'];catalog=reserve['ledger_candidate']['order_catalog']
+              proof=source.get('cancellation_credit') or reserve.get('cancellation_credit')
+              if not proof:raise Stopped('Fresh cancellation entitlement proof missing')
+              current={identity(u):u for u in catalog}
+              affected={key:u for key,u in current.items() if key in wanted and u.get('cancelled_before_ship') is True}
+              limited=dict(proof,records={k:r for k,r in proof['records'].items() if k in affected and r['cabinet']==2})
+              cards=service.restored_cards(source);members=[];holds=[];audit_rows={}
+              considered=set(source['calculation_scope'])
+              for art in sorted(articles):
+                  changed=[u for u in affected.values() if u['article']==art]
+                  audit_rows[art]=dict(cancelled_orders=len(changed),ids=[u['id'] for u in changed],physical=reserve['physical_moscow'].get(art),pending=reserve['pending'].get(art,0),free=reserve['available_moscow'].get(art),write='not_planned',blocked=reserve['blocked'].get(art))
+                  if art not in considered:continue
+                  try:
+                      if art in blocked or art in reserve['blocked']:raise Stopped('Unresolved order/stock lock')
+                      n=4 if art in source.get('ozon',{}).get('locations',{}) else 3
+                      before=a.before_quantities(art,cards[:n],source['fbs'][:n])
+                      cap=reserve['available_moscow'][art]
+                      freezes=set(tuple(x) for x in frozen)|{(art,i) for i in range(n) if i!=2}
+                      target,keys=restore(g,a,art,cap,cards[:n],source['fbs'][:n],source['sales'][:n],before,limited,freezes,warehouses=source['warehouses'])
+                      if any(target[i]!=before[i] for i in range(n) if i!=2):raise Stopped('Non-China target forbidden')
+                      if target[2] is None:raise Stopped('China card absent or inactive')
+                      if target[2]<before[2] or target[2]-before[2]>len(changed):raise Stopped('Beyond cancelled owner allowance')
+                      audit_rows[art].update(before_china=before[2],target_china=target[2],add=target[2]-before[2],write='planned' if keys else 'no_safe_entitlement_or_capacity')
+                      if not keys:continue
+                      locations=locations_for_article(g,cards[:3],art,source['warehouses'][:3])
+                      if n==4:locations.append(source['ozon']['locations'][art])
+                      if locations[2] is None:raise Stopped('China location missing')
+                      member=dict(article=art,moscow=source['moscow_raw'][art],available_moscow=cap,pending_unposted=reserve['pending'].get(art,0),pending_proof_digest=reserve['digest'],before=before,target=target,locations=locations,operations=[dict(cabinet=2,before=before[2],target=target[2])],cancellation_credit=dict(scope=ROOT,source_digest=digest(proof),observed_at=proof['observed_at'],baseline=list(before),keys=keys))
+                      members.append(member)
+                  except (ValueError,TypeError,g.CheckError,Stopped) as exc:
+                      holds.append(dict(article=art,reason=str(exc)));audit_rows[art]['write']='hold';audit_rows[art]['reason']=str(exc)
+              audit=dict(complete=True,scope=AUDIT,observed_at=reserve['observed_at'],physical_observed_at=reserve['physical_observed_at'],affected=affected,rows=audit_rows,only_write_cabinet=2,planned_units=sum(m['target'][2]-m['before'][2] for m in members))
+              with store.transaction():store.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(AUDIT,canonical(audit),'{}',digest({}),'technical-no-executor',time.time()))
+              return dict(created_at=time.time(),articles=members,manual=[],blocked=holds,total_operations=len(members),total_articles=len(members),decreases=0,increases=len(members))
+          service.plan_source=exact
+          try:print(json.dumps(service.run(connection,send,'2026-12-07:owner-china-client-cancel-release')),flush=True)
+          finally:db.close()
+          
+          PY
+      - uses: actions/cache/save@v4
+        if: always() && steps.supervision.outputs.cache_changed == 'true'
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
+
+# Owner26Nov: MS demand document dates limited to trailing seven days; prior reserve ledger retained.
