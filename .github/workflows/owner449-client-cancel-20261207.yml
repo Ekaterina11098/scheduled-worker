@@ -1,5 +1,8 @@
 name: Owner449 one unit and client cancellation audit07Dec
 on:
+  schedule:
+    - cron: '25,35,45,55 9 * * *'
+    - cron: '*/10 10-13 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -72,6 +75,7 @@ jobs:
           TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
           AUTO_STOCK_FAIL_FAST: '1'
         run: |
+          if [ "${GITHUB_EVENT_NAME}" = schedule ] && [ "$(date -u +%F)" != 2026-12-07 ]; then exit 0; fi
           python warehouse_id_patch.py private-source
           python - <<'PY'
           import os,json,time,sys
