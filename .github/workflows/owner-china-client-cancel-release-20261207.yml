@@ -91,14 +91,15 @@ jobs:
           old_units=baseline['unposted_orders']['units']
           wanted={identity(u):u for u in old_units if u['cabinet']==2 and u.get('wb_status')=='canceled_by_client' and u.get('supplier_status') in ('new','confirm') and not u.get('cancelled_before_ship')}
           articles={u['article'] for u in wanted.values()}
-          base_preflight=service.preflight;base_capture=service.capture
+          import stock_performance as performance
+          base_preflight=performance.preflight;base_capture=service.capture
           def owner_preflight(g,shared,orders=True):return base_preflight(g,shared,orders=False)
           def owner_capture(g,scope=None,sales=None):
               selected=articles if scope is None else set(scope)&articles
               source=base_capture(g,selected,baseline['sales'])
               source['owner_fixed_cancel_restoration']=dict(demand_used_for_targets=False,old_demand_observed_at=baseline['started'],only_cabinet=2)
               return source
-          service.preflight=owner_preflight;service.capture=owner_capture
+          performance.preflight=owner_preflight;service.capture=owner_capture
           def exact(g,a,source,blocked,frozen=(),*args,**kwargs):
               reserve=source['unposted_orders'];catalog=reserve['ledger_candidate']['order_catalog']
               proof=source.get('cancellation_credit') or reserve.get('cancellation_credit')
