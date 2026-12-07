@@ -1,0 +1,135 @@
+name: Owner449 one unit and client cancellation audit07Dec
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner449-client-cancel-20261207.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_supervision.py
+            stock_supervised_entry.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 6fbd9cd104ffd1e20d1f1b9679b05e8eedba1965
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ runner.os }}-stock-supervision-v1-
+      - name: Fresh stock calculation and verified stock reports
+        id: supervision
+        env:
+          STOCK_SUPERVISION_CACHE_DIR: ${{ runner.temp }}/stock-supervision
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: ${{ github.event_name == 'workflow_dispatch' && inputs.slot || ((github.event.schedule == '0 2 * * *' || github.event.schedule == '10,20,30,40,50 2 * * *' || github.event.schedule == '*/10 3-8 * * *') && '0700' || '1630') }}
+          STOCK_NOTIFICATIONS_ENABLED: 'true'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python - <<'PY'
+          import os,json,time,sys
+          sys.path.insert(0,'private-source')
+          from stock_supervision import resolve_destination
+          import stock_regular_service as service
+          from stock_regular_job import connection,send
+          from stock_operation_store import Store,canonical,digest,Stopped
+          from stock_batch_transport import locations_for_article
+          ART='449-angelabag-chocolate'
+          AUDIT='technical:owner-client-cancel-audit:2026-12-07'
+          resolve_destination()
+          db=connection();store=Store(db,postgres=True)
+          old=json.loads(store.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-07:0700',)).fetchone()[0])
+          old_units=old['source']['unposted_orders']['units'];db.commit()
+          def exact(g,a,source,blocked,*args,**kwargs):
+              reserve=source['unposted_orders'];catalog=reserve['ledger_candidate']['order_catalog']
+              previous={(u['cabinet'],u['id'],u['article']):u for u in old_units}
+              affected={}
+              for u in catalog:
+                  key=(u['cabinet'],u['id'],u['article'])
+                  if u.get('wb_status')=='canceled_by_client' and u.get('supplier_status') in ('new','confirm') and u.get('cancelled_before_ship') is True:
+                      prior=previous.get(key)
+                      if prior is not None and prior.get('cancelled_before_ship') is False:
+                          affected.setdefault(u['article'],[]).append(u)
+              audit=dict(complete=True,scope=AUDIT,observed_at=reserve['observed_at'],physical_observed_at=reserve['physical_observed_at'],affected=affected,rows={art:dict(removed_orders=len(units),physical=reserve['physical_moscow'].get(art),pending=reserve['pending'].get(art,0),free=reserve['available_moscow'].get(art),blocked=reserve['blocked'].get(art)) for art,units in affected.items()},only_write_article=ART)
+              with store.transaction():store.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(AUDIT,canonical(audit),'{}',digest({}),'technical-no-executor',time.time()))
+              if ART in blocked or ART in reserve['blocked']:raise Stopped('449 blocked or writer lock held')
+              if any(u['id']=='6387915260' for u in reserve['units']):raise Stopped('Cancelled order still holds reserve')
+              cards=service.restored_cards(source);n=4 if ART in source.get('ozon',{}).get('locations',{}) else 3
+              before=a.before_quantities(ART,cards[:n],source['fbs'][:n])
+              if before[2] is None or before[2]>1:raise Stopped('Unexpected China stock; owner approved only target1')
+              target=list(before);target[2]=1
+              if sum(v or 0 for v in target)>reserve['available_moscow'][ART]:raise Stopped('New orders or other cabinet stocks consume owner unit')
+              if source['moscow_raw'][ART]<15:raise Stopped('Physical MSK changed below15; new approval path required')
+              if (ART,2) in frozen_from(args) and before[2]!=1:raise Stopped('Confirmed position changed; no repeat')
+              locations=locations_for_article(g,cards[:3],ART,source['warehouses'][:3])
+              if n==4:locations.append(source['ozon']['locations'][ART])
+              ops=[] if before[2]==1 else [dict(cabinet=2,before=before[2],target=1)]
+              member=dict(article=ART,moscow=source['moscow_raw'][ART],available_moscow=reserve['available_moscow'][ART],pending_unposted=reserve['pending'].get(ART,0),pending_proof_digest=reserve['digest'],before=before,target=target,locations=locations,operations=ops)
+              return dict(created_at=time.time(),articles=[member] if ops else [],manual=[],blocked=[],total_operations=len(ops),total_articles=int(bool(ops)),decreases=0,increases=len(ops))
+          def frozen_from(args):return set(args[0]) if args else set()
+          service.plan_source=exact
+          try:print(json.dumps(service.run(connection,send,'2026-12-07:owner449-client-cancel')),flush=True)
+          finally:db.close()
+          
+          PY
+      - uses: actions/cache/save@v4
+        if: always() && steps.supervision.outputs.cache_changed == 'true'
+        with:
+          path: ${{ runner.temp }}/stock-supervision
+          key: ${{ runner.os }}-stock-supervision-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
+
+# Owner26Nov: MS demand document dates limited to trailing seven days; prior reserve ledger retained.
