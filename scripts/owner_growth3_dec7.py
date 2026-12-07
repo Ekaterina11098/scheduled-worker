@@ -96,58 +96,6 @@ def main():
   for _ in range(12):
    if c.lease(ROOT):leased=True;break
    time.sleep(5)
-  assert leased,'Other advertising transaction busy'
-  cid,nm,zone,old,target=a['bid'];art=a['article']
-  inv=ad('/adv/v1/promotion/count')
-  ids=sorted({x['advertId']for g in inv['adverts']if g['status']in(9,11)for x in g['advert_list']}|{cid})
-  before=states(ids);pr=prices();bal=budgets([cid]);cp=before[str(cid)]
-  assert cp['currency']=='CNY'and cp['settings']['payment_type']=='cpc'and cp['status']==9 and cp['settings']['placements'][zone]
-  m=member(cp,nm);assert m and m['bids_kopecks'][zone]in(old,target),'Unexpected current bid'
-  g=pr[str(nm)];assert g['vendorCode']==art
-  ps={v['discountedPrice']for v in g['sizes']};assert len(ps)==1
-  price=next(iter(ps));assert price>0
-  minimum=quote(cid,[nm],zone);assert 0<minimum.get(nm,999999)<=target
-  ms=read_stock([art],'msk');assert ms['coverage_complete']and ms['cost_currency']=='CNY'
-  r=next(r for r in ms['rows']if r['article']==art)
-  assert r['price']>0 and r['stock']-r['reserve']>0
-  source=c.get(a['source_key']);base=source['full_growth_inputs']['economics']['rows'][str(nm)]
-  assert source['status']=='complete'and base['buyout']>0 and base['period_to']>=a['economics_to']
-  q=base['buyout'];cost=r['price']/100
-  before_ads=q*(price*(1-(base['commission_pct']+base['tax_pct']+base['payment_reserve_pct'])/100)-cost)-base['logistics_cny']
-  assert before_ads-price*.05>0,'Current model not positive at target DRR'
-  chars=[v['sizeID']for v in g['sizes']];assert chars
-  posted={}
-  for wh in a['warehouses']:
-   posted[str(wh)]=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wh),'POST',{'chrtIds':chars})
-  assert sum(v.get('amount',0)for rows in posted.values()for v in rows.get('stocks',[]))>0,'No published stock'
-  e.update(before=before,prices_before=pr,budget_before=bal,minimum=minimum,native_stock=ms,published_stock=posted,model=dict(price=price,cogs=cost,buyout=q,margin_before_ads=before_ads,margin_at_drr5=before_ads-price*.05,basis='Preliminary historical buyout/logistics model; future test DRR not guaranteed'),preflight_completed_at=stamp());save()
-  assert same(states(ids),before)and prices()==pr,'State changed during checks'
-  expected=copy.deepcopy(before);member(expected[str(cid)],nm)['bids_kopecks'][zone]=target
-  if m['bids_kopecks'][zone]==target:
-   e['already_done']=True;actual=before
-  else:
-   body={'bids':[{'advert_id':cid,'nm_bids':[{'nm_id':nm,'bid_kopecks':target,'placement':'search'}]}]}
-   k,j=txn('bid','/api/advert/v1/bids','PATCH',body)
-   actual=verify(expected);done(k,j,actual[str(cid)])
-  afterprices=prices();assert afterprices==pr,'Prices changed externally'
-  after=verify(expected)
-  e.update(status='verified',after=after,prices_unchanged=True,other_campaigns_unchanged=same({k:v for k,v in before.items()if k!=str(cid)},{k:v for k,v in after.items()if k!=str(cid)}),budget_after=budgets([cid]),verified_at=stamp(),funding_writes=0);save()
-  receipt=ROOT+':campaign:'+str(cid)
-  c.put(receipt,dict(status='verified',before=before[str(cid)],after=after[str(cid)],verified_at=stamp(),execution_key=ROOT+':execution'))
-  registry=c.get('china_agent:verified_campaign_state:v1')or{};registry[str(cid)]=receipt;c.put('china_agent:verified_campaign_state:v1',registry)
-  print('Owner single restoration completed; private receipt saved')
- except Exception as ex:
-  e.update(status='needs_readback'if e['wb_writes']else'blocked_before_write',reason=str(ex)[:250],stopped_at=stamp());save()
-  raise RuntimeError('Owner restoration stopped; inspect private receipt before any recovery')from None
- finally:
-  if leased:c.release(ROOT)
-  requests.sessions.Session.request=original
-if __name__=='__main__':main(
- try:
-  validate_identity(c,WB())
-  for _ in range(12):
-   if c.lease(ROOT):leased=True;break
-   time.sleep(5)
   assert leased,'Other transaction busy'
   bids=a['bids'];add=a['add'];cid=add['cid'];nmadd=add['nm'];target=add['target']
   scope={r[0]for r in bids}|{cid}
