@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 concurrency:
   group: ooo-arenas80-audit-read-only
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   read:
     runs-on: ubuntu-latest
@@ -24,4 +24,5 @@ jobs:
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
         run: python -u scripts/ooo_arenas80_audit_dec7.py
+
 
