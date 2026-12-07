@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import requests
 from china_cloud_cost_control import Cache,WB,validate_identity,stamp,projection
 from china_moysklad_read import read_stock
-ROOT='china_agent:owner_add8_search:2026-12-07:v1'
+ROOT='china_agent:owner_add8_search:2026-12-07:v2'
 def member(cp,nm):return next((n for n in cp['nm_settings']if n['nm_id']==nm),None)
 def same(a,b):return {k:projection(v)for k,v in a.items()}=={k:projection(v)for k,v in b.items()}
 def main():
@@ -97,7 +97,7 @@ def main():
    if c.lease(ROOT):leased=True;break
    time.sleep(5)
   assert leased,'Other advertising transaction busy'
-  cid=a['campaign_id'];target=a['bid_kopecks'];wanted=a['items'];assert len(wanted)==8 and len({r['nm_id']for r in wanted})==8
+  cid=a['campaign_id'];target=a['bid_kopecks'];wanted=a['items'];assert len(wanted)==3 and len({r['nm_id']for r in wanted})==3
   inv=ad('/adv/v1/promotion/count')
   ids=sorted({x['advertId']for g in inv['adverts']if g['status']in(9,11)for x in g['advert_list']}|{cid})
   before=states(ids);cs=copy.deepcopy(before);cp=cs[str(cid)];pr=prices();bal=budgets([cid])
@@ -129,7 +129,7 @@ def main():
   assert same(states(ids),cs)and prices()==pr,'Concurrent state or price change'
   if pending:
    nms=[it['nm_id']for it in pending]
-   k,j=txn('add8','/adv/v0/auction/nms','PATCH',{'nms':[{'advert_id':cid,'nms':{'add':nms,'delete':[]}}]})
+   k,j=txn('add3','/adv/v0/auction/nms','PATCH',{'nms':[{'advert_id':cid,'nms':{'add':nms,'delete':[]}}]})
    for delay in(0,2,4,8):
     if delay:time.sleep(delay)
     actual=states(ids)

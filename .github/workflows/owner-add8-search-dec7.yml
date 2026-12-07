@@ -1,4 +1,4 @@
-name: Owner exact Dec7 approved advertising package
+name: Owner three available search slots
 on:
   push:
     branches: [main]
@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   apply:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute owner approved eight search additions noTelegram'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute three available owner approved search additions noTelegram'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
