@@ -1,9 +1,6 @@
 name: Owner read-only449 reserve07Dec
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/owner449-reserve-20261207.yml']
 permissions:
   contents: read
 concurrency:
