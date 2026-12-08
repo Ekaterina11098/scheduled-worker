@@ -1,0 +1,63 @@
+name: Read return costs for authorized China Excel
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/read-china-excel-costs-20261201-06.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: china-excel-costs-20261201-06
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Read actual costs privately without accounting writes
+      shell: python
+      env:
+        MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      run: "import os,sys,datetime as dt,urllib.request,xml.etree.ElementTree as ET\nfrom decimal import Decimal,ROUND_FLOOR\n\
+        sys.path.insert(0,'scripts')\nimport fbs_document_chain as m\nROOT='weekly_report_review:china:20261201_20261206:'\n\
+        class ReadOnly(m.Transport):\n def request(self,base,path,method='GET',body=None,params=None):\n  if base==m.WB or\
+        \ (base==m.MS and method!='GET'):raise m.Stop('Only accounting reads are authorized')\n  return super().request(base,path,method,body,params)\n\
+        t=ReadOnly();db=m.Cache(t);w=m.Worker(t,db,{})\ndef norm(v):return m.href(v).split('?')[0]\ndef rows(path,params=None):return\
+        \ w.ms_rows(path,params)\ndef progress(stage):db.put(ROOT+'excel_cost_progress:v1',{'at':m.now(),'stage':stage,'run_id':os.environ.get('GITHUB_RUN_ID')})\n\
+        try:\n req=db.get(ROOT+'excel_cost_request:v1') or {};assert req.get('authorized_read') is True and req.get('ms_writes_authorized')\
+        \ is False\n previous=db.get(req['scope_key']);assert previous\n progress('checking_base_currency')\n currency=t.request(m.MS,'context/companysettings')['currency']\n\
+        \ assert currency.get('isoCode')=='CNY' and currency.get('rate')==1 and currency.get('default') is True\n scope={k:t.request(m.MS,norm(previous[k])[len(m.MS):])\
+        \ for k in ('organization','agent','store')}\n assert scope['store']['name']=='Гонконг WB FBO'\n products={}\n for\
+        \ a in req['articles']:\n  matches=rows('entity/product',{'filter':'article='+a+';archived=false'})\n  matches=[p\
+        \ for p in matches if p.get('article','').strip().casefold()==a]\n  assert len(matches)==1,'Product matching is missing\
+        \ or ambiguous'\n  products[a]=matches[0]\n progress('reading_actual_unit_costs')\n stock=rows('report/stock/all',{'filter':'store='+norm(scope['store'])+';stockMode=all;quantityMode=all'})\n\
+        \ stock={norm(r):r for r in stock}\n costs={};missing=set(req['articles'])\n for a,p in products.items():\n  value=Decimal(str(stock.get(norm(p),{}).get('price')\
+        \ or 0))\n  if value>0:\n   costs[a]={'unit_minor_cny':str(value),'source':'current FBO stock','at':m.now()};missing.remove(a)\n\
+        \ if missing:\n  progress('reading_historical_costs')\n  filt=';'.join(k+'='+norm(scope[k]) for k in ('organization','agent','store'))\n\
+        \  demands=rows('entity/demand',{'filter':filt+';applicable=true','order':'moment,desc'})\n  for demand in demands:\n\
+        \   if not missing:break\n   offset=0;ps=[]\n   while True:\n    page=t.request(m.MS,'entity/demand/'+demand['id']+'/positions',params={'expand':'assortment','fields':'stock','limit':100,'offset':offset})\n\
+        \    batch=page['rows'];ps+=batch;offset+=len(batch)\n    if offset==page['meta']['size']:break\n    assert batch\
+        \ and offset<page['meta']['size']\n   for a in list(missing):\n    matched=[p for p in ps if norm(p['assortment'])==norm(products[a])]\n\
+        \    if not matched:continue\n    units={Decimal(str(p.get('stock',{}).get('cost') or 0))/Decimal(str(p['quantity']))\
+        \ for p in matched if p['quantity']>0}\n    units={v for v in units if v>0}\n    if not units:continue\n    assert\
+        \ len(units)==1,'Historical unit cost is ambiguous'\n    costs[a]={'unit_minor_cny':str(next(iter(units))),'source':'historical\
+        \ demand','demand_id':demand['id'],'demand_name':demand['name'],'moment':demand['moment'],'at':m.now()};missing.remove(a)\n\
+        \ assert not missing,'Actual return costs are missing'\n progress('reading_official_exchange_rate')\n today=dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()\n\
+        \ url='https://www.cbr.ru/scripts/XML_daily.asp?date_req='+today.strftime('%d/%m/%Y')\n with urllib.request.urlopen(url,timeout=45)\
+        \ as r:xml=r.read()\n tree=ET.fromstring(xml)\n effective=dt.datetime.strptime(tree.attrib['Date'],'%d.%m.%Y').date()\n\
+        \ assert 0<=(today-effective).days<=7,'Official exchange-rate date is stale or in the future'\n vals=[v for v in tree.findall('Valute')\
+        \ if v.findtext('CharCode')=='CNY'];assert len(vals)==1\n v=vals[0];rate=Decimal(v.findtext('Value').replace(',','.'));nominal=Decimal(v.findtext('Nominal'));assert\
+        \ rate>0 and nominal>0\n ck={}\n for a,cost in costs.items():\n  unit=Decimal(cost['unit_minor_cny'])/100\n  rub=unit*12\n\
+        \  exact=rub*nominal/rate\n  ck[a]=int(exact.to_integral_value(rounding=ROUND_FLOOR))\n  assert ck[a]>0\n  cost.update(unit_cny=str(unit),unit_rub=str(rub),unit_report_cny_exact=str(exact),CK=ck[a])\n\
+        \ result={'status':'complete','at':m.now(),'ms_writes':0,'CK':ck,'costs':costs,'currency':'CNY','ms_base_currency':currency,'fx':{'source':url,'requested_date':today.isoformat(),'effective_date':effective.isoformat(),'rub':str(rate),'nominal':str(nominal)},'source_library_file_id':req['source_library_file_id'],'run_id':os.environ.get('GITHUB_RUN_ID')}\n\
+        \ db.put(ROOT+'excel_costs:v1',result);progress('complete');print('Requested return costs and official exchange rate\
+        \ saved privately; no accounting writes.')\nexcept Exception as exc:\n db.put(ROOT+'excel_cost_error:v1',{'at':m.now(),'type':type(exc).__name__,'error':str(exc),'run_id':os.environ.get('GITHUB_RUN_ID')});print('Cost\
+        \ reading stopped; private diagnostic saved.');sys.exit(1)\n"
