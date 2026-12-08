@@ -1,0 +1,27 @@
+name: Diagnose rejected linked return without accounting changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/diagnose-china-december-return-20261208.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: china-weekly-accounting-20261201-06
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Reconcile existing returns and read original templates
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261201_20261206:'
+        run: python scripts/inspect_weekly_return_rejection.py
