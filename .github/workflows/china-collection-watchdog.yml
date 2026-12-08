@@ -73,11 +73,22 @@ jobs:
            meta=get(base)
            assert meta['state']=='active','China collection workflow is disabled'
            runs=get(base+'/runs?per_page=30')['workflow_runs']
+           stale_cancelled=[]
+           for run in runs:
+            created=datetime.fromisoformat(run['created_at'].replace('Z','+00:00'))
+            if run.get('status')!='queued' or now.timestamp()-created.timestamp()<7200:continue
+            runbase='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+str(run['id'])
+            jobs=get(runbase+'/jobs?per_page=100')['jobs']
+            if any(j.get('status') not in ('queued','waiting','pending') or j.get('steps') for j in jobs):continue
+            request=urllib.request.Request(runbase+'/cancel',data=b'',headers=headers,method='POST')
+            with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
+            stale_cancelled.append(run['id'])
+           runs=[r for r in runs if r['id'] not in stale_cancelled]
            states=[repo.get('events',kind+'-china-two-hour:'+day) or {} for kind in ('reviews','questions')]
            key='china-collection-watchdog:'+day
            previous=repo.get('events',key) or {}
            selected=due(local,states,runs,previous.get('attempt_at',0))
-           record=dict(previous,checked_at=now.timestamp(),selected=selected,run_id=os.environ['GITHUB_RUN_ID'])
+           record=dict(previous,checked_at=now.timestamp(),selected=selected,run_id=os.environ['GITHUB_RUN_ID'],stale_cancelled=stale_cancelled)
            if selected:
             record.update(attempt_at=now.timestamp(),dispatch_status='unknown')
             with repo.transaction():repo.put('events',key,record)
