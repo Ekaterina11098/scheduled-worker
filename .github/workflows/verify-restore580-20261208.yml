@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: 7b9ae79c6d8237e3b8db0098fa53c5c9e74e23ba
+          ref: cbcea147e487fe4703bd07aa46266b75f8d0cef3
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
           path: private-source
@@ -37,4 +37,4 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           AUTO_STOCK_FAIL_FAST: '1'
         run: |
-          python -m unittest test_stock_restore580 test_stock_all_ip_disabled test_stock_ip_belts_no_action test_stock_ozon_four_pause
+          python -m unittest test_stock_china_trash_zero test_stock_restore580 test_stock_all_ip_disabled test_stock_ip_belts_no_action test_stock_ozon_four_pause
