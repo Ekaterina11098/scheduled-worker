@@ -1,0 +1,89 @@
+name: Recover missing China collection automatically
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/china-collection-watchdog.yml']
+  schedule:
+    - cron: '27,47 * * * *'
+  workflow_run:
+    workflows: ['Keep approved review and question publishing alive', 'China reviews and questions every two hours']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: china-collection-watchdog
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /review-approval-preparation/review_telegram_approval.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install 'psycopg[binary]==3.2.10'
+      - name: Dispatch only a missing China cycle with active-run and duplicate protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import os,sys,json,time,hmac,hashlib,urllib.request
+          from datetime import datetime,timezone
+          from zoneinfo import ZoneInfo
+          import psycopg
+          sys.path.insert(0,'review-approval-preparation')
+          from review_telegram_approval import Repository
+          ACTIVE={'queued','in_progress','waiting','pending','requested'}
+          def due(local,states,runs,last):
+           if local.minute<25 and local.hour%2==0:return False
+           if any(r.get('status') in ACTIVE for r in runs):return False
+           if local.timestamp()-last<600:return False
+           slot=local.date().isoformat()+':'+str(local.hour//2*2).zfill(2)
+           return any(s.get('cycle_slot')!=slot or s.get('status')!='complete' for s in states)
+          sample=datetime(2026,12,8,14,30,tzinfo=ZoneInfo('Europe/Moscow'))
+          complete=[dict(cycle_slot='2026-12-08:14',status='complete')]*2
+          assert not due(sample,complete,[],0)
+          assert due(sample,[{}],[],0)
+          assert not due(sample,[{}],[dict(status='in_progress')],0)
+          assert not due(sample,[{}],[],sample.timestamp()-60)
+          root=os.environ['SUPABASE_SECRET_KEY'].encode()
+          pw=hmac.new(root,b'veschi:review-approval-login:20261015:v1',hashlib.sha256).hexdigest()
+          base='https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/workflows/reviews-china-two-hour.yml'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json'}
+          def get(url):
+           with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=30) as r:return json.load(r)
+          with psycopg.connect(host='aws-0-eu-central-1.pooler.supabase.com',port=5432,dbname='postgres',user='review_approval_login_20261015.abxgjoqlddhtcmjcjwxw',password=pw,sslmode='require',autocommit=True,connect_timeout=15,options='-c statement_timeout=30000') as conn:
+           repo=Repository(conn,postgres=True)
+           conn.execute("SELECT pg_advisory_lock(hashtextextended('china-collection-watchdog-v1',0))")
+           now=datetime.now(timezone.utc);local=now.astimezone(ZoneInfo('Europe/Moscow'));day=local.date().isoformat()
+           row=conn.execute("select payload from review_approval.source_cache where cache_key='reviews:telegram-approval:config:v1'").fetchone()
+           cfg=row[0] if row else {}
+           assert all(cfg.get(k) for k in ('enabled','new_notices_enabled','destination_verified'))
+           group=conn.execute("select payload from review_approval.source_cache where cache_key='reviews:content-group:v1'").fetchone()
+           assert group and group[0].get('enabled') and group[0].get('destination_verified')
+           meta=get(base)
+           assert meta['state']=='active','China collection workflow is disabled'
+           runs=get(base+'/runs?per_page=30')['workflow_runs']
+           states=[repo.get('events',kind+'-china-two-hour:'+day) or {} for kind in ('reviews','questions')]
+           key='china-collection-watchdog:'+day
+           previous=repo.get('events',key) or {}
+           selected=due(local,states,runs,previous.get('attempt_at',0))
+           record=dict(previous,checked_at=now.timestamp(),selected=selected,run_id=os.environ['GITHUB_RUN_ID'])
+           if selected:
+            record.update(attempt_at=now.timestamp(),dispatch_status='unknown')
+            with repo.transaction():repo.put('events',key,record)
+            request=urllib.request.Request(base+'/dispatches',data=b'{"ref":"main"}',headers=dict(headers,**{'Content-Type':'application/json'}),method='POST')
+            with urllib.request.urlopen(request,timeout=30) as r:assert r.status==204
+            record['dispatch_status']='accepted'
+           with repo.transaction():repo.put('events',key,record)
+           print(json.dumps(dict(selected=selected,dispatch_status=record.get('dispatch_status'),states=[s.get('cycle_slot') for s in states])))
+          PY
