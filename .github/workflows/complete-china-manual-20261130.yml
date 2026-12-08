@@ -24,7 +24,7 @@ jobs:
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          MANUAL_WEEKLY_ROOT: weekly_report_review:china:20261130_20261130:
+          MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261130_20261130:'
           MANUAL_WEEKLY_PHASE: preflight
         run: |
           """Complete only the owner-authorized private weekly plan; retain all evidence privately."""
