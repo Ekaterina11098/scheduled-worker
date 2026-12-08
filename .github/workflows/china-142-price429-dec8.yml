@@ -1,0 +1,61 @@
+name: China approved single price 142
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/china-142-price429-dec8.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-142-price429-dec8
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          PYTHONPATH: scripts
+        run: |
+          python -u - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache(); key='china_agent:owner_142_price429:2026-12-08:v1:execution'
+          e={'status':'preflight','run_id':os.environ['GITHUB_RUN_ID']}
+          assert c.create(key,e)
+          def save(): c.put(key,e)
+          def wb(path,method='GET',body=None):
+              r=requests.request(method,'https://discounts-prices-api.wildberries.ru'+path,json=body,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,45),allow_redirects=False)
+              assert r.ok,f'{path.split("?")[0]} HTTP {r.status_code}'
+              j=r.json()
+              assert not j.get('error'),str(j.get('errorText','WB error'))[:130]
+              return j['data']
+          def item():
+              g,=wb('/api/v2/list/goods/filter?limit=1000&offset=0&filterNmID=1473245493')['listGoods']
+              assert g['nmID']==1473245493 and g['vendorCode']=='142-ArinaBag-brown' and g['currencyIsoCode4217']=='CNY'
+              assert g['sizes']
+              return {'price':g['sizes'][0]['price'],'seller_price':g['sizes'][0]['discountedPrice'],'discount':g['discount']}
+          try:
+              validate_identity(c,WB())
+              e['before']=item();save()
+              assert e['before']['discount']==50 and e['before']['seller_price'] in (453,429), 'Price or discount changed since review'
+              if e['before']['seller_price']!=429:
+                  e['status']='submitting';save()
+                  u=wb('/api/v2/upload/task','POST',{'data':[{'nmID':1473245493,'price':858,'discount':50}]})
+                  e['upload_id']=u['id'];e['status']='submitted';save()
+                  for i in range(16):
+                      time.sleep(5)
+                      after=item()
+                      if after['seller_price']==429 and after['discount']==50 and after['price']==858:break
+                  else: raise RuntimeError('WB price still differs after upload')
+              else: after=e['before']
+              e.update(status='verified',after=after,verified_at=stamp());save()
+          except Exception as x:
+              e.update(status='attention',reason=str(x)[:200] or type(x).__name__);save();raise
+          PY
