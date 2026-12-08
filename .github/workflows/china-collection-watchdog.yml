@@ -82,7 +82,13 @@ jobs:
             if any(j.get('status') not in ('queued','waiting','pending') or j.get('steps') for j in jobs):continue
             request=urllib.request.Request(runbase+'/cancel',data=b'',headers=headers,method='POST')
             try:
-             with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
+             try:
+              with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
+             except urllib.error.HTTPError as forced:
+              if forced.code!=409:raise
+              # GitHub ghost queue: no executing steps, over two hours old.
+              # Native collector lock and durable item receipts still serialize delivery.
+              print(json.dumps(dict(stale_queue_ignored=run['id'],cancel_status=409)))
             except urllib.error.HTTPError as exc:
              if exc.code!=409:raise
              request=urllib.request.Request(runbase+'/force-cancel',data=b'',headers=headers,method='POST')
