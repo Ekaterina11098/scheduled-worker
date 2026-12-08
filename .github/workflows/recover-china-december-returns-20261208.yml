@@ -1,0 +1,107 @@
+name: Complete remaining reconciled returns for authorized China report
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/recover-china-december-returns-20261208.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: china-weekly-accounting-20261201-06
+  cancel-in-progress: false
+jobs:
+  returns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Reconcile and complete only missing linked returns
+      shell: python
+      env:
+        MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261201_20261206:'
+      run: "\"\"\"Resume only rejected weekly returns after live absence reconciliation.\"\"\"\nimport sys,os,json,gzip,urllib.request,urllib.error,datetime,collections\n\
+        from decimal import Decimal\nsys.path.insert(0,'scripts')\nimport fbs_document_chain as m\nROOT=os.environ['MANUAL_WEEKLY_ROOT'];assert\
+        \ ROOT.startswith('weekly_report_review:china:') and ROOT.endswith(':')\nclass Scoped(m.Transport):\n def request(self,base,path,method='GET',body=None,params=None):\n\
+        \  if base==m.WB or (base==m.MS and method!='GET' and not(method=='PUT' and path=='entity/salesreturn/new')):raise\
+        \ m.Stop('Recovery cannot alter existing accounting documents')\n  return super().request(base,path,method,body,params)\n\
+        t=Scoped();db=m.Cache(t);w=m.Worker(t,db,{})\ndef norm(x):return m.href(x).split('?')[0]\ndef rows(path,params=None):return\
+        \ w.ms_rows(path,params)\ndef doc(kind,uid):return t.request(m.MS,'entity/'+kind+'/'+uid)\ndef positions(kind,uid):return\
+        \ rows('entity/'+kind+'/'+uid+'/positions',{'expand':'assortment'})\ndef article(p):return (p['assortment'].get('article')\
+        \ or '').strip().casefold()\ndef checkpos(ps,wanted,sequence):\n assert len(ps)==len(wanted) and [article(p) for p\
+        \ in ps]==sequence\n assert {article(p):p['quantity'] for p in ps}==wanted\n assert len({norm(p['assortment']) for\
+        \ p in ps})==len(ps) and all(p['price']==0 for p in ps)\ndef progress(stage):db.put(ROOT+'manual_returns_progress:v1',{'at':m.now(),'stage':stage,'run_id':os.environ.get('GITHUB_RUN_ID')})\n\
+        def post_return(body):\n assert body['externalCode'].startswith(prefix+'return-') and body['applicable'] and all(p['price']==0\
+        \ for p in body['positions'])\n owner=db.get(ROOT+'request:v1') or {};current_plan=db.get(ROOT+'manual_plan:v1') or\
+        \ {}\n assert owner.get('writes_authorized') is True and owner.get('status') not in ('cancelled','canceled','revoked','complete')\n\
+        \ assert owner.get('manual_sha256')==current_plan.get('sha256') and owner.get('expected_sales_units')==497 and owner.get('expected_return_units')==5\n\
+        \ assert not rows('entity/salesreturn',{'filter':'externalCode='+body['externalCode']}),'A return appeared before\
+        \ the write; reconcile it instead'\n class NoRedirect(urllib.request.HTTPRedirectHandler):\n  def redirect_request(self,*args,**kwargs):raise\
+        \ m.Stop('Redirect refused')\n headers={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept':'application/json;charset=utf-8','Content-Type':'application/json','Accept-Encoding':'gzip'}\n\
+        \ request=urllib.request.Request(m.MS+'entity/salesreturn',data=json.dumps(body,ensure_ascii=False).encode(),headers=headers,method='POST')\n\
+        \ try:\n  with urllib.request.build_opener(NoRedirect).open(request,timeout=60) as response:\n   raw=response.read()\n\
+        \   if response.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)\n   return json.loads(raw)\n except\
+        \ urllib.error.HTTPError as e:\n  raw=e.read()\n  if e.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)\n\
+        \  try:detail=json.loads(raw)\n  except Exception:detail={'unparsed_response':True}\n  db.put(ROOT+'return_api_error:v1',{'at':m.now(),'http':e.code,'detail':detail,'externalCode':body['externalCode']})\n\
+        \  raise m.Stop('Return API rejected request: HTTP_'+str(e.code)) from None\ndef main():\n global prefix\n progress('reconciling_rejected_return')\n\
+        \ req=db.get(ROOT+'request:v1');plan=db.get(ROOT+'manual_plan:v1');prep=db.get(ROOT+'manual_prepare:v1');result=db.get(ROOT+'documents:v1');diagnosis=db.get(ROOT+'return_diagnosis:v1');error=db.get(ROOT+'manual_error:v1')\n\
+        \ assert req['writes_authorized'] and req['status'] not in ('complete','cancelled','canceled','revoked') and req['manual_sha256']==plan['sha256']==result['source_sha256']\n\
+        \ assert result['status']=='write_outcome_requires_reconciliation' and error['error']=='HTTP_412 POST entity/salesreturn'\n\
+        \ assert diagnosis['status']=='diagnosed'\n assert all(any(e['type']=='salesreturn' and e['id']==d['id'] for e in\
+        \ result['documents']) for d in diagnosis['returns_found'])\n assert not any(d.get('externalCode')==(result.get('pending_write')\
+        \ or {}).get('externalCode') for d in diagnosis['returns_found'])\n prefix='weekly-china-'+plan['report_ids'][0]+'-';sales=plan['sales'];sequence=plan['article_order'];wantedreturns=plan['returns']\n\
+        \ basecur=t.request(m.MS,'context/companysettings')['currency'];assert basecur['isoCode']=='CNY' and basecur['default']\
+        \ and basecur['rate']==1\n common={k:m.meta(prep[k]) for k in ('organization','agent','store')}\n def scope(d):return\
+        \ all(norm(d[k])==norm(prep[k]) for k in ('organization','agent','store'))\n saved={e['type']:e for e in result['documents']\
+        \ if e['type'] in ('customerorder','demand')};assert set(saved)=={'customerorder','demand'}\n order=doc('customerorder',saved['customerorder']['id']);demand=doc('demand',saved['demand']['id'])\n\
+        \ for kind,d in [('customerorder',order),('demand',demand)]:\n  checkpos(positions(kind,d['id']),sales,sequence);assert\
+        \ scope(d) and d['applicable'] and d['sum']==0 and norm(d['rate']['currency'])==norm(basecur) and Decimal(str(d['rate'].get('value',1)))==1\n\
+        \ assert norm(demand['customerOrder'])==norm(order) and [norm(x) for x in order['demands']]==[norm(demand)]\n groups={}\n\
+        \ for a in plan['return_order']:groups.setdefault(prep['basis'][a]['id'],{})[a]=wantedreturns[a]\n returned=collections.Counter();rchecks=[]\n\
+        \ for uid,items in groups.items():\n  progress('checking_basis_'+uid)\n  basis=doc('demand',uid);assert scope(basis)\
+        \ and basis['applicable']\n  ext=prefix+'return-'+uid;found=rows('entity/salesreturn',{'filter':'externalCode='+ext});assert\
+        \ len(found)<=1\n  if found:d=found[0]\n  else:\n   # A 412 rejected the first POST; a fresh query confirms no created\
+        \ return.\n   assert db.claim(ROOT+'return_recovery_claim:'+uid,{'at':m.now(),'source_sha256':plan['sha256'],'confirmed_absent':True,'previous_http':412\
+        \ if (result.get('pending_write') or {}).get('externalCode')==ext else None})\n   ps=positions('demand',uid);cap=collections.Counter()\n\
+        \   for p in ps:cap[article(p)]+=p['quantity']\n   used=collections.Counter()\n   for ref in basis.get('returns',[]):\n\
+        \    old=t.request(m.MS,norm(ref)[len(m.MS):])\n    for p in positions('salesreturn',old['id']):used[article(p)]+=p['quantity']\n\
+        \   for a,q in items.items():assert cap[a]-used[a]>=q\n   template=t.request(m.MS,'entity/salesreturn/new','PUT',{'demand':m.meta(basis)});rate=template['rate']\n\
+        \   currency=t.request(m.MS,norm(rate['currency'])[len(m.MS):]);assert currency['isoCode']=='CNY'\n   assert rate==basis['rate'],'Template\
+        \ must preserve the basis currency settings'\n   tps=template['positions']['rows'];assert len(tps)==template['positions'].get('meta',{}).get('size',len(tps));rps=[]\n\
+        \   for a,q in items.items():\n    matches=[p for p in tps if norm(p['assortment'])==norm(prep['products'][a])]\n\
+        \    assert matches and sum(p['quantity'] for p in matches)>=q\n    assert len({(p.get('vat',0),p.get('vatEnabled',template.get('vatEnabled',False)))\
+        \ for p in matches})==1\n    p=matches[0];rps.append({'assortment':m.meta(prep['products'][a]),'quantity':q,'price':0,'discount':0,'vat':p.get('vat',0),'vatEnabled':p.get('vatEnabled',template.get('vatEnabled',False))})\n\
+        \   body={**common,'moment':datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).strftime('%Y-%m-%d\
+        \ %H:%M:%S'),'applicable':True,'rate':rate,'vatEnabled':template.get('vatEnabled',False),'vatIncluded':template.get('vatIncluded',True),'demand':m.meta(basis),'description':'рыжие\
+        \ возвраты из '+plan['comment'],'externalCode':ext,'positions':rps}\n   result['pending_write']={'kind':'salesreturn','externalCode':ext,'at':m.now()};result['status']='recovering_returns';db.put(ROOT+'documents:v1',result)\n\
+        \   d=post_return(body)\n  checkpos(positions('salesreturn',d['id']),items,list(items));assert scope(d) and d['applicable']\
+        \ and d['sum']==0 and norm(d['demand'])==norm(basis)\n  assert d['rate']==basis['rate'] and d['description']=='рыжие\
+        \ возвраты из '+plan['comment']\n  assert len(rows('entity/salesreturn',{'filter':'externalCode='+ext}))==1\n  e={'type':'salesreturn','id':d['id'],'name':d['name']}\n\
+        \  if e not in result['documents']:result['documents'].append(e)\n  if (result.get('pending_write') or {}).get('externalCode')==ext:result['pending_write']=None\n\
+        \  db.put(ROOT+'documents:v1',result)\n  returned.update(items);rchecks.append({**e,'quantity':sum(items.values()),'positions':len(items),'basis_id':uid,'basis_name':basis['name'],'posted':True,'all_prices_zero':True,'order_verified':True,'duplicates_merged':True,'inherited_basis_currency':True,'rate':d['rate'],'items':items})\n\
+        \ assert dict(returned)==wantedreturns\n progress('final_live_verification')\n checks=[]\n for kind,saved_doc in [('customerorder',order),('demand',demand)]:\n\
+        \  d=doc(kind,saved_doc['id']);ps=positions(kind,d['id']);checkpos(ps,sales,sequence);assert scope(d) and d['applicable']\
+        \ and d['sum']==0\n  assert len(rows('entity/'+kind,{'filter':'externalCode='+d['externalCode']}))==1\n  if kind=='customerorder':\n\
+        \   assert d['description']==plan['comment'] and [norm(x) for x in d['demands']]==[norm(demand)]\n   states=t.request(m.MS,'entity/customerorder/metadata')['states'];assert\
+        \ any(s['name']=='Доставлен' and norm(s)==norm(d['state']) for s in states)\n  else:assert d['description']==result['demand_comment']\
+        \ and norm(d['customerOrder'])==norm(order)\n  checks.append({'type':kind,'id':d['id'],'name':d['name'],'quantity':sum(sales.values()),'positions':len(ps),'all_prices_zero':True,'posted':True,'order_verified':True,'duplicates_merged':True,'comment':d['description']})\n\
+        \ for e in rchecks:\n  d=doc('salesreturn',e['id']);ps=positions('salesreturn',e['id']);checkpos(ps,e['items'],list(e['items']));assert\
+        \ d['applicable'] and d['sum']==0 and scope(d)\n checks+=rchecks\n assert len(rows('entity/customerorder',{'filter':'name='+',\
+        \ '.join(plan['report_ids'])}))==1\n remaining=rows('report/stock/all',{'filter':'store='+norm(prep['store'])+';stockMode=all;quantityMode=all'})\n\
+        \ byid={norm(x):x for x in remaining}\n result['remaining_stock']={a:byid.get(norm(prep['products'][a]),{}).get('stock',0)\
+        \ for a in set(sales)|set(wantedreturns)}\n assert all(q>=0 for q in result['remaining_stock'].values()),'Negative\
+        \ remaining stock after accounting'\n assert len(result['documents'])==2+len(groups) and len({d['id'] for d in result['documents']})==len(result['documents'])\n\
+        \ result.update(status='complete',completed_at=m.now(),checks=checks,all_prices_zero=True,all_posted=True,duplicate_check=True,all_articles_merged=True,first_appearance_order_verified=True,unique_articles=len(sequence),return_currency_policy='Inherited\
+        \ CNY currency and rate of each demand template; existing demands unchanged',error_recovered=True)\n db.put(ROOT+'documents:v1',result)\n\
+        \ db.put(ROOT+'execution:v1',{'status':'complete','documents_created':True,'completed_at':result['completed_at'],'documents':result['documents'],'source_sha256':plan['sha256'],'sales_units':sum(sales.values()),'return_units':sum(returned.values()),'unique_articles':len(sequence),'merged':True,'order_verified':True})\n\
+        \ req.update(status='complete',completed_at=result['completed_at']);db.put(ROOT+'request:v1',req)\n error.update(resolved=True,resolved_at=result['completed_at'],resolution='Return\
+        \ template currency inherited after absence reconciliation');db.put(ROOT+'manual_error:v1',error)\n db.put(ROOT+'manual_progress:v1',{'at':m.now(),'phase':'execute','stage':'complete','run_id':os.environ.get('GITHUB_RUN_ID')});progress('complete');print('Weekly\
+        \ shipment and three returns completed and verified privately.')\ntry:main()\nexcept Exception as e:\n db.put(ROOT+'manual_returns_error:v1',{'at':m.now(),'type':type(e).__name__,'error':str(e),'run_id':os.environ.get('GITHUB_RUN_ID')});print('Return\
+        \ recovery stopped; private diagnostic saved.');sys.exit(1)\n"
