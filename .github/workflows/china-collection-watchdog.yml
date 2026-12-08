@@ -6,7 +6,7 @@ on:
   schedule:
     - cron: '27,47 * * * *'
   workflow_run:
-    workflows: ['Keep approved review and question publishing alive', 'China reviews and questions every two hours']
+    workflows: ['OOO bounded Sol group dialogue', 'Keep approved review and question publishing alive', 'China reviews and questions every two hours']
     types: [completed]
     branches: [main]
 permissions:
