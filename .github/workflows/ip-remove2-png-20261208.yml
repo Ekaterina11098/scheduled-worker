@@ -1,7 +1,5 @@
 name: IP remove two approved PNG SKUs Dec8
 on:
-  push:
-    paths: ['.github/workflows/ip-remove2-png-20261208.yml']
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
