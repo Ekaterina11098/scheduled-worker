@@ -36,7 +36,7 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
           python - <<'PY'
-          import os,sys,json,time,hmac,hashlib,urllib.request
+          import os,sys,json,time,hmac,hashlib,urllib.request,urllib.error
           from datetime import datetime,timezone
           from zoneinfo import ZoneInfo
           import psycopg
@@ -81,7 +81,12 @@ jobs:
             jobs=get(runbase+'/jobs?per_page=100')['jobs']
             if any(j.get('status') not in ('queued','waiting','pending') or j.get('steps') for j in jobs):continue
             request=urllib.request.Request(runbase+'/cancel',data=b'',headers=headers,method='POST')
-            with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
+            try:
+             with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
+            except urllib.error.HTTPError as exc:
+             if exc.code!=409:raise
+             request=urllib.request.Request(runbase+'/force-cancel',data=b'',headers=headers,method='POST')
+             with urllib.request.urlopen(request,timeout=30) as response:assert response.status==202
             stale_cancelled.append(run['id'])
            runs=[r for r in runs if r['id'] not in stale_cancelled]
            states=[repo.get('events',kind+'-china-two-hour:'+day) or {} for kind in ('reviews','questions')]
