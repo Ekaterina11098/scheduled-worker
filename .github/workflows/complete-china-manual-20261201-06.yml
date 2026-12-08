@@ -27,7 +27,7 @@ jobs:
         SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
         SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         MANUAL_WEEKLY_ROOT: 'weekly_report_review:china:20261201_20261206:'
-        MANUAL_WEEKLY_PHASE: preflight
+        MANUAL_WEEKLY_PHASE: execute
       run: "\"\"\"Complete only the owner-authorized private weekly plan; retain all evidence privately.\"\"\"\nimport sys,os,datetime,time,collections\n\
         from decimal import Decimal,ROUND_FLOOR\nsys.path.insert(0,'scripts')\nimport fbs_document_chain as m\nROOT=os.environ['MANUAL_WEEKLY_ROOT'];MODE=os.environ.get('MANUAL_WEEKLY_PHASE','preflight')\n\
         assert ROOT.startswith('weekly_report_review:china:') and ROOT.endswith(':')\nprefix='';allowed_updates=set()\nclass\
