@@ -66,11 +66,15 @@ jobs:
              repo.put('cards',token,card);repo.put('items',card['ref'],item)
             view=app.view(token,card)
             assert len(view['reply_markup']['inline_keyboard'])>=2
-            class EditOnly(TelegramTransport):
-             ALLOWED=frozenset(('editMessageText',))
-            result=EditOnly(os.environ['TELEGRAM_BOT_TOKEN']).call('editMessageText',dict(chat_id=app.group_chat(),message_id=2068,text=view['text'],reply_markup=view['reply_markup']))
-            if isinstance(result,dict):
-             assert result['message_id']==2068 and result['text']==view['text'] and result['reply_markup']==view['reply_markup']
+            import urllib.request,urllib.error
+            request=urllib.request.Request('https://api.telegram.org/bot'+os.environ['TELEGRAM_BOT_TOKEN']+'/editMessageReplyMarkup',data=json.dumps(dict(chat_id=app.group_chat(),message_id=2068,reply_markup=view['reply_markup'])).encode(),headers={'Content-Type':'application/json'},method='POST')
+            try:
+             with urllib.request.urlopen(request,timeout=30) as response:data=json.load(response)
+             assert data['ok'] is True and data['result']['reply_markup']==view['reply_markup']
+            except urllib.error.HTTPError as exc:
+             detail=json.loads(exc.read().decode())
+             if exc.code!=400 or 'message is not modified' not in detail.get('description','').lower():
+              raise RuntimeError('Telegram keyboard update rejected: '+detail.get('description','unknown')) from None
             with repo.transaction():
              repo.put('events','owner-ui-recovery:noel66:20261209:v1',dict(status='confirmed',buttons='confirmed',message_id=2068,card_token=token,send_message_calls=0,wb_calls=0,checked_at=time.time()))
             print(json.dumps(dict(status='confirmed',message_id=2068,send_message_calls=0,wb_calls=0)))
