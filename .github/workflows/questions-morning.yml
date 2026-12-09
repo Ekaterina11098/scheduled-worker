@@ -2,6 +2,8 @@ name: Morning question cards for three cabinets
 on:
   workflow_dispatch:
   schedule:
+    # UTC 04:30 is 07:30 Moscow; retry missed delivery without duplicate cards.
+    - cron: '30,40,50 4 * * *'
     - cron: '10,30,50 5-7 * * *'
 permissions:
   contents: read
