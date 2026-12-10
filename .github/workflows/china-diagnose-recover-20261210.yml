@@ -1,0 +1,87 @@
+name: China collection diagnose and recover
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/china-diagnose-recover-20261210.yml']
+permissions:
+  contents: read
+concurrency:
+  group: reviews-china-two-hour
+  cancel-in-progress: false
+jobs:
+  china-reviews:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*.py
+            /review-approval-preparation/*.py
+            /.github/workflows/china-diagnose-recover-20261210.yml
+            /.github/workflows/reviews-china-two-hour.yml
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: d584a0cf857ccc1fcac1e23ce73d75be970476fc
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: private-source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*.py
+            /tests/*.py
+            /*.md
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install 'psycopg[binary]==3.2.10' cryptography==46.0.2 requests==2.32.5 python-dotenv==1.1.1 openai==1.109.1
+      - name: Validate China isolation, scheduling, duplicate protection and shared rate budget
+        run: |
+          python -m unittest test_review_china_routing_audit.py test_review_china_two_hour.py test_review_morning.py test_review_auto_five_star.py test_review_semantic_positive.py
+          PYTHONPATH=private-source python -m unittest discover -s private-source/tests -p test_review_rate_budget.py
+          PYTHONPATH=private-source python -c "from openai_client import load_system_prompt; assert load_system_prompt().strip()"
+          python -m py_compile review_morning.py review_china_two_hour.py
+      - name: Collect only China reviews and questions; answers require existing authorization
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REVIEW_SEMANTIC_AUTO_FIVE_STAR: '1'
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          python - <<'PY'
+          import json,os,sys,hmac,hashlib,traceback
+          import psycopg
+          from review_china_two_hour import run_all
+          from review_morning import main
+          try:
+           result=run_all(main)
+           print(json.dumps(result))
+          except Exception as exc:
+           frames=[dict(file=os.path.basename(x.filename),line=x.lineno,function=x.name) for x in traceback.extract_tb(exc.__traceback__)]
+           data=dict(type=type(exc).__name__,frames=frames)
+           # Never expose exception text, request URLs, credentials, or buyer data.
+           if type(exc).__name__ in ('ReadOnlySqlTransaction','InsufficientPrivilege','DiskFull','ProgramLimitExceeded'):data['sqlstate']=getattr(exc,'sqlstate',None)
+           root=os.environ['SUPABASE_SECRET_KEY'].encode()
+           pw=hmac.new(root,b'veschi:review-approval-login:20261015:v1',hashlib.sha256).hexdigest()
+           sys.path.insert(0,'review-approval-preparation')
+           from review_telegram_approval import Repository
+           with psycopg.connect(host='aws-0-eu-central-1.pooler.supabase.com',port=5432,dbname='postgres',user='review_approval_login_20261015.abxgjoqlddhtcmjcjwxw',password=pw,sslmode='require',autocommit=True,connect_timeout=15) as conn:
+            repo=Repository(conn,postgres=True)
+            with repo.transaction():repo.put('events','china-safe-diagnostic:20261210:v1',data)
+           print(json.dumps(data))
+           raise SystemExit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-china-review-receipts
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
