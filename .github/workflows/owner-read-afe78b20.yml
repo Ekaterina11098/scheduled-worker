@@ -1,0 +1,55 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-afe78b20.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized private advertising evidence read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB statistics in read-only mode
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:afe78b20'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          targets=set(s['nm'])
+          params={'advertIds':','.join(map(str,s['rk'])),'beginDate':'2026-12-07','endDate':'2026-12-10'}
+          result={'wb_writes':0}
+          cutoff=dt.datetime(2026,12,10,16,0,0,tzinfo=dt.timezone.utc)
+          time.sleep(max(0,(cutoff-dt.datetime.now(dt.timezone.utc)).total_seconds()))
+          for label,path,extra in [('full','/api/advert/v4/fullstats',{})]:
+              try:
+                  q=req('https://advert-api.wildberries.ru'+path,{'Authorization':tk},{**params,**extra})
+                  arr=q if isinstance(q,list) else q.get('rows',[])
+                  result[label]={'status':'complete','raw_count':len(arr),'rows':[r for r in arr if r.get('nmId') in targets]}
+              except ue.HTTPError as e: result[label]={'status':'http_error','code':e.code}
+              except Exception as e: result[label]={'status':'error','code':type(e).__name__}
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**result,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=2)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          print('Read-only advertising evidence saved privately.')
+          PY
