@@ -1,0 +1,75 @@
+name: Private one-time calendar read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-83caf126.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized private calendar read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB promo calendar without mutations
+        env:
+          CN: ${{ secrets.WB_TOKEN_3 }}
+          OO: ${{ secrets.WB_TOKEN_1 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:83caf126'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=15) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          api='https://dp-calendar-api.wildberries.ru/api/v1/calendar/promotions'
+          stamp=lambda v: v.strftime('%Y-%m-%dT%H:%M:%SZ')
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          scope=rows[0]['payload']
+          for cab,ek in [('china','CN'),('ooo','OO')]:
+              t=os.environ.get(ek); out={'wb_writes':0,'available':[],'records':[],'errors':[]}
+              def wb(path='',q=None):
+                  try: return req(api+path,{'Authorization':t},q)
+                  finally: time.sleep(.8)
+              try:
+                  if not t: raise ValueError('no_token')
+                  targets=set(map(int,scope[cab]))
+                  result=wb(q={'startDateTime':stamp(now-dt.timedelta(days=15)),'endDateTime':stamp(now+dt.timedelta(days=35)),'allPromo':'false','limit':100})
+                  promos=result['data']['promotions'] or []
+                  for p in promos:
+                      if dt.datetime.fromisoformat(p['endDateTime'].replace('Z','+00:00'))>=now:
+                          out['available'].append({k:p.get(k) for k in ('id','name','type','startDateTime','endDateTime')})
+                  for p in [x for x in out['available'] if x['type']=='regular'][:15]:
+                      for participating in ('false','true'):
+                          try:
+                              block=wb('/nomenclatures',{'promotionID':p['id'],'inAction':participating,'limit':1000})['data']['nomenclatures'] or []
+                              if len(block)>=1000: out['errors'].append([p['id'],participating,'possible_more'])
+                              for x in block:
+                                  if int(x['id']) in targets:
+                                      out['records'].append({'promotion':p['id'],**{k:x.get(k) for k in ('id','inAction','price','currencyCode','planPrice','discount','planDiscount')}})
+                          except ue.HTTPError as e:
+                              out['errors'].append([p['id'],participating,e.code])
+                              if e.code in (401,403,429): raise
+                  out['status']='complete'
+              except ue.HTTPError as e:
+                  out.update(status='http_error',http=e.code)
+              except Exception as e:
+                  out.update(status='unavailable',reason=type(e).__name__)
+              at=dt.datetime.now(dt.timezone.utc)
+              doc={'cache_key':cfg+':'+cab,'payload':{**out,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=2)).isoformat()}
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          print('Read-only calendar observations saved privately.')
+          PY
