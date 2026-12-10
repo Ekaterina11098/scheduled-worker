@@ -1,0 +1,68 @@
+name: Scoped owner operation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-2bd7792b1d6c.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run verified private scoped campaign operation 2bd7792b1d6c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read-only private scoped confirmation
+        env:
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN: ${{ secrets.WB_TOKEN_3 }}
+          PRIVATE_REF: 'owner_scope:wbop:v1:2bd7792b1d6c'
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.parse, urllib.request
+          from datetime import datetime, timezone
+          def req(url, headers, method='GET', obj=None):
+              body=None if obj is None else json.dumps(obj).encode()
+              r=urllib.request.Request(url, data=body, headers=headers, method=method)
+              with urllib.request.urlopen(r, timeout=14) as res:
+                  b=res.read()
+                  return json.loads(b) if b else None
+          def run():
+              k=os.environ['PRIVATE_REF']; db=os.environ['DB_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+              key=os.environ['DB_KEY']; auth={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'return=representation'}
+              query=db+'?'+urllib.parse.urlencode({'cache_key':'eq.'+k})
+              armed=query+'&'+urllib.parse.urlencode({'payload->>state':'eq.armed'})
+              rows=req(armed,auth)
+              if not rows or len(rows)!=1: print('Private invocation not armed. No WB write.'); return
+              p=rows[0]['payload']
+              if p['kind']!='quote_diagnostic': raise ValueError('scope')
+              t,c,n,w=p['target'],p['control'],p['nm'],p['reference']
+              if not all(type(v) is int and v>0 for v in (t,c,n,w)): raise ValueError('id')
+              a={'Authorization':os.environ['WB_TOKEN'],'Content-Type':'application/json'}
+              base='https://advert-api.wildberries.ru'
+              from urllib.error import HTTPError
+              def probe(label, method, path, body=None):
+                  try:
+                      x=req(base+path,a,method,body)
+                      if label=='eligibility':
+                          rows=x if isinstance(x,list) else x.get('nms',x.get('data',[]))
+                          x={'shape':list(x.keys()) if isinstance(x,dict) else 'list','samples':len(rows),'exact':any(isinstance(y,dict) and any(y.get(k)==n for k in ('nm','nmID','nmId','nm_id')) for y in rows)}
+                      return {'http':200,'value':x}
+                  except HTTPError as ex:
+                      s=ex.read(4096).decode('utf-8','replace')
+                      try:
+                          parsed=json.loads(s)
+                          s={k:parsed[k] for k in ('title','detail','error','errorText','message','code','status') if k in parsed}
+                      except Exception: s=s[:600]
+                      return {'http':ex.code,'body':s}
+              z={}
+              for lbl,k,m,placement in [('exact_target',t,n,'search'),('same_campaign_control',t,w,'search'),('same_sku_enrolled_rec',c,n,'recommendation')]:
+                  z[lbl]=probe(lbl,'POST','/api/advert/v1/bids/min',{'advert_id':k,'nm_ids':[m],'payment_type':'cpc','placement_types':[placement]})
+                  time.sleep(3.2)
+              p.update(state='readback_complete',verified_at=datetime.now(timezone.utc).isoformat(),reads=z)
+              req(query,auth,'PATCH',{'payload':p});print('Verified private read-only probes. No WB write.')
+          try: run()
+          except Exception as ex:
+              print('Stopped safely or reconciliation required; private record applies. Error type:',type(ex).__name__)
+              sys.exit(1)
+          PY
