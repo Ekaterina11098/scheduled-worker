@@ -302,7 +302,7 @@ def run():
     else:
         priority=client.cache({**queued,'payload->>operation':'eq.media_remove_slide'})
         active=client.cache({**queued,'payload->>operation':
-            'in.(source,gallery,media_inspect,media_catalog,media_append,media_penultimate)'})
+            'in.(source,gallery,media_inspect,media_catalog,media_bag_spring_summer,media_append,media_penultimate)'})
         legacy=client.cache({**queued,'payload->>operation':'is.null'})
         rows=(priority+sorted(active+legacy,key=lambda row:row['updated_at']))[:8]
     cards=None;processed=0
@@ -322,7 +322,7 @@ def run():
             pending_write = True
             client.put(key,{**request,'status':'running','write_state':'submission_pending',**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
-            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_penultimate', 'media_verify_penultimate', 'media_remove_slide', 'media_verify_removal'):
+            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_bag_spring_summer', 'media_penultimate', 'media_verify_penultimate', 'media_remove_slide', 'media_verify_removal'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
             max_age=86400 if tracked_batch else 3600
@@ -342,6 +342,45 @@ def run():
                     'has_video': bool(card['video']),
                     'video_field_present': card['video_field_present'],
                     'wb_writes': 0,
+                }
+            elif request.get('operation') == 'media_bag_spring_summer':
+                if request.get('cabinet') != 'china':
+                    raise Stop('cabinet_not_supported')
+                catalog = client.catalog()
+                if len({card['nmID'] for card in catalog}) != len(catalog):
+                    raise Stop('duplicate_catalog_identity')
+                season = re.compile(r'\bвесна[\s\-‐‑‒–—−/]+лето\b', re.IGNORECASE)
+                bags = 0
+                with_collection = 0
+                matches = []
+                unclassified = 0
+                for card in catalog:
+                    subject = card.get('subjectName')
+                    if not isinstance(subject,str) or not subject.strip():
+                        unclassified += 1
+                        continue
+                    if not re.search(r'\bсум(?:ка|ки|ок|очка|очки)\b',subject,re.IGNORECASE):
+                        continue
+                    bags += 1
+                    values = []
+                    for item in card.get('characteristics') or []:
+                        if item.get('name','').strip().casefold() != 'коллекция':
+                            continue
+                        value = item.get('value')
+                        values.extend(value if isinstance(value,list) else [value])
+                    values = [value.strip() for value in values if isinstance(value,str) and value.strip()]
+                    with_collection += bool(values)
+                    matched = sorted({value for value in values if season.search(value)})
+                    if matched:
+                        matches.append({'vendorCode':card['vendorCode'],'nmID':card['nmID'],
+                                        'subject':subject,'collection':matched})
+                matches.sort(key=lambda card:(card['vendorCode'].casefold(),card['nmID']))
+                result={
+                    'operation':'media_bag_spring_summer','status':'ready','cabinet':'china',
+                    'scope':'active_catalog','observed_at':stamp(),'active_cards':len(catalog),
+                    'bags_checked':bags,'bags_with_collection':with_collection,
+                    'unclassified_cards':unclassified,'matches_count':len(matches),'matches':matches,
+                    'run_id':os.environ.get('GITHUB_RUN_ID'),'wb_writes':0,
                 }
             elif request.get('operation') == 'media_catalog':
                 if request.get('cabinet') != 'china':
