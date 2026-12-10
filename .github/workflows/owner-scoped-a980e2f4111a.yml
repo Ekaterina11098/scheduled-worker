@@ -1,0 +1,57 @@
+name: Scoped owner operation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-a980e2f4111a.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run verified private scoped campaign operation a980e2f4111a'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify private approval and scope, apply once
+        env:
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN: ${{ secrets.WB_TOKEN_1 }}
+          PRIVATE_REF: 'owner_scope:wbop:v1:d9ac27f8011b'
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.parse, urllib.request
+          from datetime import datetime, timezone
+          def req(url, headers, method='GET', obj=None):
+              body=None if obj is None else json.dumps(obj).encode()
+              r=urllib.request.Request(url, data=body, headers=headers, method=method)
+              with urllib.request.urlopen(r, timeout=14) as res:
+                  b=res.read()
+                  return json.loads(b) if b else None
+          def run():
+              k=os.environ['PRIVATE_REF']; db=os.environ['DB_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+              if urllib.parse.urlparse(db).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co': raise ValueError('db')
+              key=os.environ['DB_KEY']; auth={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'return=representation'}
+              query=db+'?'+urllib.parse.urlencode({'cache_key':'eq.'+k})
+              armed=query+'&'+urllib.parse.urlencode({'payload->>state':'eq.armed'})
+              rows=req(armed,auth)
+              rows=req(query,auth)
+              if len(rows)!=1 or rows[0]['payload']['state'] not in ('uncertain_do_not_replay','read_retry'): return
+              p=rows[0]['payload'];t,n=p['pairs'][0];a={'Authorization':os.environ['WB_TOKEN']}
+              base='https://advert-api.wildberries.ru'
+              for delay in (0,5,12,25):
+                  time.sleep(delay)
+                  try:
+                      x=req(base+'/api/advert/v2/adverts?'+urllib.parse.urlencode({'ids':str(t)}),a)
+                      p['read_check']={key:x.get(key) for key in ('adverts','error','detail')}
+                      p['read_state']='obtained'
+                      break
+                  except Exception as ex:
+                      h=getattr(ex,'code',None)
+                      p['read_state']=str(h or type(ex).__name__)
+              p['read_time']=datetime.now(timezone.utc).isoformat()
+              req(query,auth,'PATCH',{'payload':p})
+          try: run()
+          except Exception as ex:
+              print('Read failed:',type(ex).__name__)
+              sys.exit(1)
+          PY
