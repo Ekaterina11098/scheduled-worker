@@ -90,7 +90,7 @@ jobs:
                   cards.extend(page.get('cards',[]));c=page['cursor']
                   if c.get('total',0)<100:break
                   cursor={'limit':100,'updatedAt':c['updatedAt'],'nmID':c['nmID']};time.sleep(.7)
-              def normalized(value):return re.sub(r'\\s+','',str(value or '')).casefold()
+              def normalized(value):return re.sub(r'\s+','',str(value or '')).casefold()
               by_article={}
               for card in cards:by_article.setdefault(normalized(card.get('vendorCode')),[]).append(card)
               for item in output:
