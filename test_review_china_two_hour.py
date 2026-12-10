@@ -105,3 +105,49 @@ class ChinaQuestionCycleTests(unittest.TestCase):
   state=dict(status='collecting',scopes={})
   resume_collection(state,p,'questions')
   self.assertEqual(state['scopes']['token_3']['collection_owner'],'questions-china-two-hour')
+
+class ChinaFailureRecoveryTests(unittest.TestCase):
+ def test_review_exception_does_not_block_questions_and_retries_native_checkpoint(self):
+  from review_china_two_hour import run_all
+  calls=[];errors=[]
+  def collect(**kw):
+   kind=kw['kind'];calls.append(kind)
+   if calls==['feedbacks']:raise TimeoutError('secret-token buyer text')
+   return dict(status='complete')
+  result=run_all(collect,sleep=lambda _:None,clock=lambda:0,on_error=errors.append)
+  self.assertEqual(result['status'],'complete')
+  self.assertEqual(calls,['feedbacks','questions','feedbacks'])
+  self.assertEqual(errors[0]['error_type'],'TimeoutError')
+  self.assertNotIn('secret-token',str(errors))
+  self.assertNotIn('buyer text',str(errors))
+ def test_question_failure_does_not_repoll_completed_reviews(self):
+  from review_china_two_hour import run_all
+  calls=[]
+  def collect(**kw):
+   calls.append(kw['kind'])
+   if calls==['feedbacks','questions']:raise ConnectionError('private')
+   return dict(status='complete')
+  self.assertEqual(run_all(collect,sleep=lambda _:None,clock=lambda:0)['status'],'complete')
+  self.assertEqual(calls,['feedbacks','questions','questions'])
+ def test_diagnostic_failure_does_not_suppress_question_collection(self):
+  from review_china_two_hour import run_all
+  calls=[]
+  def collect(**kw):
+   calls.append(kw['kind'])
+   if len(calls)==1:raise OSError('private')
+   return dict(status='complete')
+  def failed_diagnostic(record):raise OSError('diagnostic unavailable')
+  self.assertEqual(run_all(collect,sleep=lambda _:None,clock=lambda:0,on_error=failed_diagnostic)['status'],'complete')
+  self.assertIn('questions',calls)
+ def test_persistent_error_is_bounded_and_keeps_other_scope_done(self):
+  from review_china_two_hour import run_all
+  stamp=[0];calls=[]
+  def sleep(seconds):stamp[0]+=seconds
+  def collect(**kw):
+   calls.append(kw['kind'])
+   if kw['kind']=='feedbacks':raise TimeoutError('private')
+   return dict(status='complete')
+  result=run_all(collect,sleep=sleep,clock=lambda:stamp[0])
+  self.assertEqual(result['status'],'incomplete')
+  self.assertEqual(calls.count('questions'),1)
+  self.assertEqual(stamp[0],35*60)

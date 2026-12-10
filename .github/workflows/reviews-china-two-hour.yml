@@ -2,7 +2,7 @@ name: China reviews and questions every two hours
 on:
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/reviews-china-two-hour.yml']
+    paths: ['.github/workflows/reviews-china-two-hour.yml', 'review_china_two_hour.py', 'test_review_china_two_hour.py']
   schedule:
     # UTC odd hours correspond to even Moscow hours, at :17; separate tested China checkpoint with immutable source reuse.
     - cron: '17 1-23/2 * * *'
