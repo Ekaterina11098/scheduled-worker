@@ -84,20 +84,33 @@ jobs:
                       raise RuntimeError("Assortment pagination incomplete")
           
           def read_stock(store):
-              rows = call(MS, "/report/stock/bystore/current", MS_AUTH,
-                          {"stockType": "stock", "include": "zeroLines", "filter": "storeId=" + store})
-              if not isinstance(rows, list) or not rows:
-                  raise RuntimeError("Warehouse response incomplete")
               result = {}
-              for item in rows:
-                  ident = item.get("assortmentId")
-                  units = item.get("stock")
-                  if item.get("storeId") != store or not ident or ident in result:
-                      raise RuntimeError("Unexpected warehouse response identity")
-                  if type(units) not in (int, float) or not math.isfinite(units):
-                      raise RuntimeError("Unexpected warehouse quantity")
-                  result[ident] = units
-              return result
+              offset = 0
+              store_filter = "store=" + MS + "/entity/store/" + store + ";stockMode=all;quantityMode=all"
+              while True:
+                  page = call(MS, "/report/stock/all", MS_AUTH,
+                              {"filter": store_filter, "groupBy": "variant", "limit": 1000, "offset": offset})
+                  rows = page["rows"]
+                  if not isinstance(rows, list) or not isinstance(page["meta"]["size"], int):
+                      raise RuntimeError("Unexpected warehouse response")
+                  for item in rows:
+                      meta = item.get("meta") or {}
+                      if meta.get("type") not in ("product", "variant"):
+                          continue
+                      ident = urllib.parse.urlsplit(meta.get("href", "")).path.rsplit("/", 1)[-1]
+                      units = item.get("stock")
+                      if not ident or ident in result:
+                          raise RuntimeError("Unexpected warehouse response identity")
+                      if type(units) not in (int, float) or not math.isfinite(units):
+                          raise RuntimeError("Unexpected warehouse quantity")
+                      result[ident] = units
+                  offset += len(rows)
+                  if offset >= page["meta"]["size"]:
+                      if not result:
+                          raise RuntimeError("Warehouse response incomplete")
+                      return result
+                  if not rows or offset > 30000:
+                      raise RuntimeError("Warehouse pagination incomplete")
           
           def main():
               conf = cache("ms-stock-config")
@@ -126,8 +139,8 @@ jobs:
                   msk, guangzhou = total(first), total(second)
                   if msk is not None and guangzhou is not None:
                       rows.append([code, msk, guangzhou])
-              if not rows:
-                  raise RuntimeError("No matching quantities for both warehouses")
+              if len(rows) < len(wanted) * 0.75:
+                  raise RuntimeError("Warehouse report coverage insufficient")
               stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
               result = {"status": "complete", "asof": stamp, "requested": len(wanted), "rows": rows,
                         "request_id": os.environ["STOCK_REQUEST_ID"], "source": "MoySklad stock by warehouse API"}
