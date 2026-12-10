@@ -1,0 +1,89 @@
+name: One approved scoped campaign update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-effect-5f381056.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized scoped campaign update'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply exact approved scope and verify
+        env:
+          WB_TOKEN: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, sys, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_scoped_api:v1:5f381056'
+          db=os.environ.get('DB_URL','').rstrip('/')
+          secret=os.environ.get('DB_KEY'); token=os.environ.get('WB_TOKEN')
+          if up.urlparse(db).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not secret or not token: sys.exit('Configured access unavailable')
+          root=db+'/rest/v1/telegram_api_cache'
+          headers={'apikey':secret,'Authorization':'Bearer '+secret,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,method='GET',body=None):
+              with op.open(ur.Request(url,method=method,headers=h,data=None if body is None else json.dumps(body).encode()),timeout=22) as r:
+                  b=r.read()
+                  return (r.status,json.loads(b) if b else None)
+          def now(): return dt.datetime.now(dt.timezone.utc)
+          attempted=False; before={}; after={}
+          def save(status,**extras):
+              record={'cache_key':cfg+':result','payload':{'status':status,'attempted':attempted,'run_id':os.environ.get('GITHUB_RUN_ID'),'observed_at':now().isoformat(),**extras},'expires_at':(now()+dt.timedelta(days=2)).isoformat(),'updated_at':now().isoformat()}
+              req(root+'?on_conflict=cache_key',{**headers,'Prefer':'resolution=merge-duplicates,return=minimal'},'POST',record)
+          def get_configs():
+              rows=req(root+'?'+up.urlencode({'cache_key':'eq.'+cfg,'select':'payload,expires_at'}),headers)[1]
+              if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now(): raise ValueError('bad_scope')
+              p=rows[0]['payload']
+              if p['status']!='approved' or p['action']!='single_sku_remove_only' or p['expected']!='CNY' or len(p['campaigns'])!=2 or set(p['campaigns'].values())!={'search','recommendations'}: raise ValueError('bad_scope')
+              return int(p['nm']),{int(k):v for k,v in p['campaigns'].items()}
+          def meta(d): return {k:d.get(k) for k in ('id','status','currency','bid_type','settings')}
+          def read(ids):
+              url='https://advert-api.wildberries.ru/api/advert/v2/adverts?'+up.urlencode({'ids':','.join(map(str,ids))})
+              response=req(url,{'Authorization':token})[1]
+              out={int(r['id']):r for r in response['adverts']}
+              if set(out)!=set(ids): raise ValueError('campaign_coverage')
+              return out
+          def data(d):
+              xs=d['nm_settings']; out={int(x['nm_id']):x for x in xs}
+              if len(xs)!=len(out): raise ValueError('duplicate_item')
+              return out
+          try:
+              nm, targets=get_configs()
+              before=read(targets)
+              active=[]
+              for k,v in targets.items():
+                  d=before[k]; p=d['settings']['placements']; things=data(d)
+                  if d.get('currency')!='CNY' or d.get('status') not in (9,11) or p.get(v) is not True or p.get('recommendations' if v=='search' else 'search') is not False: raise ValueError('unexpected_campaign_config')
+                  if nm in things:
+                      if len(things)<2: raise ValueError('will_empty_campaign')
+                      active.append(k)
+              patch_code=None
+              if active:
+                  attempted=True
+                  try:
+                      patch_code,_=req('https://advert-api.wildberries.ru/adv/v0/auction/nms',{'Authorization':token,'Content-Type':'application/json'},'PATCH',{'nms':[{'advert_id':k,'nms':{'add':[],'delete':[nm]}} for k in active]})
+                  except ue.HTTPError as e: patch_code=e.code
+                  except (TimeoutError,ue.URLError,ValueError): patch_code='uncertain'
+              diff=[]
+              for pause in (1,6,9,15):
+                  time.sleep(pause)
+                  try: after=read(targets)
+                  except (ue.HTTPError,ue.URLError,TimeoutError): continue
+                  diff=[{'campaign':k,'before':len(data(before[k])),'after':len(data(after[k])),'old_bid_minor':(data(before[k]).get(nm) or {}).get('bids_kopecks',{}).get(targets[k]),'absent':nm not in data(after[k]),'others_exact':{i:v for i,v in data(before[k]).items() if i!=nm}=={i:v for i,v in data(after[k]).items() if i!=nm},'settings_unchanged':meta(before[k])==meta(after[k])} for k in targets]
+                  if all(x['absent'] and x['others_exact'] and x['settings_unchanged'] for x in diff):
+                      save('verified',diff=diff,patch_code=patch_code)
+                      print('Verified exact campaign scope.');sys.exit(0)
+              save('verification_incomplete',diff=diff,patch_code=patch_code);sys.exit('Verification incomplete; do not retry automatically')
+          except (ValueError, KeyError, ue.HTTPError, ue.URLError, TimeoutError) as e:
+              code=e.code if isinstance(e,ue.HTTPError) else type(e).__name__
+              try: save('error',code=code)
+              except Exception: pass
+              sys.exit('Scope or provider check failed; no automatic retry')
+          PY
