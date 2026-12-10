@@ -1,0 +1,144 @@
+name: VESCHI Sheets warehouse stock read
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: veschi-sheets-ms-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read current warehouse quantities
+        env:
+          STOCK_REQUEST_ID: ${{ inputs.request_id }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import datetime, gzip, json, math, os, re, urllib.parse, urllib.request
+          
+          MS = "https://api.moysklad.ru/api/remap/1.2"
+          SB = os.environ["SUPABASE_URL"].rstrip("/")
+          SECRET = os.environ["SUPABASE_SECRET_KEY"]
+          ROOT = "china_agent:sheet_dashboard:v1"
+          AUTH = {"apikey": SECRET, **({"Authorization": "Bearer " + SECRET} if not SECRET.startswith("sb_secret_") else {})}
+          MS_AUTH = {"Authorization": "Bearer " + os.environ["MOYSKLAD_API_TOKEN"],
+                     "Accept-Encoding": "gzip", "Accept": "application/json;charset=utf-8"}
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  raise RuntimeError("Unexpected redirect")
+          
+          client = urllib.request.build_opener(NoRedirect)
+          
+          def call(base, path, headers, params=None, payload=None):
+              url = base + path
+              if params:
+                  url += "?" + urllib.parse.urlencode(params)
+              data = None if payload is None else json.dumps(payload, allow_nan=False).encode()
+              request = urllib.request.Request(url, data=data, headers=headers)
+              with client.open(request, timeout=40) as response:
+                  body = response.read(20_000_001)
+                  if response.headers.get("Content-Encoding") == "gzip":
+                      body = gzip.decompress(body)
+                  if len(body) > 20_000_000:
+                      raise RuntimeError("Response too large")
+                  return json.loads(body) if body else None
+          
+          def cache(key):
+              result = call(SB, "/rest/v1/telegram_api_cache", AUTH,
+                            {"cache_key": "eq." + ROOT + ":" + key, "select": "payload"})
+              if len(result) != 1:
+                  raise RuntimeError("Required source unavailable")
+              return result[0]["payload"]
+          
+          def article(value):
+              return str(value or "").strip().casefold()
+          
+          def read_assortment():
+              items = {}
+              offset = 0
+              while True:
+                  page = call(MS, "/entity/assortment", MS_AUTH, {"limit": 1000, "offset": offset})
+                  rows = page["rows"]
+                  if not isinstance(rows, list) or not isinstance(page["meta"]["size"], int):
+                      raise RuntimeError("Unexpected assortment report")
+                  for item in rows:
+                      ident = item.get("id")
+                      kind = (item.get("meta") or {}).get("type")
+                      if ident and kind in ("product", "variant"):
+                          if ident in items:
+                              raise RuntimeError("Repeated assortment record")
+                          items[ident] = item
+                  offset += len(rows)
+                  if offset >= page["meta"]["size"]:
+                      return items
+                  if not rows or offset > 30000:
+                      raise RuntimeError("Assortment pagination incomplete")
+          
+          def read_stock(store):
+              rows = call(MS, "/report/stock/bystore/current", MS_AUTH,
+                          {"stockType": "stock", "include": "zeroLines", "filter": "storeId=" + store})
+              if not isinstance(rows, list) or not rows:
+                  raise RuntimeError("Warehouse response incomplete")
+              result = {}
+              for item in rows:
+                  ident = item.get("assortmentId")
+                  units = item.get("stock")
+                  if item.get("storeId") != store or not ident or ident in result:
+                      raise RuntimeError("Unexpected warehouse response identity")
+                  if type(units) not in (int, float) or not math.isfinite(units):
+                      raise RuntimeError("Unexpected warehouse quantity")
+                  result[ident] = units
+              return result
+          
+          def main():
+              conf = cache("ms-stock-config")
+              stores = [conf["msk"], conf["guangzhou"]]
+              if len(set(stores)) != 2 or not all(re.fullmatch(r"[a-f0-9-]{36}", store) for store in stores):
+                  raise RuntimeError("Warehouse configuration invalid")
+              catalogue = cache("data")
+              if catalogue.get("status") != "complete" or not catalogue.get("catalogue"):
+                  raise RuntimeError("Cabinet catalogue unavailable")
+              wanted = {article(item.get("article")) for item in catalogue["catalogue"]} - {""}
+              items = read_assortment()
+              grouped = {code: set() for code in wanted}
+              for ident, item in items.items():
+                  parent = ((item.get("product") or {}).get("meta") or {}).get("href", "").split("/")[-1]
+                  code = article(item.get("article") or (items.get(parent) or {}).get("article"))
+                  if code in grouped:
+                      grouped[code].add(ident)
+              first, second = [read_stock(store) for store in stores]
+              rows = []
+              for code, ids in sorted(grouped.items()):
+                  if not ids:
+                      continue
+                  def total(report):
+                      quantities = [report[ident] for ident in ids if ident in report]
+                      return sum(quantities) if quantities else None
+                  msk, guangzhou = total(first), total(second)
+                  if msk is not None and guangzhou is not None:
+                      rows.append([code, msk, guangzhou])
+              if not rows:
+                  raise RuntimeError("No matching quantities for both warehouses")
+              stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+              result = {"status": "complete", "asof": stamp, "requested": len(wanted), "rows": rows,
+                        "request_id": os.environ["STOCK_REQUEST_ID"], "source": "MoySklad stock by warehouse API"}
+              call(SB, "/rest/v1/telegram_api_cache",
+                   {**AUTH, "Content-Type": "application/json", "Prefer": "resolution=merge-duplicates,return=minimal"},
+                   {"on_conflict": "cache_key"}, {"cache_key": ROOT + ":ms-stock",
+                   "payload": result, "updated_at": stamp, "expires_at": "2099-01-01T00:00:00Z"})
+              print("Both warehouse reports processed. Matched articles:", len(rows), "of", len(wanted))
+          
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception as error:
+                  raise SystemExit("Stock refresh failed: " + type(error).__name__) from None
