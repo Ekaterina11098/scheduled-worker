@@ -26,3 +26,11 @@ Server: dedicated content-photo-bridge.yml and content-photo-clock; private requ
 Operator evidence: content_photo_bridge:v1:drive_full_e2e_verification and policy/health/clock_health/request:<uuid> in the private telegram_api_cache. Rollback: enabled=false in the photo policy and deactivate only content-photo-bridge-recovery. Existing business schedules are unchanged.
 
 Validation: 28 live-worker safeguard tests; 10 OAuth callback/information-route tests; successful server upload after production reauthorization; actual web-chat download/unpack/hash/open checks for two independent selections. Visual templates and completed-task boundaries are unchanged. This technical protocol is not itself an instruction to generate or publish images.
+
+
+Read-only spring–summer bag collection report
+Use the existing authorized Supabase connector:
+  select public.content_bag_spring_summer_request();
+Poll the returned request UUID:
+  select public.content_photo_result('<request_id>'::uuid);
+Wait for ready. The fresh report includes all pages of the active China catalog (including cards without photos), checks the WB subject and the Collection characteristic and returns seller article, nmID, subject and original matching values. Report counts and date come from the same run. The separate WB trash list is outside the active catalog. This operation does not use a photo export or write to WB.
