@@ -1,0 +1,116 @@
+name: Scoped owner operation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-5afa69dca7b4.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run verified private scoped campaign operation 5afa69dca7b4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify private approval and scope, apply once
+        env:
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN: ${{ secrets.WB_TOKEN_3 }}
+          PRIVATE_REF: 'owner_scope:wbop:v1:5afa69dca7b4'
+        run: |
+          python - <<'PY'
+          import json, os, sys, time, urllib.parse, urllib.request
+          from datetime import datetime, timezone
+          def req(url, headers, method='GET', obj=None):
+              body=None if obj is None else json.dumps(obj).encode()
+              r=urllib.request.Request(url, data=body, headers=headers, method=method)
+              with urllib.request.urlopen(r, timeout=14) as res:
+                  b=res.read()
+                  return json.loads(b) if b else None
+          def run():
+              k=os.environ['PRIVATE_REF']; db=os.environ['DB_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+              key=os.environ['DB_KEY']; auth={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'return=representation'}
+              query=db+'?'+urllib.parse.urlencode({'cache_key':'eq.'+k})
+              armed=query+'&'+urllib.parse.urlencode({'payload->>state':'eq.armed'})
+              rows=req(armed,auth)
+              if not rows or len(rows)!=1: print('Private invocation not armed. No WB write.'); return
+              p=rows[0]['payload']
+              if p['kind']!='add_one_min' or p['cabinet']!='CNY' or p['expires']<=time.time(): raise ValueError('scope')
+              t,c,n=p['target'],p['control'],p['nm']
+              if len({t,c,n})!=3 or not all(type(v) is int and v>0 for v in (t,c,n)): raise ValueError('id')
+              a={'Authorization':os.environ['WB_TOKEN'],'Content-Type':'application/json'}
+              base='https://advert-api.wildberries.ru'
+              def configs():
+                  x=req(base+'/api/advert/v2/adverts?'+urllib.parse.urlencode({'ids':f'{t},{c}'}),a)
+                  out={z['id']:z for z in x['adverts']}
+                  if set(out)!={t,c} or any(v['currency']!='CNY' or v['status']!=9 for v in out.values()): raise ValueError('live scope')
+                  for v in out.values():
+                      v.pop('timestamps',None)
+                      v['nm_settings'].sort(key=lambda el:el['nm_id'])
+                  return out
+              def stamp(): return datetime.now(timezone.utc).isoformat()
+              old=configs()
+              if old[t]['settings']['placements']!={'search':True,'recommendations':False} or old[t]['settings']['payment_type']!='cpc': raise ValueError('placement')
+              if old[c]['settings']['placements']!={'search':False,'recommendations':True} or old[t].get('restrictions',{}).get('can_change_nms') is False: raise ValueError('scope')
+              control=[v for v in old[c]['nm_settings'] if v['nm_id']==n]
+              wanted=[v for v in old[t]['nm_settings'] if v['nm_id']==n]
+              if len(control)!=1 or control[0]['bids_kopecks']['recommendations']!=p['rec_bid']: raise ValueError('control bid')
+              if wanted:
+                  if len(wanted)!=1 or wanted[0]['bids_kopecks']!={'search':p['search_bid'],'recommendations':0}: raise ValueError('unexpected preexisting bid')
+                  p.update(state='verified_already_present',verified_at=stamp(),count=len(old[t]['nm_settings']),control_rec=p['rec_bid'])
+                  req(armed,auth,'PATCH',{'payload':p});print('Verified already present. No WB write.');return
+              if len(old[t]['nm_settings'])>=50: raise ValueError('capacity')
+              peer=p['peer']; subject=p['subject']
+              peers=[v for v in old[t]['nm_settings'] if v['nm_id']==peer]
+              if len(peers)!=1 or peers[0].get('subject',{}).get('id')!=subject or control[0].get('subject',{}).get('id')!=subject:
+                  raise ValueError('live subject or peer mismatch')
+              try:
+                  quote=req(base+'/api/advert/v1/bids/min',a,'POST',{'advert_id':t,'nm_ids':[peer],'payment_type':'cpc','placement_types':['search']})
+              except Exception as ex:
+                  p.update(state='blocked_quote',checked_at=stamp(),error_type=type(ex).__name__,http=getattr(ex,'code',None))
+                  req(armed,auth,'PATCH',{'payload':p}); print('Live minimum quote unavailable. No WB write.'); return
+              exact=[b['value'] for row in quote['bids'] if row['nm_id']==peer for b in row['bids'] if b['currency']=='CNY' and b['type']=='search']
+              if exact != [p['search_bid']]:
+                  p.update(state='blocked_not_exact_minimum',checked_at=stamp(),minimum_quotes=exact)
+                  req(armed,auth,'PATCH',{'payload':p});print('Unexpected live minimum. No WB write.');return
+              old_count=len(old[t]['nm_settings'])
+              p.update(state='claimed',claimed_at=stamp(),before_count=old_count,peer_exact_minimum=exact[0])
+              got=req(armed,auth,'PATCH',{'payload':p})
+              if not got or len(got)!=1: raise ValueError('single execution lease')
+              p.update(state='write_uncertain',write_started_at=stamp())
+              req(query,auth,'PATCH',{'payload':p})
+              sent_error=None
+              try: req(base+'/adv/v0/auction/nms',a,'PATCH',{'nms':[{'advert_id':t,'nms':{'add':[n],'delete':[]}}]})
+              except Exception as ex: sent_error=type(ex).__name__; p['write_http']=getattr(ex,'code',None)
+              for wait in (2,4,8,15,20):
+                  time.sleep(wait)
+                  try: after=configs()
+                  except Exception: continue
+                  new=[v for v in after[t]['nm_settings'] if v['nm_id']==n]
+                  ct=len(after[t]['nm_settings'])
+                  if not new: continue
+                  actual=new[0]['bids_kopecks']
+                  after[t]['nm_settings']=[v for v in after[t]['nm_settings'] if v['nm_id']!=n]
+                  if len(new)==1 and actual=={'search':p['search_bid'],'recommendations':0} and after==old:
+                      p.update(state='verified',verified_at=stamp(),after_count=ct,control_rec=p['rec_bid'],final_search=actual['search'])
+                      req(query,auth,'PATCH',{'payload':p});print('Verified isolated scope.');return
+                  if len(new)==1 and actual!={'search':p['search_bid'],'recommendations':0}:
+                      p.update(state='rollback_inflight',unexpected_bids=actual)
+                      req(query,auth,'PATCH',{'payload':p})
+                      try: req(base+'/adv/v0/auction/nms',a,'PATCH',{'nms':[{'advert_id':t,'nms':{'add':[],'delete':[n]}}]})
+                      except Exception as ex: p['rollback_http']=getattr(ex,'code',None)
+                      for delay in (2,4,8,15):
+                          time.sleep(delay)
+                          try: check=configs()
+                          except Exception: continue
+                          if not any(v['nm_id']==n for v in check[t]['nm_settings']):
+                              p.update(state='verified_rolled_back',verified_at=stamp(),other_settings_unchanged=(check==old))
+                              req(query,auth,'PATCH',{'payload':p});print('Unexpected bid; isolated addition rolled back.');return
+                      break
+              p.update(state='uncertain_do_not_replay',checked_at=stamp(),send_error=sent_error)
+              req(query,auth,'PATCH',{'payload':p});raise ValueError('verification')
+          try: run()
+          except Exception as ex:
+              print('Stopped safely or reconciliation required; private record applies. Error type:',type(ex).__name__)
+              sys.exit(1)
+          PY
