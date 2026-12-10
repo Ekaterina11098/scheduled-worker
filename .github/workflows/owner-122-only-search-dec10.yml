@@ -1,0 +1,76 @@
+name: Apply approved China campaign exclusion for item 122
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-122-only-search-dec10.yml']
+permissions:
+  contents: read
+concurrency:
+  group: china-dialog-data
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Exclude only approved item 122 from China campaign 41298169'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify China and search-only scope, remove one item, verify unchanged peers
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+          CAMPAIGN, TARGET, PROTECT = 41298169, 1473244336, 1473244337
+          HOST = 'https://advert-api.wildberries.ru'
+          TOKEN = os.environ.get('WB_TOKEN_3', '')
+          if not TOKEN:
+              raise SystemExit('Missing configured China Promotion credential; no WB writes.')
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          def call(method, path, body=None):
+              req=urllib.request.Request(HOST+path, data=None if body is None else json.dumps(body).encode(), headers={'Authorization':TOKEN,'Content-Type':'application/json'}, method=method)
+              try:
+                  with opener.open(req, timeout=32) as resp:
+                      raw=resp.read()
+                      return json.loads(raw) if raw else None
+              except urllib.error.HTTPError as ex:
+                  raise RuntimeError(f'{method} WB HTTP {ex.code}') from None
+          def read():
+              rows=call('GET','/api/advert/v2/adverts?ids='+str(CAMPAIGN))['adverts']
+              if len(rows) != 1 or rows[0]['id'] != CAMPAIGN:
+                  raise ValueError('Preflight campaign mismatch')
+              x=rows[0]
+              pl=x.get('settings',{}).get('placements',{})
+              if x.get('currency') != 'CNY' or x.get('status') != 9 or not pl.get('search') or pl.get('recommendations') is not False:
+                  raise ValueError('Preflight requires active CNY search-only campaign')
+              members={r['nm_id']:r for r in x['nm_settings']}
+              if len(members)!=len(x['nm_settings']):raise ValueError('Duplicate campaign members')
+              return members
+          before=read()
+          if TARGET not in before:
+              print(json.dumps({'status':'already_absent_verified','campaign':CAMPAIGN,'nm':TARGET,'members':len(before),'writes':0}))
+          else:
+              expected=dict(before)
+              previous=expected.pop(TARGET)
+              if not expected:raise ValueError('Refusing to remove last item')
+              outcome='accepted'
+              try:
+                  call('PATCH','/adv/v0/auction/nms',{'nms':[{'advert_id':CAMPAIGN,'nms':{'add':[],'delete':[TARGET]}}]})
+              except (RuntimeError, urllib.error.URLError, TimeoutError) as err:
+                  outcome=str(err) if isinstance(err, RuntimeError) else 'transport outcome uncertain'
+              for delay in (2,8,18,28):
+                  time.sleep(delay)
+                  try: after=read()
+                  except (RuntimeError, urllib.error.URLError, TimeoutError):continue
+                  if TARGET not in after:
+                      if after != expected:
+                          print(json.dumps({'status':'target_absent_other_settings_changed_concurrently','campaign':CAMPAIGN,'nm':TARGET,'before_count':len(before),'after_count':len(after),'write_response':outcome}))
+                          raise SystemExit(4)
+                      print(json.dumps({'status':'verified','campaign':CAMPAIGN,'nm':TARGET,'before_count':len(before),'after_count':len(after),'old_bid':previous.get('bids_kopecks',{}).get('search'),'protected_177': after.get(PROTECT)==before.get(PROTECT),'write_response':outcome}))
+                      break
+              else:
+                  print(json.dumps({'status':'not_verified','campaign':CAMPAIGN,'nm':TARGET,'write_response':outcome}))
+                  raise SystemExit(3)
+          PY
