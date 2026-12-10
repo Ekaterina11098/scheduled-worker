@@ -23,11 +23,12 @@ jobs:
           python-version: '3.12'
       - shell: python
         env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
-          import sys
+          import sys,os,re,json,gzip,time,urllib.request
           sys.path.insert(0, 'scripts')
           from fbs_document_chain import Transport, Cache, MS, Stop, now
           t=Transport(); db=Cache(t)
@@ -76,8 +77,35 @@ jobs:
                           'barcodes':p.get('barcodes',[]),'archived':False,
                           'meta':{'type':kind},'attributes':[{'name':k,'value':v} for k,v in fields.items()]})
               if not output or len({p['id'] for p in output})!=len(output): raise Stop('Invalid catalog identities')
+              cards=[];cursor={'limit':100}
+              while True:
+                  body={'settings':{'sort':{'ascending':True},'cursor':cursor,'filter':{'withPhoto':-1}}}
+                  request=urllib.request.Request('https://content-api.wildberries.ru/content/v2/get/cards/list',
+                      data=json.dumps(body).encode(),headers={'Authorization':os.environ['WB_TOKEN_3'],
+                      'Content-Type':'application/json','Accept-Encoding':'gzip'})
+                  with urllib.request.urlopen(request,timeout=45) as response:
+                      raw=response.read()
+                      if response.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)
+                      page=json.loads(raw)
+                  cards.extend(page.get('cards',[]));c=page['cursor']
+                  if c.get('total',0)<100:break
+                  cursor={'limit':100,'updatedAt':c['updatedAt'],'nmID':c['nmID']};time.sleep(.7)
+              def normalized(value):return re.sub(r'\\s+','',str(value or '')).casefold()
+              by_article={}
+              for card in cards:by_article.setdefault(normalized(card.get('vendorCode')),[]).append(card)
+              for item in output:
+                  candidates=by_article.get(normalized(item['article']),[])
+                  item['wb_barcodes']=[]
+                  item['wb_match_status']='unmatched'
+                  if len(candidates)>1:item['wb_match_status']='ambiguous'
+                  elif len(candidates)==1:
+                      card=candidates[0]
+                      item['wb_barcodes']=list(dict.fromkeys(str(code) for size in card.get('sizes',[]) for code in size.get('skus',[])))
+                      item['wb_match_status']='matched'
+                      item['wb_nmid']=card['nmID']
+              wb_verified_at=now()
               data={'schema':1,'source':'МойСклад · автоматическое обновление',
-                    'generated_at':now(),'complete':True,'count':len(output),'products':output}
+                    'wb_cabinet':'china','wb_verified_at':wb_verified_at,'generated_at':now(),'complete':True,'count':len(output),'products':output}
               db.put(key,data)
               db.put(status_key,{'status':'ready','generated_at':data['generated_at'],'count':len(output)})
               print('Private label catalog refreshed and verified. MS writes: 0. Items:',len(output))
