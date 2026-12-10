@@ -302,7 +302,7 @@ def run():
     else:
         priority=client.cache({**queued,'payload->>operation':'eq.media_remove_slide'})
         active=client.cache({**queued,'payload->>operation':
-            'in.(source,gallery,media_inspect,media_catalog,media_bag_spring_summer,media_append,media_penultimate)'})
+            'in.(source,gallery,media_inspect,media_catalog,media_bag_spring_summer,media_collection_update,media_append,media_penultimate)'})
         legacy=client.cache({**queued,'payload->>operation':'is.null'})
         rows=(priority+sorted(active+legacy,key=lambda row:row['updated_at']))[:8]
     cards=None;processed=0
@@ -322,7 +322,7 @@ def run():
             pending_write = True
             client.put(key,{**request,'status':'running','write_state':'submission_pending',**checkpoint,'run_id':os.environ.get('GITHUB_RUN_ID')})
         try:
-            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_bag_spring_summer', 'media_penultimate', 'media_verify_penultimate', 'media_remove_slide', 'media_verify_removal'):
+            if request.get('operation') not in ('media_inspect', 'media_append', 'media_catalog', 'media_bag_spring_summer', 'media_collection_update', 'media_penultimate', 'media_verify_penultimate', 'media_remove_slide', 'media_verify_removal'):
                 valid_request(request)
             age=dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(request['created_at'].replace('Z','+00:00'))
             max_age=86400 if tracked_batch else 3600
@@ -342,6 +342,18 @@ def run():
                     'has_video': bool(card['video']),
                     'video_field_present': card['video_field_present'],
                     'wb_writes': 0,
+                }
+            elif request.get('operation') == 'media_collection_update':
+                from wb_china_media_inspect import update_collection
+
+                if (request.get('cabinet')!='china' or type(request.get('nmID')) is not int
+                        or request['nmID']<=0 or not isinstance(request.get('vendorCode'),str)
+                        or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,99}',request['vendorCode'])):
+                    raise Stop('invalid_collection_target')
+                report = update_collection(client, request, ident, mark_write_pending)
+                result = {
+                    **request, **report, 'status':'ready', 'finished_at':stamp(),
+                    'run_id':os.environ.get('GITHUB_RUN_ID'),
                 }
             elif request.get('operation') == 'media_bag_spring_summer':
                 if request.get('cabinet') != 'china':
