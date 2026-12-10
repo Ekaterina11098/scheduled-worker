@@ -1,0 +1,57 @@
+name: Private one-time warehouse confirmation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-stock-confirm-c14bc156.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized warehouse stock confirmation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Confirm exact physical quantity without mutations
+        env:
+          MS: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, gzip,json,os,urllib.error as ue,urllib.parse as up,urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:c14bc156'; base=os.environ.get('DB_URL','').rstrip('/'); sk=os.environ.get('DB_KEY'); tk=os.environ.get('MS')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'; dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class R(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(R)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=14) as rr:
+                  raw=rr.read()
+                  if rr.headers.get('Content-Encoding','').lower()=='gzip': raw=gzip.decompress(raw)
+                  return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          a=rows[0]['payload']['article']; base='https://api.moysklad.ru/api/remap/1.2'
+          h={'Authorization':'Bearer '+tk,'Accept-Encoding':'gzip','Accept':'application/json;charset=utf-8'}
+          o={'wb_writes':0,'ms_writes':0}
+          try:
+              p=req(base+'/entity/product',h,{'filter':'article='+a,'limit':100})
+              pp=[x for x in p['rows'] if str(x.get('article','')).casefold()==a.casefold()]
+              if len(pp)!=1 or p['meta']['size']!=1: raise ValueError('article_scope')
+              ph=pp[0]['meta']['href']
+              if not ph.startswith(base+'/entity/product/'): raise ValueError('product_url')
+              u=base+'/entity/store/3c67619d-f25d-11ee-0a80-0c6f000a027a'
+              s=req(base+'/report/stock/all',h,{'filter':'store='+u+';stockMode=all;quantityMode=all;product='+ph,'limit':100})
+              ss=[x for x in s['rows'] if str(x.get('article','')).casefold()==a.casefold()]
+              if len(ss)!=1 or s['meta']['size']!=1: raise ValueError('stock_scope')
+              o.update(status='complete',quantity={k:ss[0].get(k) for k in ('stock','reserve','inTransit')})
+          except ue.HTTPError as e: o.update(status='error',code=e.code)
+          except Exception as e: o.update(status='error',code=type(e).__name__)
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':ms','payload':{**o,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=2)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          print('Read-only stock observation saved privately.')
+          PY
