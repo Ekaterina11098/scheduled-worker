@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: 9c69315a1814d1ba7fb8ae79e93e85b0f37d151c
+          ref: 9a986d9a0ea31d2c513e252514e409ed03f18dcf
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
           path: private-source
@@ -99,20 +99,27 @@ jobs:
              if any(v!=0 for v in final.values()):raise RuntimeError('MSK China zero not confirmed')
              whs=g.api('GET',g.WB_MARKET+'/api/v3/warehouses',g.cabinet_tokens()[2],retry_read_network=True)
              if not isinstance(whs,list):raise RuntimeError('China warehouse coverage unknown')
+             main=(m.ROOT,m.WH,m.APPROVAL)
              evidence={str(m.WH):dict(warehouse=m.WH,amounts=final)}
              for wh in whs:
-              if wh.get('isDeleting') or wh['id']==m.WH:continue
-              reply=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(wh['id']),g.cabinet_tokens()[2],json={'chrtIds':sorted(m.SIZE_IDS)},retry_read_network=True)
-              rows=reply.get('stocks')
-              if not isinstance(rows,list) or {r.get('chrtId') for r in rows}!=m.SIZE_IDS or len(rows)!=len(m.SIZE_IDS) or any(type(r.get('amount')) is not int or r['amount']<0 for r in rows):raise RuntimeError('Other China warehouse quantity unknown')
-              evidence[str(wh['id'])]=dict(warehouse=wh['id'],name=wh.get('name'),amounts={r['chrtId']:r['amount'] for r in rows})
+              if wh.get('isDeleting') or wh['id']==main[1]:continue
+              m.WH=wh['id'];m.ROOT=main[0]+':warehouse:'+str(m.WH)
+              m.APPROVAL=dict(main[2],warehouse=m.WH)
+              m.ZERO_UNINITIALIZED=True
+              if m.saved(s) is None:
+               with s.transaction():m.save(s,dict(approval=m.APPROVAL,started=time.time(),status='authorized'))
+              child=m.execute(g,s);vals=m.read(g)
+              if any(v!=0 for v in vals.values()):raise RuntimeError('Exact zero on additional China warehouse not confirmed')
+              evidence[str(m.WH)]=dict(warehouse=m.WH,name=wh.get('name'),amounts=vals,unknown_before=child.get('unknown_before',False))
+             m.ROOT,m.WH,m.APPROVAL=main
+             d=m.saved(s)
              d.update(warehouse_readbacks=evidence,all_warehouses_zero=all(v==0 for e in evidence.values() for v in e['amounts'].values()),last_verified_at=time.time())
              with s.transaction():m.save(s,d)
              seal('owner-trash502674-zero',d)
              if not d['all_warehouses_zero']:raise RuntimeError('Additional China warehouse requires zeroing; MSK confirmations retained')
              print(json.dumps(dict(complete=d['complete'],all_warehouses_zero=True,before=d.get('before'),final=d.get('final'),warehouses=sorted(evidence))),flush=True)
           
-          PY
+                    PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
