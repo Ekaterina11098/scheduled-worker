@@ -1,0 +1,122 @@
+name: Owner China502674 trash zero
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/owner-trash502674-zero-20261211.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 9c69315a1814d1ba7fb8ae79e93e85b0f37d151c
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python -c "import stock_deploy_support, stock_regular_job"
+          python - <<'PY'
+          import os,time,json
+          import tg_agent_new as g
+          import stock_china_trash_zero as m
+          from stock_deploy_support import runtime_db,seal
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          from stock_storage_health import verify_runtime_storage
+          m.CARDS={'674-noelbag-pink':dict(nmID=1473243829,chrtId=2205269827),'502-alessiabag-cream':dict(nmID=1473244992,chrtId=2205271355)}
+          m.SIZE_IDS=frozenset(v['chrtId'] for v in m.CARDS.values())
+          m.ROOT='technical:owner-china-trash502674-zero:2026-12-11'
+          m.APPROVAL=dict(owner_date='2026-12-11',action='zero502674ChinaTrashAndPause',cards=m.CARDS,warehouse=2126188,ip_writes=0)
+          with runtime_db() as lease:
+           with cloud_writer(lease):
+            with runtime_db() as db:
+             s=Store(db,postgres=True)
+             if m.saved(s) is None:
+              with s.transaction():m.save(s,dict(approval=m.APPROVAL,started=time.time(),status='authorized'))
+             g.check_run_budget=lambda:None
+             shared=SharedRequests(s,budget=lambda:g.check_run_budget())
+             g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
+             os.environ['STOCK_STORAGE_PROOF_FILE']=os.path.join(os.environ['RUNNER_TEMP'],'trash502674-health.json');os.environ['STOCK_STORAGE_PROOF_SCOPE']=m.ROOT
+             def hw(v):
+              d=m.saved(s);d['storage_probe']=v
+              with s.transaction():m.save(s,d)
+             def hr():
+              d=m.saved(s);db.commit();return d['storage_probe']
+             verify_runtime_storage(hw,hr,dict(scope=m.ROOT,nonce=os.urandom(16).hex()))
+             d=m.execute(g,s);final=m.read(g)
+             if any(v!=0 for v in final.values()):raise RuntimeError('MSK China zero not confirmed')
+             whs=g.api('GET',g.WB_MARKET+'/api/v3/warehouses',g.cabinet_tokens()[2],retry_read_network=True)
+             if not isinstance(whs,list):raise RuntimeError('China warehouse coverage unknown')
+             evidence={str(m.WH):dict(warehouse=m.WH,amounts=final)}
+             for wh in whs:
+              if wh.get('isDeleting') or wh['id']==m.WH:continue
+              reply=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(wh['id']),g.cabinet_tokens()[2],json={'chrtIds':sorted(m.SIZE_IDS)},retry_read_network=True)
+              rows=reply.get('stocks')
+              if not isinstance(rows,list) or {r.get('chrtId') for r in rows}!=m.SIZE_IDS or len(rows)!=len(m.SIZE_IDS) or any(type(r.get('amount')) is not int or r['amount']<0 for r in rows):raise RuntimeError('Other China warehouse quantity unknown')
+              evidence[str(wh['id'])]=dict(warehouse=wh['id'],name=wh.get('name'),amounts={r['chrtId']:r['amount'] for r in rows})
+             d.update(warehouse_readbacks=evidence,all_warehouses_zero=all(v==0 for e in evidence.values() for v in e['amounts'].values()),last_verified_at=time.time())
+             with s.transaction():m.save(s,d)
+             seal('owner-trash502674-zero',d)
+             if not d['all_warehouses_zero']:raise RuntimeError('Additional China warehouse requires zeroing; MSK confirmations retained')
+             print(json.dumps(dict(complete=d['complete'],all_warehouses_zero=True,before=d.get('before'),final=d.get('final'),warehouses=sorted(evidence))),flush=True)
+          
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
