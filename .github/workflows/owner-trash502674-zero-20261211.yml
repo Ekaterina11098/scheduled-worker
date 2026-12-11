@@ -1,8 +1,6 @@
 name: Owner China502674 trash zero
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/owner-trash502674-zero-20261211.yml']
 # Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
 # Completed slots and unexpired Retry-After are skipped without business API calls.
 # Owner approved daily stock execution and new stock notifications, 2026-10-15.
