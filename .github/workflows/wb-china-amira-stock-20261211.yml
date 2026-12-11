@@ -1,0 +1,21 @@
+name: WB China AmiraBag inventory check
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-amira-stock-20261211.yml]
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Read and encrypt inventory
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const c=require('crypto'),z=require('zlib'),nm=1473243445,cht=2205269280,mp='https://marketplace-api.wildberries.ru';
+          async function req(url,b){try{const r=await fetch(url,{method:b?'POST':'GET',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined,signal:AbortSignal.timeout(35000)});return [r.status,r.status===200?await r.json():null]}catch(e){return [0,null]}}
+          (async()=>{const [w,wb,old]=await Promise.all([req(mp+'/api/v3/warehouses'),req('https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses',{nmIds:[nm]}),req('https://statistics-api.wildberries.ru/api/v1/supplier/stocks?dateFrom=2019-06-20')]);const sellers=[];for(const wh of (Array.isArray(w[1])?w[1]:[])){const s=await req(mp+'/api/v3/stocks/'+wh.id,{chrtIds:[cht]});sellers.push([wh.name,s[0],s[1]]);}
+          const result={sellerStatus:w[0],sellers,wb,statistics:[old[0],Array.isArray(old[1])?old[1].filter(x=>Number(x.nmId)===nm):[]]};const k=c.randomBytes(32),v=c.randomBytes(12),d=c.createCipheriv('aes-256-gcm',k,v),enc=Buffer.concat([d.update(z.gzipSync(JSON.stringify(result))),d.final()]);const wrap=c.publicEncrypt({key:"-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9+J6clq0O2AhgnJ7SshK\nIrWVz4FWkRXcNbZSnN47pr87cis+tIpuO7NMA2Go7S0TgcZIZzAEY68K7HN7quw9\nSqOwi9IY4TGnXS2+QzoaC8vdZ9B3wiKp1StVlmjKkxn/CCKaAFxdJMSBYEZCEOjf\n1VyekQtjJsGs5u4zfmcWN5ayh59zjNaVuGs5SnndvP0k6iKKo5I1TnrtrlO0+L2Y\n6idU2h3l86jThZTXCdjqQnIx4ZjlDi2wRkDJYTyzqUHmLzqjWktrVWYfsER7x03R\nFIEJREJ1f9eFhSx56umzXZMMZVboUzlSD0RELO0vgEbVUVstXhUNwEiskSBq8w+y\n5QIDAQAB\n-----END PUBLIC KEY-----",oaepHash:'sha256'},k);for(const [i,s] of Buffer.concat([wrap,v,d.getAuthTag(),enc]).toString('base64').match(/.{1,800}/g).entries())console.log('WBSTOCK '+i+' '+s);})().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
