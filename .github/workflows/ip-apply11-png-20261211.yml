@@ -1,8 +1,5 @@
 name: IP exact11 approved actions Dec11
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-apply11-png-20261211.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
