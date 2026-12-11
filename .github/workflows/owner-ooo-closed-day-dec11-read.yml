@@ -1,0 +1,78 @@
+name: OOO one-time order cutoff read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ooo-closed-day-dec11-read.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run authorized private OOO closed-day order verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read orders and save internal aggregates
+        env:
+          WB_TOKEN: ${{ secrets.WB_TOKEN_1 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import collections, datetime, hashlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+          msk=datetime.timezone(datetime.timedelta(hours=3))
+          dates={'2026-12-03','2026-12-09','2026-12-10'}
+          key='ooo_agent:owner_order_cutoff:2026-12-10:closed:v1'
+          token=os.environ.get('WB_TOKEN')
+          dbkey=os.environ.get('SUPABASE_KEY')
+          db=os.environ.get('SUPABASE_URL','').rstrip('/')
+          if not token or not dbkey or urllib.parse.urlparse(db).hostname != 'abxgjoqlddhtcmjcjwxw.supabase.co': sys.exit('Configured access unavailable')
+          db_headers={'apikey': dbkey, 'Authorization': 'Bearer '+dbkey, 'Content-Type':'application/json'}
+          host='statistics-api.wildberries.ru'; path='/api/v1/supplier/orders'
+          table=db+'/rest/v1/telegram_api_cache'
+          pause='wb-pause:'+hashlib.sha256((token+host+path).encode()).hexdigest()
+          class External(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          op=urllib.request.build_opener(External)
+          def req(url,headers,method='GET',body=None):
+              return op.open(urllib.request.Request(url,method=method,headers=headers,data=body),timeout=65)
+          def save(p):
+              h={**db_headers, 'Prefer':'resolution=merge-duplicates,return=minimal'}
+              doc={'cache_key':key,'payload':p,'expires_at':(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=2)).isoformat(),'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+              with req(table+'?on_conflict=cache_key',h,'POST',json.dumps(doc).encode()) as r: pass
+          read_after=datetime.datetime.fromisoformat('2026-12-11T00:30:00+03:00')
+          delay=(read_after-datetime.datetime.now(msk)).total_seconds()
+          if delay>1200: sys.exit('Scheduled cutoff not reached')
+          if delay>0: time.sleep(delay)
+          try:
+              with req(table+'?'+urllib.parse.urlencode({'cache_key':'eq.'+pause,'select':'payload'}),db_headers) as rr: guard=json.load(rr)
+              if guard and float((guard[0].get('payload') or {}).get('until',0))>time.time():
+                  save({'status':'quota_guard','wb_writes':0}); sys.exit('WB quota guard present')
+              with req('https://'+host+path+'?'+urllib.parse.urlencode({'dateFrom':'2026-12-03T00:00:00','flag':0}),{'Authorization':token}) as rr: rs=json.load(rr)
+          except urllib.error.HTTPError as e:
+              raw=e.headers.get('Retry-After') or e.headers.get('X-Ratelimit-Retry')
+              retry=int(raw) if raw and raw.isdecimal() else None
+              save({'status':'http_error','http':e.code,'retry_after_seconds':retry,'observed_at':datetime.datetime.now(msk).isoformat(),'wb_writes':0})
+              print('Read failed HTTP',e.code,'retry_after_seconds',retry); sys.exit(1)
+          except (TimeoutError,ValueError,urllib.error.URLError):
+              save({'status':'network_or_invalid','observed_at':datetime.datetime.now(msk).isoformat(),'wb_writes':0})
+              sys.exit('Read failed or returned invalid data')
+          if not isinstance(rs,list) or len(rs)>=80000: sys.exit('Incomplete order result')
+          def norm(s):
+              d=datetime.datetime.fromisoformat(str(s).replace('Z','+00:00'))
+              return d.replace(tzinfo=msk) if d.tzinfo is None else d.astimezone(msk)
+          seen={}
+          for r in rs:
+              sid=r.get('srid')
+              if not sid or not r.get('date'): continue
+              t=norm(r['date'])
+              if str(t.date()) not in dates: continue
+              if not sid in seen or str(r.get('lastChangeDate',''))>=str(seen[sid].get('lastChangeDate','')): seen[sid]=r
+          today_stamps=[norm(row['date']) for row in rs if row.get('date') and str(norm(row['date']).date())=='2026-12-10']
+          latest_today=max(today_stamps).isoformat() if today_stamps else None
+          agg={}
+          for r in seen.values():
+              t=norm(r['date']); k=(str(t.date()),int(r.get('nmId') or 0),str(r.get('supplierArticle') or ''))
+              b=agg.setdefault(k,[0,0,0,0]); b[0]+=1; b[1]+=bool(r.get('isCancel')); b[2]+=t.time()<datetime.time(19); b[3]+=t.time()<datetime.time(19) and bool(r.get('isCancel'))
+          save({'status':'complete','observed_at':datetime.datetime.now(msk).isoformat(),'wb_writes':0,'source':'WB Statistics supplier/orders HTTP 200','cutoff':'19:00 and 24:00 MSK exclusive','fields':['day','nm','article','gross_day','cancel_day','gross_before_19','cancel_before_19'],'latest_today_order_at':latest_today,'rows':[[*k,*v] for k,v in sorted(agg.items())]})
+          print('Read-only private cutoff aggregates saved.')
+          PY
