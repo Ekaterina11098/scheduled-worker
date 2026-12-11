@@ -1,7 +1,6 @@
 name: China complete trash stock and exclusion readonly audit11Dec
 on:
-  push:
-    paths: ['.github/workflows/china-trash-audit-20261211.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
