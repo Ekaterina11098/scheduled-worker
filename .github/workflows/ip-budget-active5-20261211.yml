@@ -1,8 +1,5 @@
 name: IP read-only all5 active budgets Dec11
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-budget-active5-20261211.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
