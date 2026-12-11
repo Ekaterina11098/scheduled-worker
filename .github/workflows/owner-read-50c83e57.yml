@@ -1,0 +1,80 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c83e57.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized private advertising evidence read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB statistics in read-only mode
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c83e57'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          result={'wb_writes':0}
+          try:
+              resp=req('https://advert-api.wildberries.ru/api/advert/v3/adverts',{'Authorization':tk},{'statuses':'9,11','limit':50})
+              cfgs=resp['adverts']
+              if resp.get('next') or any(r['currency']!='CNY' for r in cfgs): raise ValueError('incomplete configuration')
+              result['config']={'status':'complete','rows':cfgs}
+              ids=[r['advertId'] for r in cfgs if r['status']==9]
+          except ue.HTTPError as ex: result['config']={'status':'http_error','code':ex.code,'retry_after':ex.headers.get('Retry-After')}; ids=[]
+          except Exception as ex: result['config']={'status':'error','type':type(ex).__name__}; ids=[]
+          if ids:
+              try:
+                  now2=dt.datetime.now(dt.timezone.utc)
+                  q=req('https://advert-api.wildberries.ru/api/advert/v4/fullstats',{'Authorization':tk},{'advertIds':','.join(map(str,ids)),'beginDate':'2026-11-27','endDate':'2026-12-10'})
+                  arr=q if isinstance(q,list) else q.get('rows',[])
+                  if any(r['currency']!='CNY' for r in arr): raise ValueError('currency')
+                  orig=arr
+                  agg={}; close={}
+                  fields=['views','clicks','atbs','sum','orders','sumPrice']
+                  for r in arr:
+                      pair=(r['advertId'],r['nmId'],r['placement'],r['conversionType'])
+                      for w,end in [('14','2026-11-27'),('7','2026-12-04'),('3','2026-12-08')]:
+                          if r['date']>=end:
+                              a=agg.setdefault((*pair,w),[0]*6)
+                              for i,k in enumerate(fields): a[i]+=r.get(k,0)
+                      if r['date']=='2026-12-10':
+                          a=close.setdefault((r['advertId'],r['placement'],r['conversionType']),[0]*6)
+                          for i,k in enumerate(fields):a[i]+=r.get(k,0)
+                  elig={k[:3] for k,v in agg.items() if k[3]=='direct' and k[4]=='14' and v[4]>=1}
+                  result['full']={'status':'complete','rows':[[*k,*v] for k,v in agg.items() if k[:3] in elig],'dec10':[[*k,*v] for k,v in close.items()],'dates':sorted({r['date'] for r in orig}),'raw_count':len(orig),'requested':ids,'started_at':now2.isoformat()}
+              except ue.HTTPError as ex: result['full']={'status':'http_error','code':ex.code,'retry_after':ex.headers.get('Retry-After'),'requested':ids}
+              except Exception as ex: result['full']={'status':'error','type':type(ex).__name__}
+          if ids:
+              try:
+                  rr=req('https://advert-api.wildberries.ru/api/advert/v2/budget',{'Authorization':tk,'Content-Type':'application/json'},doc={'advertIds':ids})
+                  result['budgets']={'status':'complete','rows':rr if isinstance(rr,list) else rr.get('budgets',[])}
+              except ue.HTTPError as ex: result['budgets']={'status':'http_error','code':ex.code,'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex: result['budgets']={'status':'error','type':type(ex).__name__}
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**result,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=2)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          print('Read-only advertising evidence saved privately.')
+          PY
