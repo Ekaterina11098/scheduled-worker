@@ -119,7 +119,7 @@ jobs:
              if not d['all_warehouses_zero']:raise RuntimeError('Additional China warehouse requires zeroing; MSK confirmations retained')
              print(json.dumps(dict(complete=d['complete'],all_warehouses_zero=True,before=d.get('before'),final=d.get('final'),warehouses=sorted(evidence))),flush=True)
           
-                    PY
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
