@@ -1,0 +1,35 @@
+name: IP exact11 approved actions Dec11
+on:
+  push:
+    paths:
+      - '.github/workflows/ip-apply11-png-20261211.yml'
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-advertising-agent
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 310
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c22af3b268ee5bbe42460086430521e29f9d9e9e
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ip_apply11_png_20261211.py
+            scripts/ip_bag_growth3_20261207.py
+            scripts/ip_apply_review6_20261206.py
+            scripts/ip_apply_png7_20261202.py
+            scripts/owner_ad_tests23.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_apply11_png_20261211.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
