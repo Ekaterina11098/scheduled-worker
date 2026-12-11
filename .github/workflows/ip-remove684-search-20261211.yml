@@ -1,8 +1,5 @@
 name: IP remove684 search42139004 Dec11
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-remove684-search-20261211.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
