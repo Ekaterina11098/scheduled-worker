@@ -20,9 +20,9 @@ jobs:
           python-version: '3.12'
       - run: |
           python - <<'PY'
-          import socket,unittest
+          import socket,ssl,unittest,unittest.mock
           def denied(*a,**kw):raise AssertionError('Network denied in offline tests')
-          socket.socket=denied;socket.create_connection=denied
+          socket.socket.connect=denied;socket.socket.connect_ex=denied;socket.create_connection=denied
           names=['test_stock_ms_complete_report','test_stock_ms_scoped_fresh.ScopedReportTests','test_stock_ms_scoped_fresh.ScopeLifetimeTests']
           result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
           raise SystemExit(not result.wasSuccessful())
