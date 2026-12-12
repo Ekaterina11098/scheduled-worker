@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: 83c01e4883553170a51ccdf5f93ed37f292a3dec
+          ref: c78fe0253b15672cb340cf1bd4b16628d5ba62a6
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -24,7 +24,7 @@ jobs:
           import socket,ssl,unittest,unittest.mock
           def denied(*a,**kw):raise AssertionError('Network denied in offline tests')
           socket.socket.connect=denied;socket.socket.connect_ex=denied;socket.create_connection=denied
-          names=['test_stock_ms_complete_report','test_stock_ms_scoped_fresh.ScopedReportTests','test_stock_ms_scoped_fresh.ScopeLifetimeTests']
+          names=['test_stock_ms_complete_report','test_stock_ms_scoped_fresh.ScopedReportTests','test_stock_ms_scoped_fresh.ScopeLifetimeTests','test_stock_ms_scoped_fresh.CatalogueLifetimeTests']
           result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
           raise SystemExit(not result.wasSuccessful())
           PY
