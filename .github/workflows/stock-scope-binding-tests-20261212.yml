@@ -1,0 +1,19 @@
+name: Stock scope binding regression
+on:
+  push:
+    paths: ['.github/workflows/stock-scope-binding-tests-20261212.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography 'psycopg[binary]==3.2.9' requests==2.32.5
+      - run: python -m unittest -v test_stock_scope_binding_20261212 test_stock_supervision_20261128
