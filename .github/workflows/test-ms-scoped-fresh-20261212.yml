@@ -1,0 +1,29 @@
+name: Scoped fresh MS report offline regression
+on:
+  push:
+    paths: ['.github/workflows/test-ms-scoped-fresh-20261212.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: abc168fe66e5601bc17e26adf6b719593751f77a
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python - <<'PY'
+          import socket,unittest
+          def denied(*a,**kw):raise AssertionError('Network denied in offline tests')
+          socket.socket=denied;socket.create_connection=denied
+          names=['test_stock_ms_complete_report','test_stock_ms_scoped_fresh.ScopedReportTests','test_stock_ms_scoped_fresh.ScopeLifetimeTests']
+          result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          raise SystemExit(not result.wasSuccessful())
+          PY
