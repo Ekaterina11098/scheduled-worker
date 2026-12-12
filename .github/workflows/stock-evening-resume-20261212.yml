@@ -1,8 +1,6 @@
 name: Evening12Dec same journal recovery
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/stock-evening-resume-20261212.yml']
 permissions:
   contents: read
 concurrency:
@@ -71,6 +69,7 @@ jobs:
           TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
           AUTO_STOCK_FAIL_FAST: '1'
         run: |
+          test "$(TZ=Europe/Moscow date +%F)" = '2026-12-12'
           python warehouse_id_patch.py private-source
           python stock_supervised_entry.py private-source/stock_regular_job.py
       - uses: actions/cache/save@v4
