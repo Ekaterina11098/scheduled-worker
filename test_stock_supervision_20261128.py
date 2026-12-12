@@ -126,7 +126,7 @@ class EarlyEveningEntryTests(unittest.TestCase):
  def test_completed_receipt_skips_all_execution_and_alerts(self):
   import stock_supervised_entry as e
   due={'slot':'0700','scope':'morning'}
-  with patch.dict(os.environ,{'STOCK_RUN_SLOT':'0700'}),patch.object(e,'latest_due',return_value=due),patch.object(e,'load_cache',return_value={'last_result':dict(scope='morning',execution_complete=True,delivery_done=True)}),patch.object(e,'resolve_destination') as destination,patch.object(e.runpy,'run_path') as job,patch.object(e,'notify') as notice:
+  with patch.dict(os.environ,{'STOCK_RUN_SLOT':'0700'}),patch.object(e,'latest_due',return_value=due),patch.object(e,'load_cache',return_value={'last_result':dict(scope='morning',slot='0700',binding_version=2,execution_complete=True,delivery_done=True)}),patch.object(e,'resolve_destination') as destination,patch.object(e.runpy,'run_path') as job,patch.object(e,'notify') as notice:
    self.assertEqual(e.main('/tmp/job.py')['status'],'done')
   for call in (destination,job,notice):call.assert_not_called()
  def test_service_done_retains_confirmed_delivery_flags(self):
