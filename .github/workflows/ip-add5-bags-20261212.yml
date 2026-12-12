@@ -1,8 +1,5 @@
 name: IP exact five approved bag additions Dec12
 on:
-  push:
-    paths:
-      - .github/workflows/ip-add5-bags-20261212.yml
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
