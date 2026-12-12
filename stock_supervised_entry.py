@@ -6,7 +6,7 @@ def main(target):
     due=latest_due(slot=os.getenv('STOCK_RUN_SLOT'))
     # Legacy1630 is evening20:00. An early request is a scheduling no-op,
     # never an error belonging to the already finished morning scope.
-    if due is None:
+    if due is None or (os.getenv('STOCK_RUN_SLOT')=='1630' and due['slot']=='0700'):
         return {'status':'not_open'}
     previous=load_cache().get('last_result',{})
     if previous.get('binding_version')==2 and previous.get('slot')==due['slot'] and previous.get('scope')==due['scope'] and previous.get('execution_complete') is True and previous.get('delivery_done') is True:
