@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: 75ebd87c474d71df1f029331644096f3548fe2c5
+          ref: df3364483dbb56496eec4c826e73bd20d541ec96
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-python@v5
