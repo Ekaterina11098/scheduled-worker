@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 5784180cef00b09e25faad071dd78d2171619dc2
+          ref: 50558ca3ee42bc15507b2c6b540c10c2264854bc
           persist-credentials: false
           sparse-checkout: scripts
       - uses: actions/setup-python@v5
@@ -26,6 +26,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
-          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           SCOPE_SHA256: 3e51112484b051e2cbbae362ea910d7db9cfdd1cdccfd47fa591174932e42edb
-        run: python scripts/owner_sale40_prices_20261212_v2.py
+        run: python scripts/owner_sale40_prices_20261212_v3.py
