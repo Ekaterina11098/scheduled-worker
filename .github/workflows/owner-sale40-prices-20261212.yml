@@ -1,0 +1,31 @@
+name: Owner approved Sale China prices 12 December
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale40-prices-20261212.yml']
+permissions: {contents: read}
+concurrency:
+  group: china-confirmed-wb-price-writes
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute owner approved Sale China prices 12 December'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 70bbdcaa050ad45de8f9376c5a82426ef7641f1c
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Apply exact private owner scope and verify WB
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SCOPE_SHA256: 6d342d392e59fd0a217c52e99b3d0e1c46b010b3abbaac484843a3cc4a2c163e
+        run: python scripts/owner_sale40_prices_20261212.py
