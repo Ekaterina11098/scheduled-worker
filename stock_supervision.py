@@ -40,10 +40,18 @@ def resolve_destination():
     os.environ['TELEGRAM_ALLOWED_CHAT_ID']=str(dest['chat_id'])
     os.environ['STOCK_REPORT_DESTINATION_VERIFIED']='true'
     return dest['chat_id']
-def latest_due(now=None):
+def latest_due(now=None,slot=None):
     local=(now or datetime.now(timezone.utc)).astimezone(MSK)
     day=local.date()
-    if local.hour>=20:hour=20;slot='1630';suffix=''
+    if slot=='0700':
+        if local.hour<5:return None
+        hour=5;suffix=':0700'
+    elif slot=='1630':
+        if 5<=local.hour<20:return None
+        if local.hour<5:day-=timedelta(days=1)
+        hour=20;suffix=''
+    elif slot is not None:raise ValueError('Unknown stock slot')
+    elif local.hour>=20:hour=20;slot='1630';suffix=''
     elif local.hour>=5:hour=5;slot='0700';suffix=':0700'
     else:day-=timedelta(days=1);hour=20;slot='1630';suffix=''
     opened=datetime.combine(day,datetime.min.time(),MSK).replace(hour=hour)
