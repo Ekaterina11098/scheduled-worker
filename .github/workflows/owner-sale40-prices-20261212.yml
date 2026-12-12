@@ -27,5 +27,5 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
-          SCOPE_SHA256: 6d342d392e59fd0a217c52e99b3d0e1c46b010b3abbaac484843a3cc4a2c163e
+          SCOPE_SHA256: 3e51112484b051e2cbbae362ea910d7db9cfdd1cdccfd47fa591174932e42edb
         run: python scripts/owner_sale40_prices_20261212.py
