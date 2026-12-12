@@ -1,8 +1,5 @@
 name: IP read-only bag candidates Dec12
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-read-bag-candidates-20261212.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
