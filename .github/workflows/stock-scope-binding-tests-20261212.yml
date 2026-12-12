@@ -12,6 +12,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          sparse-checkout: |
+            stock_supervision.py
+            stock_supervised_entry.py
+            stock_schedule_watchdog.py
+            stock_deploy_support.py
+            test_stock_scope_binding_20261212.py
+            test_stock_supervision_20261128.py
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
