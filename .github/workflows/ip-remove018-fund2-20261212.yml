@@ -1,8 +1,5 @@
 name: IP remove018 exact2 and fund3000 Dec12
 on:
-  push:
-    paths:
-      - '.github/workflows/ip-remove018-fund2-20261212.yml'
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
