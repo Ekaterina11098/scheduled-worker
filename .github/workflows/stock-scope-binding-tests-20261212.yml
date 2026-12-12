@@ -25,3 +25,5 @@ jobs:
           python-version: '3.12'
       - run: pip install cryptography 'psycopg[binary]==3.2.9' requests==2.32.5
       - run: python -m unittest -v test_stock_scope_binding_20261212 test_stock_supervision_20261128
+
+# Regression includes legacy early-evening guard and new validated cache binding.
