@@ -1,0 +1,21 @@
+name: Restored267 offline policy regression
+on:
+  push:
+    paths: ['.github/workflows/test-restored267-20261214.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: e3b5a20fc0590ac5ea1979b0a0eca69e4b3f18d1
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v test_stock_restored267
