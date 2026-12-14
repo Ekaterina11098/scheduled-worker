@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: c78fe0253b15672cb340cf1bd4b16628d5ba62a6
+          ref: e3b5a20fc0590ac5ea1979b0a0eca69e4b3f18d1
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
           path: private-source
