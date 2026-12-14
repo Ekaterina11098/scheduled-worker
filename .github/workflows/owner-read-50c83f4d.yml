@@ -1,0 +1,97 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c83f4d.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run one authorized private advertising evidence read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c83f4d'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          def bounds(day):
+              start=dt.datetime.fromisoformat(day+'T00:00:00').replace(tzinfo=tz)
+              return int(start.timestamp()),int((start+dt.timedelta(hours=21,minutes=11,seconds=5)).timestamp())
+          ids=','.join(str(x) for x in s['campaigns'])
+          q={'beginDate':'2026-12-14','endDate':'2026-12-14'}
+          due=dt.datetime.fromisoformat('2026-12-14T18:11:05+00:00')
+          time.sleep(max(0,(due-dt.datetime.now(dt.timezone.utc)).total_seconds()))
+          out['v4_read_started']=dt.datetime.now(dt.timezone.utc).isoformat()
+          calls=[('historic',url+'/api/advert/v4/fullstats',{'q':q|{'advertIds':ids}})]
+          calls += [('fbs'+day,'https://marketplace-api.wildberries.cn/api/v3/orders',{'q':dict(zip(['dateFrom','dateTo'],bounds(day)))|{'limit':1000,'next':0}}) for day in s['days']]
+          calls.extend([('point',url+'/api/advert/v3/adverts',{'q':{'advertIds':ids}}),('legacy',url+'/api/advert/v2/adverts',{'q':{'ids':ids}})])
+          current={} 
+          for label,path,args in calls:
+              try:
+                  v=req(path,hdr,**args)
+                  if label=='historic': v=[a for a in v['rows'] if a['nmId'] in s['ads']]
+                  if label in ('point','legacy'):
+                      v=[{'id':a.get('advertId',a.get('id')),'status':a.get('status'),'settings':a.get('settings'),'updated':a.get('timestamps',{}).get('updated'),'members':[n for n in (a.get('nms') or a.get('nm_settings') or []) if n.get('nmId',n.get('nm_id')) in s['ads']]} for a in v['adverts']]
+                  if label.startswith('fbs'):
+                      ds=label[3:]; start,end=bounds(ds)
+                      rows=[a for a in v['orders'] if start<=dt.datetime.fromisoformat(a['createdAt'].replace('Z','+00:00')).timestamp()<end]
+                      zero=sum(a.get('isZeroOrder',False) is True for a in rows)
+                      included=[a for a in rows if a.get('isZeroOrder',False) is not True]
+                      targets=[a for a in included if a.get('nmId') in s['focus']+s['photo']]
+                      v={'all':len(included),'zero_excluded':zero,'cny':sum(a.get('convertedPrice',0) for a in included if a.get('convertedCurrencyCode')==156)/100,'target_ids':[a['id'] for a in targets] if ds==s['days'][0] else [],'by_nm':{nm:sum(a.get('nmId')==nm for a in targets) for nm in s['focus']+s['photo']},'raw':len(v['orders'])}
+                      anchor=start+20*3600+40*60+27.579
+                      def epoch(a): return dt.datetime.fromisoformat(a['createdAt'].replace('Z','+00:00')).timestamp()
+                      windows=[(anchor-1800,anchor),(anchor,anchor+1800),(anchor,end)]
+                      v['family_windows']=[sum(a.get('nmId') in s['noel'] and lo<=epoch(a)<hi for a in included) for lo,hi in windows]
+                      v['family_all_1924']=[sum(a.get('nmId') in s['noel'] for a in included),round(sum(a.get('convertedPrice',0) for a in included if a.get('nmId') in s['noel'] and a.get('convertedCurrencyCode')==156)/100,2)]
+                      v['recent_by_nm']={nm:[sum(a.get('nmId')==nm and lo<=epoch(a)<hi for a in targets) for lo,hi in windows] for nm in s['focus']}
+                      targets=[a for a in targets if dt.datetime.fromisoformat(a['createdAt'].replace('Z','+00:00')).timestamp()>=anchor-1800 and epoch(a)<end]
+                      v['new_count']=len(targets);v['target_ids']=[a['id'] for a in targets] if ds==s['days'][0] else []
+                      if targets: 
+                          current.update({a['id']:{'nmId':a['nmId'],'createdAt':a['createdAt'],'convertedPrice':a.get('convertedPrice',0),'convertedCurrencyCode':a.get('convertedCurrencyCode')} for a in targets})
+                          calls.append(('target_status'+ds,'https://marketplace-api.wildberries.cn/api/v3/orders/status',{'doc':{'orders':[a['id'] for a in targets]}}))
+                      v.pop('target_ids',None)
+                  out[label]={'status':'complete','response':v}
+              except ue.HTTPError as ex:
+                  res={'status':'http_error','code':ex.code,'retry_after':ex.headers.get('Retry-After') or ex.headers.get('X-RateLimit-Retry')}
+                  try:
+                      raw=json.loads(ex.read(4096));res['body']={k:raw.get(k) for k in ('title','detail','error','status','request_id') if k in raw}
+                  except Exception: pass
+                  out[label]=res
+              except Exception as ex: out[label]={'status':'error','type':type(ex).__name__}
+          try:
+              for k in [x for x in out if x.startswith('target_status')]:
+                  rows=out[k].get('response',{}).get('orders',[])
+                  if out[k].get('status')=='complete': out[k]['response']=[current.get(x['id'],{})|{'supplierStatus':x['supplierStatus'],'wbStatus':x['wbStatus']} for x in rows]
+          except Exception: pass
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**out,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=7)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          PY
