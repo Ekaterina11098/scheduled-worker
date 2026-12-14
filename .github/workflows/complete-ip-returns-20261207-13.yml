@@ -1,0 +1,84 @@
+name: Post authorized IP orange returns
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/complete-ip-returns-20261207-13.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: ip-weekly-accounting-20261207-13
+  cancel-in-progress: false
+jobs:
+  accounting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Process only the privately authorized report plan
+      shell: python
+      env:
+        MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        MANUAL_WEEKLY_ROOT: 'weekly_report_review:ip:20261207_20261213:'
+        MANUAL_WEEKLY_PHASE: preflight
+      run: "\"\"\"Post only approved orange returns while unrelated shipment stock\
+        \ is pending.\"\"\"\nimport sys,os,time,collections\nsys.path.insert(0,'scripts')\n\
+        import fbs_document_chain as m\nROOT=os.environ['MANUAL_WEEKLY_ROOT'];assert\
+        \ ROOT=='weekly_report_review:ip:20261207_20261213:'\nprefix='weekly-ip-932324212-932324216-'\n\
+        class Scoped(m.Transport):\n def request(self,base,path,method='GET',body=None,params=None):\n\
+        \  if base==m.WB:raise m.Stop('Marketplace calls outside return scope')\n\
+        \  if base==m.MS and method!='GET':\n   assert (method=='PUT' and path=='entity/salesreturn/new')\
+        \ or (method=='POST' and path=='entity/salesreturn' and (body or {}).get('externalCode','').startswith(prefix+'return-'))\n\
+        \  return super().request(base,path,method,body,params)\nt=Scoped();db=m.Cache(t);w=m.Worker(t,db,{})\n\
+        def norm(v):return m.href(v).split('?')[0]\ndef rows(path,params=None):return\
+        \ w.ms_rows(path,params)\ndef ps(kind,ident):return rows('entity/'+kind+'/'+ident+'/positions',{'expand':'assortment'})\n\
+        def article(p):return p['assortment'].get('article','').strip().casefold()\n\
+        def counts(positions):\n out=collections.Counter()\n for p in positions:out[article(p)]+=p['quantity']\n\
+        \ return out\ndef main():\n req=db.get(ROOT+'request:v1') or {};plan=db.get(ROOT+'manual_plan:v1');prep=db.get(ROOT+'manual_prepare:v1')\n\
+        \ def auth():\n  r=db.get(ROOT+'request:v1') or {}\n  assert r.get('writes_authorized')\
+        \ is True and r.get('status') not in ('cancelled','canceled','revoked','complete')\n\
+        \  assert r['manual_sha256']==plan['sha256'] and r['expected_return_units']==4\
+        \ and r['expected_sales_units']==86\n auth();assert not prep['duplicates']\
+        \ and not prep['missing_basis'] and prep['source_sha256']==plan['sha256']\n\
+        \ wanted=plan['returns'];order=plan['return_order'];assert sum(wanted.values())==4\n\
+        \ basis_ids={prep['basis'][a]['id'] for a in wanted};assert len(basis_ids)==1;ident=next(iter(basis_ids))\n\
+        \ for kind in ('organization','agent','store'):\n  live=t.request(m.MS,norm(prep[kind])[len(m.MS):]);assert\
+        \ live['id']==prep[kind]['id'] and not live.get('archived')\n assert prep['store']['id']=='fcf31c2d-07ac-11ef-0a80-014d00489826'\n\
+        \ basis=t.request(m.MS,'entity/demand/'+ident);assert basis.get('applicable')\n\
+        \ assert all(norm(basis[k])==norm(prep[k]) for k in ('organization','agent','store'))\n\
+        \ ext=prefix+'return-'+ident;found=rows('entity/salesreturn',{'filter':'externalCode='+ext});assert\
+        \ len(found)<=1\n result={'status':'creating','source_sha256':plan['sha256'],'return_units':4,'documents':[],'run_id':os.environ.get('GITHUB_RUN_ID'),'shipment_pending':True}\n\
+        \ if found:d=found[0]\n else:\n  available=counts(ps('demand',ident));used=collections.Counter()\n\
+        \  for ref in basis.get('returns',[]):\n   old=t.request(m.MS,norm(ref)[len(m.MS):]);used.update(counts(ps('salesreturn',old['id'])))\n\
+        \  assert all(available[a]-used[a]>=wanted[a] for a in wanted),'Return basis\
+        \ capacity changed'\n  template=t.request(m.MS,'entity/salesreturn/new','PUT',{'demand':m.meta(basis)})\n\
+        \  tps=template['positions']['rows'];assert len(tps)==template['positions'].get('meta',{}).get('size',len(tps))\n\
+        \  positions=[]\n  for a in order:\n   matches=[p for p in tps if norm(p['assortment'])==norm(prep['products'][a])]\n\
+        \   assert matches and sum(p['quantity'] for p in matches)>=wanted[a]\n  \
+        \ assert len({(p.get('vat',0),p.get('vatEnabled',template.get('vatEnabled',False)))\
+        \ for p in matches})==1\n   p=matches[0];positions.append({'quantity':wanted[a],'price':0,'discount':0,'vat':p.get('vat',0),'vatEnabled':p.get('vatEnabled',template.get('vatEnabled',False)),'assortment':m.meta(prep['products'][a])})\n\
+        \  assert norm(template.get('rate',{}).get('currency',{}))\n  body={k:m.meta(prep[k])\
+        \ for k in ('organization','agent','store')}\n  body.update(externalCode=ext,applicable=True,moment=__import__('datetime').datetime.now(__import__('datetime').timezone(__import__('datetime').timedelta(hours=3))).strftime('%Y-%m-%d\
+        \ %H:%M:%S'),rate=template['rate'],vatEnabled=template.get('vatEnabled',False),vatIncluded=template.get('vatIncluded',True),description='рыжие\
+        \ возвраты из '+plan['comment'],demand=m.meta(basis),positions=positions)\n\
+        \  auth();assert db.claim(ROOT+'create_claim:return-'+ident,{'at':m.now(),'sha256':plan['sha256'],'run_id':os.environ.get('GITHUB_RUN_ID')}),'Prior\
+        \ return creation must be reconciled'\n  result['pending_write']={'kind':'salesreturn','externalCode':ext};db.put(ROOT+'orange_execution:v1',result)\n\
+        \  d=t.request(m.MS,'entity/salesreturn','POST',body)\n  assert d['rate']==body['rate']\n\
+        \ live=t.request(m.MS,'entity/salesreturn/'+d['id']);positions=ps('salesreturn',d['id'])\n\
+        \ assert live.get('applicable') and live['sum']==0 and norm(live['demand'])==norm(basis)\n\
+        \ assert all(norm(live[k])==norm(prep[k]) for k in ('organization','agent','store'))\n\
+        \ assert counts(positions)==wanted and [article(p) for p in positions]==order\
+        \ and len(positions)==len(wanted)\n assert all(p['price']==0 for p in positions)\
+        \ and live['description']=='рыжие возвраты из '+plan['comment']\n assert len(rows('entity/salesreturn',{'filter':'externalCode='+ext}))==1\n\
+        \ result.update(status='complete',pending_write=None,completed_at=m.now(),all_prices_zero=True,posted=True,duplicates_check=True,first_appearance_order_verified=True,documents=[{'type':'salesreturn','id':live['id'],'name':live['name'],'basis_id':ident,'basis_name':basis['name'],'quantity':4,'positions':4,'rate':live['rate']}])\n\
+        \ db.put(ROOT+'orange_execution:v1',result);print('Authorized returns posted\
+        \ and verified; shipment remains separately pending.')\ntry:main()\nexcept\
+        \ Exception as exc:\n db.put(ROOT+'orange_error:v1',{'at':m.now(),'error':str(exc),'type':type(exc).__name__,'run_id':os.environ.get('GITHUB_RUN_ID')});print('Return\
+        \ operation stopped; private reconciliation evidence retained.');sys.exit(1)\n"
