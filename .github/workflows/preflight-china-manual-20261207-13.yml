@@ -40,7 +40,13 @@ jobs:
         \ and prefix and (body or {}).get('externalCode','').startswith(prefix)) or\
         \ (method=='PUT' and path=='entity/salesreturn/new') or (method=='PUT' and\
         \ path in allowed_updates and set(body or {})=={'description'}))\n   if not\
-        \ good:raise m.Stop('Write outside authorized weekly documents')\n  r=super().request(base,path,method,body,params)\n\
+        \ good:raise m.Stop('Write outside authorized weekly documents')\n  if base==m.MS\
+        \ and method=='GET':\n   for attempt in range(4):\n    try:\n     r=self._request_once(base,path,method,body,params);break\n\
+        \    except m.Stop as exc:\n     message=str(exc)\n     transient=message=='API\
+        \ transport outcome uncertain' or any(message.startswith('HTTP_'+str(code)+'\
+        \ ') for code in (429,500,502,503,504))\n     if not transient or attempt==3:raise\n\
+        \     delay=(15,30,60)[attempt]\n     m.Cache(m.Transport()).put(ROOT+'manual_read_retry:v1',{'at':m.now(),'api_family':'/'.join(path.split('/')[:2]),'attempt':attempt+1,'delay_seconds':delay,'error':message,'run_id':os.environ.get('GITHUB_RUN_ID')})\n\
+        \     time.sleep(delay)\n  else:r=super().request(base,path,method,body,params)\n\
         \  if base==m.MS and isinstance(r,dict):\n   for d in r.get('rows',[]) if\
         \ 'rows' in r else [r]:\n    if prefix and d.get('externalCode')==prefix+'demand':allowed_updates.add('entity/demand/'+d['id'])\n\
         \  return r\nt=Scoped();db=m.Cache(t);w=m.Worker(t,db,{})\ndef progress(stage):db.put(ROOT+'manual_progress:v1',{'at':m.now(),'stage':stage,'phase':MODE,'run_id':os.environ.get('GITHUB_RUN_ID')})\n\
