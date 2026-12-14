@@ -99,8 +99,10 @@ jobs:
         \ set(found)==wanted and all(len(v)==1 for v in found.values()),'Missing or\
         \ ambiguous active products'\n prep['products']={a:found[a][0] for a in wanted};products=prep['products']\n\
         \ moment=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).strftime('%Y-%m-%d\
-        \ %H:%M:%S');prep['moment']=moment\n progress('checking_actual_stock')\n bulk=rows('report/stock/all',{'filter':'store='+norm(prep['store'])+';moment='+moment+';stockMode=all;quantityMode=all'});byid={norm(r):r\
-        \ for r in bulk};assert len(byid)==len(bulk)\n current=t.request(m.MS,'report/stock/bystore/current',params={'stockType':'freeStock','include':'zeroLines'});assert\
+        \ %H:%M:%S');prep['moment']=moment\n progress('reading_live_stock_snapshot')\n\
+        \ bulk=rows('report/stock/all',{'filter':'store='+norm(prep['store'])+';stockMode=all;quantityMode=all'});byid={norm(r):r\
+        \ for r in bulk};assert len(byid)==len(bulk)\n progress('reading_live_free_stock')\n\
+        \ current=t.request(m.MS,'report/stock/bystore/current',params={'stockType':'freeStock','include':'zeroLines'});assert\
         \ isinstance(current,list)\n free={(x['storeId'],x['assortmentId']):x['freeStock']\
         \ for x in current};prep['stock']={}\n for a,q in sales.items():\n  s=byid.get(norm(products[a]),{});f=free.get((prep['store']['id'],products[a]['id']))\n\
         \  prep['stock'][a]={k:s.get(k) for k in ('stock','quantity','reserve','price')};prep['stock'][a]['free']=f\n\
