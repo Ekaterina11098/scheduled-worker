@@ -1,0 +1,73 @@
+name: Complete private assortment label fields
+on:
+  push:
+    paths: ['.github/workflows/label-assortment-repair-20261215.yml']
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: scripts/fbs_document_chain.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: python
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,re
+          sys.path.insert(0,'scripts')
+          from fbs_document_chain import Transport,Cache,Worker,MS,now,Stop
+          t=Transport();db=Cache(t);w=Worker(t,db,{})
+          a=db.get('label_utility:assortment:20261215:repair_input:v1')
+          norm=lambda s:re.sub(r'\s+','',str(s or '')).casefold()
+          defs={x['name']:x for x in a['definitions']['rows']}
+          done=[]
+          for old in a['products']:
+              cards=[c for c in a['cards'] if norm(c['vendorCode'])==norm(old['article'])]
+              if len(cards)!=1:raise Stop('Ambiguous card')
+              card=cards[0];codes=list(dict.fromkeys(str(c) for s in card.get('sizes',[]) for c in s.get('skus',[])))
+              if len(codes)!=1:raise Stop('Ambiguous barcode')
+              p=t.request(MS,'entity/product/'+old['id'])
+              if norm(p.get('article'))!=norm(card['vendorCode']):raise Stop('Article changed')
+              for owner in w.ms_rows('entity/assortment',{'filter':'barcode='+codes[0]}):
+                  if owner['id']!=p['id']:raise Stop('Barcode conflict')
+              fields={x['name']:x.get('value') for x in p.get('attributes',[])}
+              color=next(x['value'][0] for x in card['characteristics'] if x['id']==14177449)
+              values={'Цвет':color,'ВендорКод':re.match(r'^(\d+)',p['article'])[1],'Категория товара':'Сумка'}
+              if card['subjectName']!='Сумки':raise Stop('Unexpected subject')
+              attrs=[{'meta':defs[k]['meta'],'value':v} for k,v in values.items() if not fields.get(k)]
+              bc=p.get('barcodes',[])
+              body={}
+              if codes[0] not in [str(v) for b in bc for v in b.values()]:body['barcodes']=bc+[{'code128':codes[0]}]
+              if attrs:body['attributes']=attrs
+              if body:
+                  db.put('label_utility:assortment:20261215:repair:pending:v1',{'before':p,'body':body,'at':now()})
+                  t.request(MS,'entity/product/'+p['id'],'PUT',body)
+              q=t.request(MS,'entity/product/'+p['id'])
+              qf={x['name']:x.get('value') for x in q.get('attributes',[])}
+              if q['article']!=p['article'] or codes[0] not in [str(v) for b in q.get('barcodes',[]) for v in b.values()]:raise Stop('Readback mismatch')
+              if not all(qf.get(k)==fields.get(k,v) for k,v in values.items()):raise Stop('Fields mismatch')
+              if any(qf.get(k)!=v for k,v in fields.items()):raise Stop('Existing fields changed')
+              if any(b not in q.get('barcodes',[]) for b in bc):raise Stop('Existing barcode removed')
+              done.append({'before':p,'after':q,'changed':bool(body)})
+          snap=db.get('label_utility:catalog:auto:v1')
+          for d in done:
+              q=d['after']
+              matches=[p for p in snap['products'] if p['id']==q['id']]
+              if len(matches)!=1:raise Stop('Snapshot identity mismatch')
+              item=matches[0];item['barcodes']=q.get('barcodes',[])
+              item['attributes']=[{'name':x['name'],'value':x.get('value','')} for x in q.get('attributes',[]) if x['name'] in ('Цвет','ВендорКод','Категория товара')]
+          snap['last_patch_at']=now()
+          db.put('label_utility:catalog:auto:v1',snap)
+          db.put('label_utility:assortment:20261215:repair:verified:v1',{'status':'verified','at':now(),'done':done})
+          print('Private label field repair verified; catalog updated.')
