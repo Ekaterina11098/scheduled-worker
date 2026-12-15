@@ -1,0 +1,29 @@
+name: WB China Noel rating ordered
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-noel-rating-ordered-20261215.yml]
+permissions: {}
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read current product rating
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const ids=[1473243829,1594295903,1473243907];
+          const h={Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'};
+          (async()=>{
+           const r=await fetch('https://seller-analytics-api.wildberries.ru/api/analytics/v2/item-rating',{method:'POST',headers:h,body:JSON.stringify({currentPeriod:{start:'2026-12-13',end:'2026-12-13'},pastPeriod:{start:'2026-12-12',end:'2026-12-12'},nmIds:ids,orderBy:{field:'feedbackCount',mode:'desc'},limit:100,offset:0}),signal:AbortSignal.timeout(20000)});
+           const j=await r.json(); console.log('RATING_STATUS '+r.status);
+           if(!r.ok){console.log('RATING_ERROR '+JSON.stringify({title:j.title,detail:j.detail,errors:j.errors}));}
+           else{const visit=x=>{if(!x||typeof x!=='object')return;if(ids.includes(Number(x.nmId)))console.log('RATING_ITEM '+JSON.stringify([x.nmId,x.feedbackRating,x.feedbackCount]));else Object.values(x).forEach(visit);};visit(j);}
+           for(const id of ids){
+             const f=await fetch('https://feedbacks-api.wildberries.ru/api/v1/feedbacks/products/rating?nmId='+id,{headers:h,signal:AbortSignal.timeout(8000)}).catch(()=>null);
+             if(f) {const x=f.ok?await f.json():null;console.log('RATING_FEEDBACK '+JSON.stringify([id,f.status,x?.data]));}
+           }
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
