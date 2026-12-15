@@ -12,11 +12,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI
-          ref: 3a65f018a3a2da826ce9524a5bb3a59405837c8b
+          ref: df2d163b6fc7956918878f63a30e0854499652f0
           token: ${{ secrets.SOURCE_READ_TOKEN }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography
       - run: python -m unittest -v test_stock_policy_holds test_stock_restored267
       - run: python -m py_compile stock_regular_service.py
