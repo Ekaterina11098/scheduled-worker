@@ -1,0 +1,131 @@
+name: Owner approved returns 00318 and 00319 excluding fluffy coats
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-returns-moves-dec15-publish.yml']
+permissions: {contents: read}
+concurrency: {group: owner-returns-moves-dec15-publish, cancel-in-progress: false}
+jobs:
+  publish:
+    if: github.event.head_commit.message == 'Publish approved Dec15 returns excluding fluffy coats via API'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Verify documents and publish returned units once
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,json,time,copy,collections,requests
+          from china_cloud_cost_control import Cache,stamp,WB,validate_identity
+          from china_moysklad_read import read_stock
+          ROOT='china_agent:owner_returns_moves:2026-12-15:v1'
+          WH=2126188
+          MSK='3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          SOURCE='c599b096-a784-11f1-0a80-15f1000f8193'
+          EXCLUDED={'5-furcoat-beige','6-furcoat-gray','7-furcoat-black'}
+          EXCLUDED_NMS={2215883910,2216111729,2216167898}
+          c=Cache()
+          original=c.put
+          def save(k,v):return original(k,json.loads(json.dumps(v)))
+          e={'status':'reading','started_at':stamp(),'wb_writes':0,'moysklad_writes':0,'telegram_calls':0}
+          def req(host,path,method='GET',body=None,params=None):
+           token=os.environ['MOYSKLAD_API_TOKEN'] if host=='api.moysklad.ru' else os.environ['WB_TOKEN_3']
+           auth='Bearer '+token if host=='api.moysklad.ru' else token
+           r=requests.request(method,'https://'+host+path,headers={'Authorization':auth},json=body,params=params,timeout=55,allow_redirects=False)
+           assert r.ok,'HTTP '+str(r.status_code)+' '+host+path
+           return r.json() if r.content else None
+          def ms(path,params=None):return req('api.moysklad.ru','/api/remap/1.2/'+path,params=params)
+          def stocks(ids):
+           z=req('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(WH),'POST',{'chrtIds':ids})['stocks']
+           out={x['chrtId']:x['amount'] for x in z}
+           assert set(out)==set(ids) and len(z)==len(out) and all(type(v)is int and v>=0 for v in out.values()),'stock read coverage'
+           return out
+          def signature(ps):return sorted((p['assortment']['id'],p['quantity'])for p in ps)
+          try:
+           prior=c.get(ROOT+':execution')
+           assert prior is None,'Prior execution exists; inspect only, never replay'
+           validate_identity(c,WB())
+           w=[x for x in req('marketplace-api.wildberries.ru','/api/v3/warehouses')if x['id']==WH]
+           assert len(w)==1 and w[0]['name']=='МСК-КИТАЙ'and not w[0].get('isDeleting')
+           stores=ms('entity/store',{'limit':1000})
+           assert any(x['id']==MSK and not x.get('archived')for x in stores['rows'])
+           z=ms('entity/move',{'filter':'moment>=2026-12-15 00:00:00;moment<=2026-12-15 23:59:59','limit':1000})
+           assert z['meta']['size']==len(z['rows'])
+           docs=[x for x in z['rows']if x['name']in ['00318','00319']]
+           assert len(docs)==2 and {x['name']for x in docs}=={'00318','00319'}
+           counts=collections.Counter();excluded=[];documents=[]
+           for d in docs:
+            assert d['targetStore']['meta']['href'].endswith('/'+MSK)and d['sourceStore']['meta']['href'].endswith('/'+SOURCE)
+            assert d.get('applicable')is True and not d.get('deleted'),'Document not posted; no automatic posting'
+            assert not c.get('china_agent:return_move_stock:v1:doc:'+d['id']),'Source document already claimed'
+            p=ms('entity/move/'+d['id']+'/positions',{'limit':1000,'expand':'assortment'})
+            assert p['meta']['size']==len(p['rows'])
+            for x in p['rows']:
+             a=x['assortment'].get('article');q=x['quantity']
+             assert a and q>0 and q==int(q)
+             if a.casefold()in EXCLUDED:excluded.append({'article':a,'quantity':int(q),'document':d['name']})
+             else:counts[a]+=int(q)
+            documents.append({'document':d,'positions':p['rows']})
+           e.update(documents=documents,excluded=excluded,counts=dict(counts),warehouse=w[0])
+           save(ROOT+':preflight',e)
+           cards=[];cursor={'limit':100}
+           for page in range(20):
+            ans=req('content-api.wildberries.ru','/content/v2/get/cards/list','POST',{'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}})
+            cards+=ans['cards']
+            if ans['cursor']['total']<100:break
+            cursor={k:ans['cursor'][k]for k in ('updatedAt','nmID')};cursor['limit']=100;time.sleep(.7)
+           else:raise ValueError('pagination incomplete')
+           physical=read_stock(sorted(counts),'msk')
+           assert physical['coverage_complete']and physical['warehouse_id']==MSK
+           free={x['article'].casefold():x['stock']-x['reserve']for x in physical['rows']}
+           changes=[]
+           for a,q in counts.items():
+            f=[x for x in cards if x['vendorCode'].casefold()==a.casefold()]
+            assert len(f)==1 and len(f[0]['sizes'])==1,'missing or ambiguous card '+a
+            card=f[0];assert card['nmID']not in EXCLUDED_NMS
+            changes.append({'article':a,'delta':q,'nm_id':card['nmID'],'chrt_id':card['sizes'][0]['chrtID']})
+           ids=[x['chrt_id']for x in changes]
+           assert ids and len(ids)==len(set(ids))
+           before=stocks(ids)
+           for x in changes:
+            x.update(before=before[x['chrt_id']],after=before[x['chrt_id']]+x['delta'])
+            assert x['after']<=free[x['article'].casefold()],'insufficient free stock '+x['article']
+           e.update(status='preflight_complete',changes=changes,physical=physical,preflight_at=stamp())
+           save(ROOT+':preflight',e)
+           for v in documents:
+            d=v['document'];now=ms('entity/move/'+d['id']);ps=ms('entity/move/'+d['id']+'/positions',{'limit':1000,'expand':'assortment'})
+            assert now['updated']==d['updated']and now['applicable']is True and ps['meta']['size']==len(ps['rows'])and signature(ps['rows'])==signature(v['positions']),'document changed'
+           assert stocks(ids)==before,'concurrent stock change; do not overwrite'
+           assert c.create(ROOT+':execution',copy.deepcopy(e)),'execution already claimed'
+           for v in documents:
+            d=v['document'];assert c.create('china_agent:return_move_stock:v1:doc:'+d['id'],{'status':'claimed','owner_execution_key':ROOT+':execution','claimed_at':stamp(),'excluded_articles':sorted(EXCLUDED)})
+           body={'stocks':[{'chrtId':x['chrt_id'],'amount':x['after']}for x in changes]}
+           assert c.create(ROOT+':step:china_stock',{'status':'submitting','submitted_at':stamp(),'warehouse_id':WH,'body':body})
+           e.update(status='writing',wb_writes=1,write_started_at=stamp());save(ROOT+':execution',e)
+           try:req('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(WH),'PUT',body)
+           except Exception as ex:e['write_error']=str(ex)[:200]
+           for delay in (1,3,6,12):
+            time.sleep(delay);after=stocks(ids)
+            if all(after[x['chrt_id']]==x['after']for x in changes):break
+           assert all(after[x['chrt_id']]==x['after']for x in changes),'readback mismatch; no repeated write'
+           for x in changes:x['verified_amount']=after[x['chrt_id']]
+           e.update(status='verified',verified_at=stamp(),changes=changes,quantity_added=sum(counts.values()),positions=len(changes))
+           save(ROOT+':execution',e);save(ROOT+':step:china_stock',{'status':'verified','body':body,'after':after,'verified_at':stamp()})
+           for v in documents:
+            d=v['document'];save('china_agent:return_move_stock:v1:doc:'+d['id'],{'status':'verified','owner_execution_key':ROOT+':execution','verified_at':stamp(),'excluded_articles':sorted(EXCLUDED)})
+           print(json.dumps({'status':'verified','positions':len(changes),'quantity_added':sum(counts.values()),'excluded_units':sum(x['quantity']for x in excluded),'wb_writes':1,'telegram_calls':0}))
+          except Exception as ex:
+           e.update(status='uncertain'if e['wb_writes']else'blocked',reason=str(ex)[:350],completed_at=stamp())
+           save(ROOT+(':execution'if e['wb_writes']else':preflight'),e)
+           print(json.dumps({'status':e['status'],'reason':e['reason'],'wb_writes':e['wb_writes']}))
+           raise
+          PY
