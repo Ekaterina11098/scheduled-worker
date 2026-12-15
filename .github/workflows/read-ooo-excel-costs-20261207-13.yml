@@ -1,0 +1,75 @@
+name: Read return cost for requested Kyrgyzstan Excel
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/read-ooo-excel-costs-20261207-13.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: ooo-excel-costs-20261207-13
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Read requested costs without accounting writes
+      shell: python
+      env:
+        MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        EXCEL_COST_ROOT: 'weekly_report_review:ooo:20261207_20261213:'
+      run: "\"\"\"Read unit costs for a privately scoped Excel; no accounting or marketplace\
+        \ writes.\"\"\"\nimport sys,os,time\nfrom decimal import Decimal,ROUND_FLOOR\n\
+        sys.path.insert(0,'scripts')\nimport fbs_document_chain as m\nROOT=os.environ['EXCEL_COST_ROOT']\n\
+        assert ROOT.startswith('weekly_report_review:ooo:') and ROOT.endswith(':')\n\
+        class ReadOnly(m.Transport):\n def request(self,base,path,method='GET',body=None,params=None):\n\
+        \  if base==m.WB or (base==m.MS and method!='GET'):raise m.Stop('Only accounting\
+        \ reads are authorized')\n  if base==m.MS:\n   for attempt in range(4):\n\
+        \    try:return self._request_once(base,path,method,body,params)\n    except\
+        \ m.Stop as e:\n     transient=str(e)=='API transport outcome uncertain' or\
+        \ any(str(e).startswith('HTTP_'+str(c)+' ') for c in (429,500,502,503,504))\n\
+        \     if not transient or attempt==3:raise\n     time.sleep((15,30,60)[attempt])\n\
+        \  return super().request(base,path,method,body,params)\nt=ReadOnly();db=m.Cache(t);w=m.Worker(t,db,{})\n\
+        def norm(v):return m.href(v).split('?')[0]\ndef rows(path,params=None):return\
+        \ w.ms_rows(path,params)\ndef progress(stage,**extra):db.put(ROOT+'excel_cost_progress:v1',{'at':m.now(),'stage':stage,'run_id':os.environ.get('GITHUB_RUN_ID'),**extra})\n\
+        try:\n req=db.get(ROOT+'excel_cost_request:v1');assert req['authorized_read']\
+        \ is True and req['ms_writes_authorized'] is False\n previous=db.get(req['scope_key']);assert\
+        \ previous\n cur=t.request(m.MS,'context/companysettings')['currency'];assert\
+        \ cur['isoCode']=='CNY' and cur['default'] and cur['rate']==1\n scope={k:t.request(m.MS,norm(previous[k])[len(m.MS):])\
+        \ for k in ('organization','agent','store')}\n assert scope['store']['name']=='Киргизия\
+        \ WB FBO' and scope['store']['id']=='f80e10e7-13be-11f1-0a80-0fd5000adca1'\n\
+        \ progress('matching_products')\n wanted=set(req['articles']);found={}\n for\
+        \ p in rows('entity/product',{'filter':'archived=false'}):\n  a=p.get('article','').strip().casefold()\n\
+        \  if a in wanted:assert a not in found;found[a]=p\n assert set(found)==wanted\n\
+        \ progress('reading_live_stock_costs')\n stock={norm(x):x for x in rows('report/stock/all',{'filter':'store='+norm(scope['store'])+';stockMode=all;quantityMode=all'})}\n\
+        \ costs={};missing=set(wanted)\n for a in list(missing):\n  price=Decimal(str(stock.get(norm(found[a]),{}).get('price')\
+        \ or 0))\n  if price>0:costs[a]={'unit_minor_cny':str(price),'source':'current\
+        \ FBO stock','at':m.now()};missing.remove(a)\n if missing:\n  progress('reading_historical_costs',missing=sorted(missing))\n\
+        \  filt=';'.join(k+'='+norm(scope[k]) for k in ('organization','agent','store'))\n\
+        \  demands=rows('entity/demand',{'filter':filt+';applicable=true','order':'moment,desc'})\n\
+        \  for index,dem in enumerate(demands):\n   if not missing:break\n   if index%10==0:progress('reading_historical_costs',examined=index,missing=sorted(missing))\n\
+        \   ps=[];offset=0\n   while True:\n    page=t.request(m.MS,'entity/demand/'+dem['id']+'/positions',params={'expand':'assortment','fields':'stock','limit':100,'offset':offset})\n\
+        \    batch=page['rows'];ps+=batch;offset+=len(batch)\n    if offset==page['meta']['size']:break\n\
+        \    assert batch and offset<page['meta']['size']\n   for a in list(missing):\n\
+        \    unit={Decimal(str(p.get('stock',{}).get('cost') or 0))/Decimal(str(p['quantity']))\
+        \ for p in ps if norm(p['assortment'])==norm(found[a]) and p['quantity']>0}\n\
+        \    unit={v for v in unit if v>0}\n    if not unit:continue\n    assert len(unit)==1,'Historical\
+        \ unit cost is ambiguous'\n    costs[a]={'unit_minor_cny':str(next(iter(unit))),'source':'historical\
+        \ demand','demand_id':dem['id'],'demand_name':dem['name'],'moment':dem['moment'],'at':m.now()};missing.remove(a)\n\
+        \ assert not missing,'Actual return costs are missing'\n CK={}\n for a,cost\
+        \ in costs.items():\n  cny=Decimal(cost['unit_minor_cny'])/100;rub=cny*Decimal('12');kgs=rub*Decimal(req['fx']['nominal'])/Decimal(req['fx']['rub']);CK[a]=int(kgs.to_integral_value(rounding=ROUND_FLOOR));assert\
+        \ CK[a]>0\n  cost.update(unit_cny=str(cny),unit_rub=str(rub),unit_kgs=str(kgs),CK_RUB=int(rub.to_integral_value(rounding=ROUND_FLOOR)),CK=CK[a])\n\
+        \ out={'status':'complete','at':m.now(),'run_id':os.environ.get('GITHUB_RUN_ID'),'CK':CK,'costs':costs,'ms_writes':0,'currency':'KGS','fx':req['fx'],'ms_currency':'CNY','rub_factor':12,'store_id':scope['store']['id'],'source_library_file_ids':req['source_library_file_ids']}\n\
+        \ db.put(ROOT+'excel_costs:v1',out);progress('complete');print('Requested\
+        \ Excel costs saved privately; accounting unchanged.')\nexcept Exception as\
+        \ exc:\n db.put(ROOT+'excel_cost_error:v1',{'at':m.now(),'type':type(exc).__name__,'error':str(exc),'run_id':os.environ.get('GITHUB_RUN_ID')});print('Cost\
+        \ reading stopped; private diagnostic saved.');sys.exit(1)\n"
