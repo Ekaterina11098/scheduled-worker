@@ -1,0 +1,118 @@
+name: Audit private label catalog completeness
+on:
+  push:
+    paths: ['.github/workflows/label-catalog-audit-20261215.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: label-catalog-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: scripts/fbs_document_chain.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: python
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,os,re,json,gzip,time,urllib.request
+          sys.path.insert(0, 'scripts')
+          from fbs_document_chain import Transport, Cache, MS, Stop, now
+          t=Transport(); db=Cache(t)
+          key='label_utility:catalog:auto:v1'
+          status_key='label_utility:catalog:auto:status:v1'
+          db.put(status_key, {'status':'running', 'started_at':now()})
+          try:
+              def rows(kind):
+                  result=[]; expected=None; offset=0
+                  while True:
+                      page=t.request(MS,'entity/'+kind,params={
+                          'filter':'archived=false','limit':1000,'offset':offset})
+                      total=page['meta']['size']
+                      if expected is not None and total!=expected: raise Stop('Catalog changed during pagination')
+                      expected=total
+                      batch=page['rows']
+                      result.extend(batch); offset+=len(batch)
+                      if offset==total: break
+                      if not batch or offset>total or offset>20000: raise Stop('Incomplete catalog page')
+                  if len({p['id'] for p in result})!=len(result): raise Stop('Duplicate catalog row')
+                  return result
+              products=rows('product'); bundles=rows('bundle'); variants=rows('variant')
+              parents={p['id']:p for p in products}
+              def attrs(p):
+                  result={}
+                  for a in p.get('attributes',[]):
+                      if a.get('name') not in ('Цвет','ВендорКод','Категория товара'): continue
+                      value=a.get('value','')
+                      if isinstance(value,dict): value=value.get('name','')
+                      result[a['name']]=str(value) if value is not None else ''
+                  return result
+              output=[]
+              for kind,items in [('product',products),('bundle',bundles),('variant',variants)]:
+                  for p in items:
+                      if p.get('archived'): raise Stop('Archived catalog item')
+                      parent={}
+                      if kind=='variant':
+                          pid=p.get('product',{}).get('meta',{}).get('href','').rsplit('/',1)[-1]
+                          parent=parents.get(pid)
+                          if parent is None: raise Stop('Variant parent missing')
+                      fields=attrs(parent); fields.update(attrs(p))
+                      for a in p.get('characteristics',[]):
+                          if a.get('name')=='Цвет' and a.get('value'): fields['Цвет']=str(a['value'])
+                      output.append({'id':p['id'],'name':p.get('name',''),
+                          'article':p.get('article') or parent.get('article',''),
+                          'barcodes':p.get('barcodes',[]),'archived':False,
+                          'meta':{'type':kind},'attributes':[{'name':k,'value':v} for k,v in fields.items()]})
+              if not output or len({p['id'] for p in output})!=len(output): raise Stop('Invalid catalog identities')
+              cards=[];cursor={'limit':100}
+              while True:
+                  body={'settings':{'sort':{'ascending':True},'cursor':cursor,'filter':{'withPhoto':-1}}}
+                  request=urllib.request.Request('https://content-api.wildberries.ru/content/v2/get/cards/list',
+                      data=json.dumps(body).encode(),headers={'Authorization':os.environ['WB_TOKEN_3'],
+                      'Content-Type':'application/json','Accept-Encoding':'gzip'})
+                  with urllib.request.urlopen(request,timeout=45) as response:
+                      raw=response.read()
+                      if response.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)
+                      page=json.loads(raw)
+                  cards.extend(page.get('cards',[]));c=page['cursor']
+                  if c.get('total',0)<100:break
+                  cursor={'limit':100,'updatedAt':c['updatedAt'],'nmID':c['nmID']};time.sleep(.7)
+              def normalized(value):return re.sub(r'\s+','',str(value or '')).casefold()
+              by_article={}
+              for card in cards:by_article.setdefault(normalized(card.get('vendorCode')),[]).append(card)
+              for item in output:
+                  candidates=by_article.get(normalized(item['article']),[])
+                  item['wb_barcodes']=[]
+                  item['wb_match_status']='unmatched'
+                  if len(candidates)>1:item['wb_match_status']='ambiguous'
+                  elif len(candidates)==1:
+                      card=candidates[0]
+                      item['wb_barcodes']=list(dict.fromkeys(str(code) for size in card.get('sizes',[]) for code in size.get('skus',[])))
+                      item['wb_match_status']='matched'
+                      item['wb_nmid']=card['nmID']
+              wanted=lambda a: bool(re.match(r'^(018|528)(?:[^0-9]|$)',str(a or '')))
+              db.put('label_utility:audit:20261215:v1',{'at':now(),'products':[p for p in products if wanted(p.get('article'))],'cards':[c for c in cards if wanted(c.get('vendorCode'))],'definitions':t.request(MS,'entity/product/metadata/attributes'),'owners':[p for p in products+bundles+variants if any(str(v) in {str(code) for c in cards if wanted(c.get('vendorCode')) for sz in c.get('sizes',[]) for code in sz.get('skus',[])} for bc in p.get('barcodes',[]) for v in bc.values())]})
+              wb_verified_at=now()
+              data={'schema':1,'source':'МойСклад · автоматическое обновление',
+                    'wb_cabinet':'china','wb_verified_at':wb_verified_at,'generated_at':now(),'complete':True,'count':len(output),'products':output}
+              db.put(key,data)
+              db.put(status_key,{'status':'ready','generated_at':data['generated_at'],'count':len(output)})
+              print('Private label catalog refreshed and verified. MS writes: 0. Items:',len(output))
+          except Exception:
+              db.put(status_key,{'status':'error','at':now(),'error':'catalog_refresh_failed'})
+              print('Catalog refresh failed; previous private snapshot preserved.')
+              raise SystemExit(1)
+
