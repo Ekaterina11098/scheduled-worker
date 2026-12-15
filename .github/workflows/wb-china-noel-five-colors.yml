@@ -1,0 +1,72 @@
+name: WB China Noel five colors
+on:
+  push:
+    branches: [codex/wb-china-card-backup-20261202]
+    paths: [.github/workflows/wb-china-noel-five-colors.yml]
+permissions: {}
+jobs:
+  update:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Update and verify Noel listing composition
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          node <<'NODE'
+          const target=['темно-синий','индиго'];
+          const compositionId=14177449;
+          const matches=x=>/noel(?:bag)?|ноэль/iu.test(x.vendorCode??'')||/(?:^|[^\p{L}])(?:noel|ноэль)(?:$|[^\p{L}])/iu.test(x.title??'');
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          async function post(path,body){
+            const r=await fetch('https://content-api.wildberries.ru'+path,{method:'POST',headers:{Authorization:process.env.WB_TOKEN_3,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
+            if(!r.ok) throw Error(path+' HTTP '+r.status);
+            const x=await r.json(); if(x.error) throw Error(path+' '+JSON.stringify(x.errorText??x.errors)); return x;
+          }
+          async function scan(trash=false){
+            let cursor={limit:100},res=[];
+            for(let page=0;page<20;page++){
+              const x=await post('/content/v2/get/cards/'+(trash?'trash':'list'),{settings:{cursor,...(trash?{}:{filter:{withPhoto:-1}})}});
+              res.push(...x.cards.filter(card=>card.nmID===1473243915&&card.vendorCode==='63-NoelBag-zdarkblue'));
+              if(x.cursor.total<100)return res;
+              const field=trash?'trashedAt':'updatedAt';
+              cursor={limit:100,nmID:x.cursor.nmID,[field]:x.cursor[field]};
+              await sleep(1000);
+            }
+            throw Error('Pagination incomplete');
+          }
+          const value=x=>x.characteristics.find(v=>v.id===compositionId)?.value;
+          const same=x=>Array.isArray(value(x)) && value(x).length===target.length && target.every(v=>value(x).includes(v));
+          function payload(x){
+            const {nmID,vendorCode,kizMarked,brand,title,gtin,description,dimensions,sizes,documents,characteristics}=x;
+            if(documents?.items?.length || (documents?.items && Object.keys(documents.items).length)) throw Error('Card with permit documents requires separate review: '+nmID);
+            const found=characteristics.find(v=>v.id===compositionId);
+            const fields=characteristics.map(({id,value})=>({id,value:id===compositionId?target:value}));
+            if(!found)fields.push({id:compositionId,value:target});
+            return {nmID,vendorCode,kizMarked,brand,title,gtin,description,dimensions:dimensions&&{length:dimensions.length,width:dimensions.width,height:dimensions.height,weightBrutto:dimensions.weightBrutto},sizes:sizes.map(({chrtID,techSize,wbSize,skus})=>({chrtID,techSize,wbSize,skus})),characteristics:fields};
+          }
+          const summary=x=>[x.nmID,x.vendorCode,value(x)];
+          (async()=>{
+            const active=await scan(),trash=[];
+            if(active.length!==1 || JSON.stringify(value(active[0]))!==JSON.stringify(['темно-синий','индиго']))throw Error('Pilot card color changed or missing');
+            const dictionary=await fetch('https://content-api.wildberries.ru/content/v2/directory/colors',{headers:{Authorization:process.env.WB_TOKEN_3}});
+            if(!dictionary.ok)throw Error('Color directory unavailable');
+            const supported=new Set((await dictionary.json()).data.map(v=>v.name));
+            const candidates=['глубокий синий','темный индиго','темно-синий индиго','темно-синий морской','морская глубина','сине-морской','темно-синий джинсовый'];
+            target.push(...candidates.filter(v=>supported.has(v)).slice(0,3));
+            if(target.length!==5)throw Error('Three supported shades not found');
+            console.log('NOEL_ACTIVE '+JSON.stringify(active.map(summary)));
+            console.log('NOEL_TRASH '+JSON.stringify(trash.map(summary)));
+            if(!active.length)return;
+            if(active.some(x=>x.subjectName!=='Сумки'&&!x.characteristics.some(y=>y.id===compositionId)))throw Error('Unexpected product category');
+            const pending=active.filter(x=>!same(x)); 
+            if(pending.length){await post('/content/v2/cards/update',pending.map(payload)); console.log('NOEL_ACCEPTED '+pending.length);}
+            for(let i=0;i<10;i++){
+              if(pending.length)await sleep(13000);
+              const now=pending.length?await scan():active;
+              const ok=active.map(x=>now.find(y=>y.nmID===x.nmID)).filter(x=>x&&same(x));
+              if(ok.length===active.length || i===9){console.log('NOEL_VERIFIED '+JSON.stringify(ok.map(summary)));console.log('NOEL_PENDING '+JSON.stringify(active.filter(x=>!ok.some(y=>y.nmID===x.nmID)).map(summary)));return;}
+            }
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
