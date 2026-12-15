@@ -1,0 +1,99 @@
+name: Apply verified private assortment groups
+on:
+  push:
+    paths: ['.github/workflows/product-groups-apply-20261215.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: scripts/fbs_document_chain.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,json,hashlib,collections
+          sys.path.insert(0,'scripts')
+          from fbs_document_chain import Transport,Cache,Worker,MS,now,Stop
+          t=Transport();db=Cache(t);w=Worker(t,db,{})
+          key='product_groups:20261215:execution:v1'
+          prior=db.get(key)
+          if prior and prior.get('status')=='verified':
+              print('Already verified; no repeated writes.')
+              raise SystemExit(0)
+          if not db.claim('product_groups:20261215:claim:v1',{'at':now()}):
+              raise Stop('Execution already claimed; manual reconciliation required')
+          state={'status':'running','at':now(),'done':[]}
+          db.put(key,state)
+          try:
+              plan=db.get('product_groups:20261215:plan:v1')
+              if plan['status']!='prepared':raise Stop('Plan not prepared')
+              roots={}
+              for root in plan['roots']:
+                  f=t.request(MS,'entity/productfolder/'+root['id'])
+                  if f['name']!=root['name'] or f.get('archived') or f.get('productFolder'):raise Stop('Target folder changed')
+                  roots[f['name']]=f
+              if len(roots)!=4:raise Stop('Invalid target folders')
+              fresh=w.ms_rows('entity/product',{'filter':'archived=false'})+w.ms_rows('entity/bundle',{'filter':'archived=false'})
+              before={p['id']:p for p in fresh}
+              if set(before)!={p['id'] for p in plan['rows']}:raise Stop('Assortment changed; new preflight required')
+              def folder(p):return p.get('productFolder',{}).get('meta',{}).get('href')
+              def stable(p):
+                  return {k:v for k,v in p.items() if k not in ('updated','pathName','productFolder')}
+              def signature(p):return hashlib.sha256(json.dumps(stable(p),sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+              changes=[]
+              for row in plan['rows']:
+                  p=before[row['id']]
+                  if p['meta']['type']!=row['kind'] or p['name']!=row['name'] or p.get('article')!=row['article'] or folder(p)!=row['old_folder']:
+                      raise Stop('Product identity or existing group changed')
+                  if row['action']=='change':
+                      if row['old_folder'] is not None:raise Stop('Reassignment was not expected')
+                      if row['target'] not in roots or not row['evidence']:raise Stop('Unconfirmed classification')
+                      changes.append(row)
+              db.put('product_groups:20261215:before_apply:v1',{'at':now(),'products':fresh})
+              for kind in ('product','bundle'):
+                  selected=[r for r in changes if r['kind']==kind]
+                  for offset in range(0,len(selected),50):
+                      batch=selected[offset:offset+50]
+                      body=[{'id':r['id'],'productFolder':{'meta':{k:roots[r['target']]['meta'][k] for k in ('href','type','mediaType')}}} for r in batch]
+                      db.put('product_groups:20261215:pending:v1',{'at':now(),'kind':kind,'body':body})
+                      result=t.request(MS,'entity/'+kind,'POST',body)
+                      if not isinstance(result,list) or len(result)!=len(batch):raise Stop('Incomplete bulk response')
+                      returned={p['id']:p for p in result}
+                      if set(returned)!={r['id'] for r in batch}:raise Stop('Bulk identity mismatch')
+                      for r in batch:
+                          q=returned[r['id']]
+                          if folder(q)!=roots[r['target']]['meta']['href']:raise Stop('Group readback mismatch')
+                          if signature(q)!=signature(before[r['id']]):raise Stop('Non-group fields changed')
+                      state['done'].extend(r['id'] for r in batch)
+                      state['updated_at']=now();db.put(key,state)
+              final=w.ms_rows('entity/product',{'filter':'archived=false'})+w.ms_rows('entity/bundle',{'filter':'archived=false'})
+              after={p['id']:p for p in final}
+              if set(after)!=set(before):raise Stop('Final assortment identity mismatch')
+              rows=[]
+              for r in plan['rows']:
+                  q=after[r['id']]
+                  expected=roots[r['target']]['meta']['href'] if r['action']=='change' else r['old_folder']
+                  if folder(q)!=expected:raise Stop('Final group mismatch')
+                  if signature(q)!=signature(before[r['id']]):raise Stop('Final preservation mismatch')
+                  rows.append({'id':q['id'],'kind':r['kind'],'name':q['name'],'article':q.get('article',''),'action':r['action'],'target':r['target'],'before_folder':r['old_folder'],'after_folder':folder(q),'path':q.get('pathName','')})
+              result={'status':'verified','at':now(),'total':len(rows),'changed':len(changes),'already':sum(r['action']=='already' for r in rows),'outside':sum(r['action']=='review' for r in rows),'groups':dict(collections.Counter(r['target'] for r in rows if r['target'])),'rows':rows}
+              db.put('product_groups:20261215:result:v1',result)
+              state.update(status='verified',completed_at=now(),changed=len(changes));db.put(key,state)
+              print('Product groups updated and verified. Changed:',len(changes),'Total:',len(rows))
+          except Exception:
+              state.update(status='needs_reconciliation',failed_at=now())
+              db.put(key,state)
+              print('Group execution stopped; private journal retained. No automatic replay.')
+              raise SystemExit(1)
