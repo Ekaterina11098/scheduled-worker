@@ -1,7 +1,5 @@
 name: IP reconciliation1182368 readonly access
 on:
-  push:
-    paths: [.github/workflows/ip-reconciliation1182368-access.yml]
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
