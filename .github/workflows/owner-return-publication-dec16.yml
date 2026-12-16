@@ -1,0 +1,34 @@
+name: Owner exact return publication Dec16
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-return-publication-dec16.yml']
+permissions: {contents: read}
+concurrency: {group: owner-return-publication-dec16, cancel-in-progress: false}
+jobs:
+  publish:
+    if: github.event.head_commit.message == 'Publish exact owner approved return moves Dec16'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Publish approved quantities once and verify WB stock
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import hashlib,os
+          from china_cloud_cost_control import Cache
+          assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker'
+          assert os.environ['GITHUB_REF']=='refs/heads/main'
+          p=Cache().get('china_agent:owner_returns_moves:2026-12-16:v1:program')
+          assert p and hashlib.sha256(p['code'].encode()).hexdigest()=='520a4937a4ba69c94f2030e2f3ef65b4c1806e7df3509f9285605037f7fac361'
+          exec(compile(p['code'],'owner_exact_return_publication','exec'),{'__name__':'__main__'})
+          PY
