@@ -1,0 +1,83 @@
+name: Owner approved two exact CPC exclusions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-exact-two-exclusions-dec16.yml']
+permissions: {contents: read}
+concurrency: {group: owner-exact-two-exclusions-dec16, cancel-in-progress: false}
+jobs:
+  verify_and_finish:
+    if: github.event.head_commit.message == 'Complete owner approved two CPC exclusions Dec16'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Verify live state and finish only remaining approved exclusions
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,json,time,copy,hashlib
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          ROOT='china_agent:owner_exclude2:2026-12-16:v1'
+          c=Cache();w=WB();a=c.get(ROOT+':approval')
+          assert a and a['owner_id']==5122667182 and a['status']=='approved'
+          assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires_at'])
+          scope=a['items'];sig='|'.join(str(x['campaign_id'])+':'+str(x['nm_id'])+':'+x['placement']for x in scope)
+          assert hashlib.sha256(sig.encode()).hexdigest()=='c9b5d0f87c0ebeacbb170784a8d5c52ad2efb61261555be759d4e2b9ea61077c'
+          assert not c.get(ROOT+':execution'),'Existing execution; read only, do not replay'
+          e={'status':'reading','items':[],'wb_writes':0,'telegram_calls':0,'started_at':stamp()}
+          def save():c.put(ROOT+':execution',json.loads(json.dumps(e)))
+          assert c.create(ROOT+':execution',copy.deepcopy(e))
+          try:
+           validate_identity(c,w)
+           cids=[x['campaign_id']for x in scope];before=w.campaigns(cids);e['before']=before;save()
+           pending=[]
+           for item in scope:
+            cid=item['campaign_id'];b=before[str(cid)]
+            assert b['status']==9 and b['currency']=='CNY'
+            assert b['settings']['placements']=={'search':item['placement']=='search','recommendations':item['placement']=='recommendations'}
+            if any(n['nm_id']==item['nm_id']for n in b['nm_settings']):pending.append(item)
+            e['items'].append(dict(item,status='pending'if item in pending else'already_absent',before=b))
+           keep=before[str(a['keep_campaign'])]
+           assert any(n['nm_id']==a['keep_nm_id']for n in keep['nm_settings'])
+           save()
+           if pending:
+            assert c.get(ROOT+':approval')==a
+            body={'nms':[{'advert_id':x['campaign_id'],'nms':{'add':[],'delete':[x['nm_id']]}}for x in pending]}
+            for cid in cids:
+             assert w.campaigns([cid])[str(cid)]['nm_settings']==before[str(cid)]['nm_settings'],'concurrent composition change'
+            e.update(status='submitting',request=body,submitted_at=stamp());save()
+            assert c.create(ROOT+':step:remove',{'status':'submitting','body':body,'submitted_at':e['submitted_at']})
+            e['wb_writes']=1;save()
+            try:e['response']=w.req('/adv/v0/auction/nms','PATCH',body,write=True)
+            except Exception as ex:e['write_error']=str(ex)[:200]
+            save()
+           after=before
+           for attempt in range(7):
+            after=w.campaigns(cids)
+            if all(not any(n['nm_id']==x['nm_id']for n in after[str(x['campaign_id'])]['nm_settings'])for x in scope):break
+            if attempt<6:time.sleep(30)
+           assert all(not any(n['nm_id']==x['nm_id']for n in after[str(x['campaign_id'])]['nm_settings'])for x in scope),'requested exclusions not yet visible; no repeat PATCH'
+           for item in scope:
+            cid=str(item['campaign_id']);old=before[cid];new=after[cid]
+            assert new['status']==old['status'] and new['settings']==old['settings']
+            expected={n['nm_id']:n for n in old['nm_settings']if n['nm_id']!=item['nm_id']}
+            assert {n['nm_id']:n for n in new['nm_settings']}==expected,'unexpected non-target state change'
+            state=next(x for x in e['items']if x['campaign_id']==item['campaign_id'])
+            state.update(status='verified',after=new,verified_at=stamp())
+            key=ROOT+':campaign:'+cid
+            assert c.create(key,{'status':'verified','before':old,'after':new,'excluded_nm_id':item['nm_id'],'source':'WB API','verified_at':stamp(),'wb_writes':int(item in pending)})
+            registry=c.get('china_agent:verified_campaign_state:v1')or{};registry[cid]=key;c.put('china_agent:verified_campaign_state:v1',registry)
+           e.update(status='verified',after=after,verified_at=stamp(),keep_preserved=True);save()
+           print(json.dumps({'status':'verified','wb_writes':e['wb_writes'],'telegram_calls':0}))
+          except Exception as ex:
+           e.update(status='uncertain'if e['wb_writes']else'blocked',reason=str(ex)[:350],completed_at=stamp());save();raise
+          PY
