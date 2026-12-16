@@ -1,8 +1,6 @@
 name: Readonly exact31 and China warehouse tag proof16Dec
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/guangzhou-stock-tags-settle-20261216.yml']
 permissions:
   contents: read
 concurrency:
