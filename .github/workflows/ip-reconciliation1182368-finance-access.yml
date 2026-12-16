@@ -1,0 +1,27 @@
+name: IP reconciliation dedicated finance readonly
+on:
+  push:
+    paths: [.github/workflows/ip-reconciliation1182368-finance-access.yml]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-reconciliation1182368
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8f9c2e565818c53123a7e10b9e70c3a2780e09a1
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_reconciliation1182368_finance_access.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
