@@ -1,0 +1,27 @@
+name: IP reconciliation1182368 readonly access
+on:
+  push:
+    paths: [.github/workflows/ip-reconciliation1182368-access.yml]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency:
+  group: wb-ip-reconciliation1182368
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: be7b47cb9e82f2d6683bfb4044301930a7ba264b
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - run: python scripts/ip_reconciliation1182368_access.py
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
