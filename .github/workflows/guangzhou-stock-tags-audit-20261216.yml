@@ -1,8 +1,6 @@
 name: Readonly Guangzhou stock and China tag audit16Dec
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/guangzhou-stock-tags-audit-20261216.yml']
 permissions:
   contents: read
 concurrency:
