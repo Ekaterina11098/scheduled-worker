@@ -1,7 +1,5 @@
 name: IP reconciliation1182368 evidence readonly
 on:
-  push:
-    paths: [.github/workflows/ip-reconciliation1182368-collect.yml]
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
