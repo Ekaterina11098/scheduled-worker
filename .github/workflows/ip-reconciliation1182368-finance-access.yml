@@ -1,7 +1,5 @@
 name: IP reconciliation dedicated finance readonly
 on:
-  push:
-    paths: [.github/workflows/ip-reconciliation1182368-finance-access.yml]
   workflow_dispatch:
 permissions: {contents: read}
 concurrency:
