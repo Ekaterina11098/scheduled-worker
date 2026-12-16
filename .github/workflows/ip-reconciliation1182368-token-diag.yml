@@ -1,7 +1,5 @@
 name: IP reconciliation token readonly diagnostic
 on:
-  push:
-    paths: [.github/workflows/ip-reconciliation1182368-token-diag.yml]
   workflow_dispatch:
 permissions: {contents: read}
 jobs:
