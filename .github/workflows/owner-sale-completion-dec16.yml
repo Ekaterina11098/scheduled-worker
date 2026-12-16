@@ -1,0 +1,33 @@
+name: Owner exact Sale completion Dec16
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale-completion-dec16.yml']
+permissions: {contents: read}
+concurrency: {group: owner-sale-completion-dec16, cancel-in-progress: false}
+jobs:
+  finish:
+    if: github.event.head_commit.message == 'Complete exact owner Sale API package Dec16'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Execute isolated approved scope with before and after verification
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import hashlib,os
+          from china_cloud_cost_control import Cache
+          assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker'
+          assert os.environ['GITHUB_REF']=='refs/heads/main'
+          p=Cache().get('china_agent:owner_sale16_finish:2026-12-16:v1:program')
+          assert p and hashlib.sha256(p['code'].encode()).hexdigest()=='f8c0748b52d714f6455e02d9e9791ab985fe63a6d1fc85866bcdf657fd60b686'
+          exec(compile(p['code'],'owner_exact_sale_completion','exec'),{'__name__':'__main__'})
+          PY
