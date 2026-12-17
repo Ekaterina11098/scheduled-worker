@@ -79,7 +79,7 @@ jobs:
             assert 'Розовый цвет сумки' in desc
             replacement=desc
            expected=copy.deepcopy(before);expected['description']=replacement
-                     if replacement!=desc:
+           if replacement!=desc:
             body={k:copy.deepcopy(before[k]) for k in ('nmID','vendorCode','brand','title','characteristics') if k in before}
             body.update(description=replacement,dimensions=dims(before),kizMarked=before.get('kizMarked',False),sizes=[{k:v for k,v in z.items() if k in ('chrtID','techSize','wbSize','skus')} for z in before['sizes']])
             if documents(before) is not None:body['documents']=documents(before)
