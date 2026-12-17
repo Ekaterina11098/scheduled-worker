@@ -21,32 +21,82 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
-          OWNER_APPLY_ROOT: china_agent:owner_529_description:2026-12-17:v1
+          OWNER_APPLY_ROOT: china_agent:owner_529_description:2026-12-17:v2
         working-directory: scripts
         run: |
           python - <<'PY'
-          import os,re,json,time
+          import copy,json,os,re,time
+          from datetime import datetime,timezone
           from china_cloud_cost_control import Cache,WB,validate_identity,stamp
-          from owner_exact_card_text_apply import edit_projection,protected
+          from owner_exact_card_text_apply import edit_projection,protected,dims,documents
           import requests
-          c=Cache();root=os.environ['OWNER_APPLY_ROOT'];a=c.get(root+':approval')
-          assert a['nm_id'] and a['cabinet']=='token_3'
-          validate_identity(c,WB())
-          def read(host,path,body=None,params=None):
-           r=requests.request('GET' if params is not None else 'POST','https://'+host+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=55,allow_redirects=False)
-           assert r.ok,'Read HTTP '+str(r.status_code)
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main'
+          c=Cache(); root=os.environ['OWNER_APPLY_ROOT']; a=c.get(root+':approval')
+          def authority():
+           assert a and c.get(root+':approval')==a and a['execution_authorized'] and a['owner_id']==5122667182 and a['cabinet']=='token_3' and a['scope']=='description_single_color_replacement_only'
+           assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires_at'])
+          authority()
+          if c.get(root+':execution'): raise SystemExit('Existing receipt; no replay')
+          e=dict(status='preflight',created_at=stamp(),wb_writes=0,price_writes=0,photo_writes=0,advertising_writes=0,stock_writes=0,telegram_calls=0)
+          assert c.create(root+':execution',e)
+          def save():c.put(root+':execution',e)
+          def api(path,body=None,params=None,write=False,host='content-api.wildberries.ru'):
+           assert (host,path) in [('content-api.wildberries.ru','/content/v2/get/cards/list'),('content-api.wildberries.ru','/content/v2/cards/update'),('content-api.wildberries.ru','/content/v2/cards/error/list'),('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter')]
+           assert write==(path=='/content/v2/cards/update')
+           if write:authority();assert body==e['request']
+           time.sleep(1)
+           r=requests.request('GET' if params is not None else 'POST','https://'+host+path,json=body,params=params,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(10,55),allow_redirects=False)
+           if r.status_code==429:
+            e['retry_after']=r.headers.get('X-Ratelimit-Retry',r.headers.get('Retry-After'));save()
+           assert r.ok,'WB HTTP '+str(r.status_code)
            return r.json()
-          j=read('content-api.wildberries.ru','/content/v2/get/cards/list',{'settings':{'cursor':{'limit':100},'filter':{'textSearch':a['barcode'],'withPhoto':-1}}})
-          rr=[x for x in j['cards'] if x['nmID']==a['nm_id'] and x['vendorCode']==a['article']]
-          assert len(rr)==1
-          after=rr[0]
-          assert 'Розовый цвет сумки' in after['description'] and not re.search(re.escape(a['old']),after['description'],re.I)
-          j=read('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter',params={'limit':1000,'filterNmID':a['nm_id']})
-          pp=[x for x in j['data']['listGoods'] if x['nmID']==a['nm_id']]
-          assert len(pp)==1 and pp[0]['vendorCode']==a['article']
-          previous=c.get(root+':execution');before=previous['before']
-          e=dict(status='verified',after=after,price_after=pp[0],verified_at=stamp(),wb_writes=0,description_already_correct=True,price_unchanged=pp[0]==previous['price_before'],protected_fields_differences=[k for k,v in protected(after).items() if v!=protected(before).get(k)],edit_field_differences=[k for k,v in edit_projection(after).items() if v!=edit_projection(before).get(k)],telegram_calls=0)
-          assert e['price_unchanged']
-          c.put(root+':verification',e)
-          print(json.dumps({k:e[k] for k in ('status','wb_writes','description_already_correct','price_unchanged','protected_fields_differences','edit_field_differences')}))
+          def card():
+           cursor={'limit':100}
+           for page in range(10):
+            j=api('/content/v2/get/cards/list',{'settings':{'cursor':cursor,'filter':{'textSearch':a['barcode'],'withPhoto':-1}}})
+            rr=[x for x in j.get('cards',[]) if x.get('nmID')==a['nm_id'] and x.get('vendorCode')==a['article']]
+            assert len(rr)<=1
+            if rr:
+             assert a['barcode'] in [s for z in rr[0]['sizes'] for s in z['skus']]
+             return rr[0]
+            q=j.get('cursor',{})
+            if q.get('total',0)<100:break
+            cursor={'limit':100,'updatedAt':q['updatedAt'],'nmID':q['nmID']}
+           raise ValueError('Exact card unavailable')
+          def price():
+           j=api('/api/v2/list/goods/filter',params={'limit':1000,'filterNmID':a['nm_id']},host='discounts-prices-api.wildberries.ru')
+           rr=[x for x in j['data']['listGoods'] if x['nmID']==a['nm_id']]
+           assert len(rr)==1 and rr[0]['vendorCode']==a['article']
+           return rr[0]
+          try:
+           validate_identity(c,WB()); p=price(); before=card()
+           e.update(before=before,price_before=p);save()
+           desc=before.get('description','')
+           if re.search(re.escape(a['old']),desc,re.I):
+            assert len(re.findall(re.escape(a['old']),desc,re.I))==1
+            replacement=re.sub(re.escape(a['old']),a['replacement'],desc,flags=re.I)
+           else:
+            assert 'Розовый цвет сумки' in desc
+            replacement=desc
+           expected=copy.deepcopy(before);expected['description']=replacement
+                     if replacement!=desc:
+            body={k:copy.deepcopy(before[k]) for k in ('nmID','vendorCode','brand','title','characteristics') if k in before}
+            body.update(description=replacement,dimensions=dims(before),kizMarked=before.get('kizMarked',False),sizes=[{k:v for k,v in z.items() if k in ('chrtID','techSize','wbSize','skus')} for z in before['sizes']])
+            if documents(before) is not None:body['documents']=documents(before)
+            e.update(request=[body],status='submitting',submitted_at=stamp(),wb_writes=1);save()
+            assert c.create(root+':submission',dict(status='submitting',submitted_at=e['submitted_at'])),'No repeated submission'
+            response=api('/content/v2/cards/update',[body],write=True)
+            e.update(response=response,status='accepted_pending_readback');save()
+            assert response.get('error') is False,'WB rejected update'
+           for delay in (3,10,20,30,30,30,30):
+            time.sleep(delay);after=card();e.update(last_observed_card=after,last_read_at=stamp());save()
+            if edit_projection(after)==edit_projection(expected):
+             assert protected(after)==protected(before),'Protected fields changed'
+             pa=price();assert pa==p,'Price changed'
+             e.update(status='verified',after=after,price_after=pa,price_unchanged=True,protected_fields_unchanged=True,verified_at=stamp());save();break
+           else:
+            e.update(status='accepted_not_verified',error_list=api('/content/v2/cards/error/list',{'cursor':{'limit':100},'order':{'ascending':False}}));save()
+           print(json.dumps({k:e.get(k) for k in ('status','wb_writes','protected_fields_unchanged','price_unchanged')}))
+          except Exception as ex:
+           e.update(status='uncertain' if e['wb_writes'] else 'blocked',reason=type(ex).__name__+': '+str(ex)[:180],completed_at=stamp());save();raise
           PY
