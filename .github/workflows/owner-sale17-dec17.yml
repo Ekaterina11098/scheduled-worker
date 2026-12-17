@@ -1,0 +1,133 @@
+name: Apply exact approved Sale prices
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale17-dec17.yml']
+permissions: {contents: read}
+concurrency: {group: owner-sale17-dec17, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply approved seventeen Sale prices'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5
+      - name: Verify stock and exact approved prices
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          OWNER_APPLY_ROOT: china_agent:owner_sale17:2026-12-17:v1
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import copy,json,os,time
+          from decimal import Decimal as D
+          from datetime import datetime,timezone
+          import requests
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          from china_moysklad_read import read_stock
+          c=Cache();w=WB();root=os.environ['OWNER_APPLY_ROOT'];a=c.get(root+':approval')
+          assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
+          def authority():
+           assert a and c.get(root+':approval')==a and a['execution_authorized'] and a['owner_id']==5122667182 and a['cabinet']=='token_3'
+           assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires_at'])
+          authority();validate_identity(c,w)
+          ss=a['selections'];assert len(ss)==17 and len({s['nm'] for s in ss})==17
+          if c.get(root+':execution'):raise SystemExit('Existing execution preserved; no replay')
+          e=dict(status='preflight',started_at=stamp(),items=[],wb_writes=0,advertising_writes=0,stock_writes=0,content_writes=0,telegram_calls=0)
+          assert c.create(root+':execution',e)
+          def save():c.put(root+':execution',copy.deepcopy(e))
+          def api(host,path,body=None,params=None,write=False):
+           allowed=(host=='discounts-prices-api.wildberries.ru' and (not write and path in('/api/v2/list/goods/filter','/api/v2/history/tasks','/api/v2/history/goods/task') or write and path=='/api/v2/upload/task') or not write and host=='content-api.wildberries.ru' and path=='/content/v2/get/cards/list' or not write and host=='marketplace-api.wildberries.ru' and (path=='/api/v3/warehouses' or path.startswith('/api/v3/stocks/')))
+           assert allowed
+           if write:authority();assert body==e['price_request']
+           time.sleep(1)
+           r=requests.request('POST' if body is not None else 'GET','https://'+host+path,params=params,json=body,headers={'Authorization':w.token},timeout=(10,55),allow_redirects=False)
+           if r.status_code==429:
+            e.update(retry_after=r.headers.get('X-Ratelimit-Retry',r.headers.get('Retry-After')));save()
+           assert r.ok,'WB HTTP '+str(r.status_code)+' '+path
+           j=r.json();assert not isinstance(j,dict) or not j.get('error'),'WB rejected request'
+           return j.get('data',j) if isinstance(j,dict) else j
+          def prices():
+           out={}
+           for off in range(0,5000,1000):
+            rows=api('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter',params={'limit':1000,'offset':off})['listGoods']
+            out.update({str(g['nmID']):g for g in rows})
+            if len(rows)<1000:return out
+           raise ValueError('Incomplete price catalogue')
+          try:
+           ms=read_stock([s['article'] for s in ss]);e['moysklad']=ms;save()
+           assert ms['coverage_complete'] and ms['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a','MSK stock incomplete'
+           stock={r['article']:r['stock']-r['reserve'] for r in ms['rows']}
+           cards={};cursor={'limit':100}
+           for i in range(10):
+            j=api('content-api.wildberries.ru','/content/v2/get/cards/list',body={'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}})
+            cards.update({str(g['nmID']):g for g in j['cards']})
+            if j['cursor']['total']<100:break
+            cursor={'limit':100,'nmID':j['cursor']['nmID'],'updatedAt':j['cursor']['updatedAt']}
+           else:raise ValueError('Incomplete content catalogue')
+           for s in ss:assert cards[str(s['nm'])]['vendorCode']==s['article'],'Article mismatch'
+           skus=list({v for s in ss for z in cards[str(s['nm'])]['sizes'] for v in z['skus']})
+           warehouses=api('marketplace-api.wildberries.ru','/api/v3/warehouses')
+           ids=[int(x['id']) for x in warehouses if int(x['id']) in (2126188,2373413)]
+           assert ids,'No known China warehouse'
+           e['warehouse_ids']=ids;published={b:0 for b in skus}
+           for wid in ids:
+            j=api('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(wid),body={'skus':skus})
+            for z in j['stocks']:
+             assert z['sku'] in published
+             published[z['sku']]+=z['amount']
+           e['wb_stocks']=published;e['stock_observed_at']=stamp()
+           before=prices();e['excluded_before']={str(n):before.get(str(n)) for n in a['excluded_nm_ids']}
+           for s in ss:
+            n=str(s['nm']);g=before[n];assert g['vendorCode']==s['article'] and g['currencyIsoCode4217']=='CNY' and not g['editableSizePrice']
+            vals={D(str(z['discountedPrice'])) for z in g['sizes']};assert len(vals)==1
+            cur=vals.pop();target=D(s['target']);count=sum(published[v] for z in cards[n]['sizes'] for v in z['skus'])
+            item=dict(selection=s,before=g,ms_free=stock[s['article']],wb_stock=count,status='ready')
+            if cur==target:item['status']='already_at_target'
+            elif stock[s['article']]<=0:item['status']='skipped_no_msk'
+            elif count<=0:item['status']='skipped_no_wb'
+            elif cur!=D(s['current']):item['status']='skipped_price_changed'
+            else:
+             lock=c.get('china_agent:price_write_lock:v1:'+n) or {}
+             if lock.get('status') in ('submitting','submitted','uncertain'):item['status']='skipped_unresolved_price_lock'
+             else:
+              assert target<cur and target==target.to_integral_value()
+              item['request']={'nmID':s['nm'],'price':int(target*2),'discount':50}
+            e['items'].append(item)
+           save();fresh=prices()
+           for it in e['items']:
+            if it.get('request'):assert fresh[str(it['selection']['nm'])]==it['before'],'Concurrent price change'
+           body={'data':[it['request'] for it in e['items'] if it.get('request')]}
+           if body['data']:
+            e.update(status='submitting',price_request=body,submitted_at=stamp());save()
+            assert c.create(root+':submission',dict(status='submitting',request=body,submitted_at=e['submitted_at']))
+            for it in e['items']:
+             if it.get('request'):c.put('china_agent:price_write_lock:v1:'+str(it['selection']['nm']),dict(status='submitting',execution=root+':execution',created_at=stamp()))
+            e['wb_writes']=1;save()
+            j=api('discounts-prices-api.wildberries.ru','/api/v2/upload/task',body=body,write=True);e.update(status='submitted',upload_id=j['id']);save()
+            for i in range(16):
+             time.sleep(5);state=api('discounts-prices-api.wildberries.ru','/api/v2/history/tasks',params={'uploadID':j['id']});e['upload_state']=state;save()
+             if state.get('status') in (3,4,5,6):break
+            assert state.get('status') in (3,5),'Task not successful; no repeated write'
+            e['upload_goods']=api('discounts-prices-api.wildberries.ru','/api/v2/history/goods/task',params={'uploadID':j['id'],'limit':1000,'offset':0})
+           after=prices()
+           for it in e['items']:
+            s=it['selection'];g=after[str(s['nm'])];it['after']=g
+            if it.get('request') or it['status']=='already_at_target':
+             good=g['vendorCode']==s['article'] and g['clubDiscount']==it['before']['clubDiscount'] and all(D(str(z['discountedPrice']))==D(s['target']) for z in g['sizes'])
+             it['status']='verified' if good else 'unverified'
+             if it.get('request'):c.put('china_agent:price_write_lock:v1:'+str(s['nm']),dict(status='done' if good else 'uncertain',execution=root+':execution',upload_id=e.get('upload_id'),readback=g))
+           e['excluded_after']={n:after.get(n) for n in e['excluded_before']}
+           e['excluded_unchanged']=e['excluded_after']==e['excluded_before']
+           e.update(status='prices_verified_promos_pending' if all(it['status']=='verified' for it in e['items']) and e['excluded_unchanged'] else 'partial',verified_at=stamp())
+           save();print(json.dumps(dict(status=e['status'],verified=sum(it['status']=='verified' for it in e['items']),wb_writes=e['wb_writes'])))
+          except Exception as ex:
+           e.update(status='uncertain' if e['wb_writes'] else 'blocked_before_write',reason=type(ex).__name__+': '+str(ex)[:220],completed_at=stamp());save();raise
+          PY
