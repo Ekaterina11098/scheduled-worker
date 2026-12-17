@@ -1,0 +1,82 @@
+name: Read-only weekly return accounting audit
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/audit-ooo-returns-20261201-06-20261217.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: ooo-returns-audit-20261217
+  cancel-in-progress: false
+jobs:
+  accounting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Read live return evidence without accounting changes
+      shell: python
+      env:
+        MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        RETURN_AUDIT_ROOT: 'weekly_return_audit:ooo:20261201_20261206:20261217:'
+      run: "\"\"\"Read live accounting evidence for privately scoped weekly returns.\
+        \ No MS writes.\"\"\"\nimport sys,os,time,re\nsys.path.insert(0,'scripts')\n\
+        import fbs_document_chain as m\nROOT=os.environ['RETURN_AUDIT_ROOT'];assert\
+        \ ROOT.startswith('weekly_return_audit:')\nclass ReadOnly(m.Transport):\n\
+        \ def request(self,base,path,method='GET',body=None,params=None):\n  if base==m.WB\
+        \ or (base==m.MS and method!='GET'):raise m.Stop('Read-only audit')\n  if\
+        \ base==m.MS:\n   for attempt in range(4):\n    try:return self._request_once(base,path,method,body,params)\n\
+        \    except m.Stop as e:\n     transient=str(e)=='API transport outcome uncertain'\
+        \ or any(str(e).startswith('HTTP_'+str(c)+' ') for c in (429,500,502,503,504))\n\
+        \     if not transient or attempt==3:raise\n     time.sleep((10,20,40)[attempt])\n\
+        \  return super().request(base,path,method,body,params)\nt=ReadOnly();db=m.Cache(t);w=m.Worker(t,db,{})\n\
+        def norm(v):return m.href(v).split('?')[0]\ndef rows(path,params=None):return\
+        \ w.ms_rows(path,params)\ndef progress(stage,**extra):db.put(ROOT+'progress:v1',{'at':m.now(),'stage':stage,**extra})\n\
+        def compact(d):return {k:d.get(k) for k in ('id','name','moment','applicable','description','externalCode','sum','rate','meta','organization','agent','store','demand','customerOrder')}\n\
+        def positions(kind,ident):return rows('entity/'+kind+'/'+ident+'/positions',{'expand':'assortment'})\n\
+        def match(p,req):\n a=(p['assortment'].get('article') or '').strip().casefold();code=(p['assortment'].get('code')\
+        \ or '').strip().casefold()\n return a in [x.casefold() for x in req.get('exact_articles',[])]\
+        \ or any(re.match(r'^0*'+re.escape(x)+r'(?:-|[^0-9]|$)',a) or re.match(r'^0*'+re.escape(x)+r'(?:[^0-9]|$)',code)\
+        \ for x in req['article_prefixes'])\ndef terms(d,req):\n txt=(d.get('name','')+'\
+        \ '+d.get('description','')).casefold();return any(x.casefold() in txt for\
+        \ x in req['search_terms'])\ndef main():\n req=db.get(ROOT+'request:v1');assert\
+        \ req['read_authorized'] and req['ms_writes_authorized'] is False\n scope=db.get(req['scope_key']);assert\
+        \ scope\n store=t.request(m.MS,norm(scope['store'])[len(m.MS):]);assert store['id']==req['store_id']\
+        \ and not store.get('archived')\n result={'status':'reading','started_at':m.now(),'ms_writes':0,'store':store,'scan_from':req['scan_from'],'scan_to':req['scan_to'],'documents':[],'target_returns':[],'report_demands':[],'basis_documents':{},'run_id':os.environ.get('GITHUB_RUN_ID')}\n\
+        \ def save():db.put(ROOT+'result:v1',result)\n save();progress('reading_live_return_documents')\n\
+        \ all_returns=rows('entity/salesreturn',{'filter':'moment>='+req['scan_from']+'\
+        \ 00:00:00;moment<='+req['scan_to']+' 23:59:59','order':'moment,desc'})\n\
+        \ # Include period-labeled returns on any accounting date as a separate exact\
+        \ search.\n unique={d['id']:d for d in all_returns}\n for term in req['search_terms'][:2]:\n\
+        \  for d in rows('entity/salesreturn',{'search':term}):unique[d['id']]=d\n\
+        \ for i,d0 in enumerate(unique.values()):\n  if i%5==0:progress('reading_return_positions',examined=i,total=len(unique))\n\
+        \  ps=positions('salesreturn',d0['id']);hits=[p for p in ps if match(p,req)]\n\
+        \  evidence={**compact(d0),'quantity_total':sum(p['quantity'] for p in ps),'position_count':len(ps),'target_matches':[{'article':p['assortment'].get('article'),'code':p['assortment'].get('code'),'name':p['assortment'].get('name'),'product_id':p['assortment'].get('id'),'quantity':p['quantity'],'price':p['price']}\
+        \ for p in hits],'same_store':norm(d0.get('store',{}))==norm(store),'period_label_match':terms(d0,req)}\n\
+        \  result['documents'].append(evidence)\n  if hits:result['target_returns'].append(evidence)\n\
+        \  if hits or (evidence['same_store'] and evidence['period_label_match']):\n\
+        \   d=t.request(m.MS,'entity/salesreturn/'+d0['id']);basis_id=norm(d.get('demand',{})).split('/')[-1]\n\
+        \   evidence['demand']=d.get('demand');evidence['basis_id']=basis_id\n   if\
+        \ basis_id and basis_id not in result['basis_documents']:\n    basis=t.request(m.MS,'entity/demand/'+basis_id);bps=positions('demand',basis_id)\n\
+        \    result['basis_documents'][basis_id]={**compact(basis),'target_positions':[{'article':p['assortment'].get('article'),'code':p['assortment'].get('code'),'name':p['assortment'].get('name'),'quantity':p['quantity'],'price':p['price']}\
+        \ for p in bps if match(p,req)]}\n   save()\n progress('reading_period_shipment_links')\n\
+        \ demands=rows('entity/demand',{'filter':'store='+norm(store)+';moment>='+req['scan_from']+'\
+        \ 00:00:00','order':'moment,desc'})\n for d0 in demands:\n  if not terms(d0,req):continue\n\
+        \  d=t.request(m.MS,'entity/demand/'+d0['id']);ps=positions('demand',d['id']);entry={**compact(d),'quantity_total':sum(p['quantity']\
+        \ for p in ps),'position_count':len(ps),'target_positions':[{'article':p['assortment'].get('article'),'quantity':p['quantity'],'name':p['assortment'].get('name')}\
+        \ for p in ps if match(p,req)],'linked_returns':[]}\n  for ref in d.get('returns',[]):\n\
+        \   r=t.request(m.MS,norm(ref)[len(m.MS):]);rps=positions('salesreturn',r['id'])\n\
+        \   entry['linked_returns'].append({**compact(r),'target_positions':[{'article':p['assortment'].get('article'),'name':p['assortment'].get('name'),'quantity':p['quantity'],'price':p['price']}\
+        \ for p in rps if match(p,req)]})\n  result['report_demands'].append(entry)\n\
+        \ result.update(status='complete',completed_at=m.now(),scanned_return_documents=len(unique),scanned_store_demands=len(demands),all_pagination_exhausted=True);save();progress('complete');print('Read-only\
+        \ return audit evidence saved privately.')\ntry:main()\nexcept Exception as\
+        \ exc:\n db.put(ROOT+'error:v1',{'at':m.now(),'error':str(exc),'type':type(exc).__name__,'run_id':os.environ.get('GITHUB_RUN_ID')});print('Read-only\
+        \ audit stopped; private diagnostic retained.');sys.exit(1)\n"
