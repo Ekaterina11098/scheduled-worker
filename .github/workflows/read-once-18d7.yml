@@ -1,0 +1,74 @@
+name: One-time read check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/read-once-18d7.yml']
+permissions: {}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check privately
+        shell: python
+        env:
+          MS: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SB: ${{ secrets.SUPABASE_URL }}
+          KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import os, re, json, gzip, urllib.request as u, urllib.parse as p, urllib.error as e
+          class NoRedirect(u.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): raise ValueError()
+          client=u.build_opener(NoRedirect)
+          base='https://api.moysklad.ru/api/remap/1.2/'
+          url=os.environ['SB'].rstrip('/')+'/rest/v1/telegram_api_cache?cache_key=eq.veschi_once_18d7&payload->>phase=eq.pending'
+          key=os.environ['KEY']
+          headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json'}
+          def read(path,**params):
+              h={'Authorization':'Bearer '+os.environ['MS'],'Accept':'application/json;charset=utf-8','Accept-Encoding':'gzip'}
+              with client.open(u.Request(base+path+('?'+p.urlencode(params) if params else ''),headers=h),timeout=15) as r:
+                  b=r.read()
+                  return json.loads(gzip.decompress(b) if r.headers.get('Content-Encoding')=='gzip' else b)
+          def run():
+              with client.open(u.Request(url+'&select=payload&expires_at=gt.now', headers=headers),timeout=12) as r:
+                  rows=json.load(r)
+              if len(rows)!=1: return
+              cfg=rows[0]['payload']
+              a=cfg['article']
+              sid=cfg['store']
+              assert re.fullmatch('[a-zA-Z0-9_-]{1,70}',a) and re.fullmatch('[0-9a-f-]{36}',sid)
+              out={'phase':'done'}
+              for step in ('employee','currency','product','stock'):
+                  try:
+                      if step=='employee':
+                          user=read('context/employee')
+                          out['employee']=str(user.get('name') or '')[:90]
+                          out['login']=str(user.get('uid') or '').split('@')[0][:60]
+                      elif step=='currency':
+                          out['currency']=[c.get('isoCode') for c in read('entity/currency')['rows'] if c.get('default') is True]
+                      elif step=='product':
+                          items=read('entity/product',filter='article='+a,limit=2)
+                          out['matches']=items['meta']['size']
+                          if out['matches']!=1: break
+                          item=items['rows'][0]
+                          assert item['article'].casefold()==a.casefold() and re.fullmatch('[0-9a-f-]{36}',item['id'])
+                          product=base+'entity/product/'+item['id']
+                      else:
+                          data=read('report/stock/all',filter='store='+base+'entity/store/'+sid+';stockMode=all;quantityMode=all;product='+product,limit=2)
+                          out['rows']=data['meta']['size']
+                          if out['rows']!=1: break
+                          row=data['rows'][0]
+                          assert row['meta']['href'].split('?')[0]==product and row['article'].casefold()==a.casefold()
+                          out['price_minor']=row.get('price')
+                          out['stock']=row.get('stock')
+                  except e.HTTPError as ex:
+                      out[step+'_http']=ex.code
+                      if step=='product': break
+                  except Exception:
+                      out[step+'_error']=True
+                      if step=='product': break
+              with client.open(u.Request(url,method='PATCH',headers=headers,data=json.dumps({'payload':out}).encode()),timeout=12) as r:
+                  assert r.status in (200,204)
+          try: run()
+          except Exception: raise SystemExit('Check unavailable') from None
