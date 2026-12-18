@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 from china_cloud_cost_control import Cache
 ROOT='china_agent:sheet_dashboard:v1';MSK=ZoneInfo('Europe/Moscow')
 AD_STATS_PATH = '/adv/v3/fullstats'
+AD_CAMPAIGNS_PATH = '/adv/v1/promotion/count'
+AD_STATS_STATUSES = {7, 9, 11}
 AD_FIELDS = {'views': 'views', 'clicks': 'clicks', 'orders': 'orders',
              'spend': 'sum', 'amount': 'sum_price'}
 
@@ -14,9 +16,28 @@ def refresh_recent_ads(ads, day, headers):
     """Replace only campaign-days for which WB returns a complete item breakdown."""
     start = str(day - timedelta(days=2))
     end = str(day - timedelta(days=1))
-    ids = sorted({campaign for date, _, campaign in ads if start <= date <= str(day)})
+    known_campaign_days = {(date, campaign) for (date, _, campaign), metrics in ads.items()
+                           if start <= date <= end and (metrics['views'] or metrics['clicks'])}
+    receipt = {'from': start, 'to': end, 'requested_campaigns': 0,
+               'updated_campaign_days': 0, 'failed_batches': 0, 'complete_dates': []}
+    try:
+        response = requests.get(
+            'https://advert-api.wildberries.ru' + AD_CAMPAIGNS_PATH,
+            headers=headers, timeout=30, allow_redirects=False,
+        )
+        response.raise_for_status()
+        groups = response.json()['adverts']
+        ids = sorted({int(ad['advertId']) for group in groups
+                      if int(group['status']) in AD_STATS_STATUSES
+                      for ad in group['advert_list']})
+        if not ids:
+            raise ValueError('WB promotion catalog returned no eligible campaigns')
+    except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+        return {**receipt, 'failure': type(error).__name__}
+    receipt['requested_campaigns'] = len(ids)
     replacements = {}
     failed_batches = 0
+    invalid_dates = set()
 
     for offset in range(0, len(ids), 50):
         if offset:
@@ -55,23 +76,36 @@ def refresh_recent_ads(ads, day, headers):
                             for field, raw in AD_FIELDS.items():
                                 metrics[field] += item[raw]
                     if not items:
+                        if any(daily[raw] for raw in AD_FIELDS.values()):
+                            invalid_dates.add(date)
                         continue
                     # An incomplete breakdown must not erase the previous day.
                     if any(abs(sum(item[field] for item in items.values()) - daily[raw]) >
                            (0.05 if field in ('spend', 'amount') else 0)
                            for field, raw in AD_FIELDS.items()):
+                        invalid_dates.add(date)
                         continue
+                    if (date, campaign_id) in replacements:
+                        invalid_dates.add(date)
                     replacements[(date, campaign_id)] = items
         except (requests.RequestException, ValueError, TypeError, KeyError):
             failed_batches += 1
-    if replacements:
-        previous_keys = [key for key in ads if (key[0], key[2]) in replacements]
-        for key in previous_keys:
+    receipt['failed_batches'] = failed_batches
+    if failed_batches:
+        return receipt
+
+    # A previously observed campaign with traffic must still be represented.
+    invalid_dates.update(date for date, campaign in known_campaign_days
+                         if (date, campaign) not in replacements)
+    complete_dates = {date for date, _ in replacements} - invalid_dates
+    for key in list(ads):
+        if key[0] in complete_dates:
             del ads[key]
-        for (date, campaign_id), items in replacements.items():
+    for (date, campaign_id), items in replacements.items():
+        if date in complete_dates:
             ads.update({(date, nm, campaign_id): metrics for nm, metrics in items.items()})
-    return {'from': start, 'to': end, 'requested_campaigns': len(ids),
-            'updated_campaign_days': len(replacements), 'failed_batches': failed_batches}
+    return {**receipt, 'complete_dates': sorted(complete_dates),
+            'updated_campaign_days': sum(date in complete_dates for date, _ in replacements)}
 
 
 def stamp():return datetime.now(timezone.utc).isoformat()
@@ -89,7 +123,7 @@ def run():
   u=urlparse(url);m=method.upper();ok=u.hostname==urlparse(c.url).hostname and m in('GET','POST','PATCH') and u.path.startswith('/rest/v1/')
   if u.hostname=='seller-analytics-api.wildberries.ru':ok=m=='GET' and (u.path=='/api/v2/nm-report/downloads' or u.path=='/api/v2/nm-report/downloads/file/'+prior['report_id']) or m=='POST' and u.path=='/api/v2/nm-report/downloads' and (kw.get('json')or{}).get('id')==prior['report_id']
   if u.hostname=='discounts-prices-api.wildberries.ru':ok=m=='GET' and u.path=='/api/v2/list/goods/filter'
-  if u.hostname=='advert-api.wildberries.ru':ok=m=='GET' and u.path==AD_STATS_PATH
+  if u.hostname=='advert-api.wildberries.ru':ok=m=='GET' and u.path in (AD_STATS_PATH,AD_CAMPAIGNS_PATH)
   assert ok,'Only analytics generation/read and exact price and promotion reads';return original(s,method,url,*a,**kw)
  requests.sessions.Session.request=guard;headers={'Authorization':os.environ['WB_TOKEN_3']}
  try:
@@ -117,6 +151,7 @@ def run():
     for campaign in batch.get('stats',[]):
      for daily in campaign.get('days',[]):
       dt=daily['date'][:10]
+      if dt!=ds:continue
       for app in daily.get('apps',[]):
        for n in app.get('nms',[]):
         k=(dt,int(n['nmId']),int(campaign['advertId']));v=ads.setdefault(k,dict(views=0,clicks=0,orders=0,spend=0,amount=0))
@@ -133,11 +168,15 @@ def run():
   ads.update(todayads)
   previous=c.get(ROOT+':data')or{}
   first_ad_day=str(day-timedelta(days=5))
+  verified_ad_dates=set((previous.get('advertising_recheck') or {}).get('complete_dates', []))
+  for ad_key in list(ads):
+   if ad_key[0] in verified_ad_dates and ad_key[0]!=str(day):del ads[ad_key]
   for ad in previous.get('ads',[]):
    if first_ad_day<=ad['date']<str(day):
     ad_key=(ad['date'],int(ad['nm']),int(ad['campaign']))
     ads.setdefault(ad_key,{field:ad[field] for field in AD_FIELDS})
   recent_ads=refresh_recent_ads(ads,day,headers)
+  recent_ads['complete_dates']=sorted({d for d in verified_ad_dates if first_ad_day<=d<str(day)} | set(recent_ads['complete_dates']))
   adrows=[dict(date=k[0],nm=k[1],campaign=k[2],article=names.get(k[1],str(k[1])),**v)for k,v in ads.items()]
   rows=[];seen=set()
   for rr in rawrows:
