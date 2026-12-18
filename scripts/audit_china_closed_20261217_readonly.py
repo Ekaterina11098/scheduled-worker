@@ -97,7 +97,7 @@ for s in selected:
   docs[typ]=details
   if len(details)!=1:issues.append(typ+"_missing" if not details else typ+"_duplicate")
   for d in details:
-   if not all(d["checks"].values()):issues.append(typ+"_mismatch:"+str(d["name"]))
+   if (not all(v for k,v in d["checks"].items() if k!="has_unknown_article")) or d["checks"]["has_unknown_article"]:issues.append(typ+"_mismatch:"+str(d["name"]))
  if s.get("done") is not True:issues.append("WB_supply_not_done")
  warehouse_ids=sorted(set(str(found[i].get("warehouseId")) for i in included))
  if len(warehouse_ids)!=1:issues.append("WB_multiple_source_warehouses")
