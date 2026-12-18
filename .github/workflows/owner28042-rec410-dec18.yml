@@ -1,0 +1,31 @@
+name: Owner approved CPC package Dec18
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner28042-rec410-dec18.yml']
+permissions: {contents: read}
+concurrency: {group: owner28042-rec410-dec18, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Launch ordered28042 rec410 Dec18'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import hashlib,os
+          from china_cloud_cost_control import Cache
+          assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
+          p=Cache().get('china_agent:owner28042_rec410_add:2026-12-18:v1:program')
+          assert hashlib.md5(p['code'].encode()).hexdigest()=='08250567a46aa77e282d5052c89c21ae'
+          exec(compile(p['code'],'owner_dec18','exec'),{'__name__':'__main__'})
+          PY
