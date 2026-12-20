@@ -1,4 +1,4 @@
-name: Scoped owner-approved bid update
+name: Scoped read-only bid verification
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ permissions: {contents: read}
 concurrency: {group: scoped-wb-bid-ab6f7d8ec329, cancel-in-progress: false}
 jobs:
   verify:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run approved single-placement bid update ab6f7d8ec329'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify saved bid through current WB reads ab6f7d8ec329'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -22,63 +22,30 @@ jobs:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
         run: |
           PYTHONPATH=scripts python - <<'PY'
-          import json, os, time
-          from datetime import datetime, timezone
-          import requests
+          import os,time,requests
           from china_cloud_cost_control import Cache, WB, validate_identity, stamp
           c=Cache(); k="china_agent:scoped_wb_write:ab6f7d8ec329"
-          a=c.get(k+':approved')
-          assert isinstance(a,dict) and a['status']=='approved' and a['cabinet']=='China' and a['zone']=='search' and 0<a['to']<a['from']
-          assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
-          assert c.create(k+':receipt',{'status':'checking','writes':0,'started_at':stamp()})
-          e={'status':'checking','writes':0,'started_at':stamp()}
-          def save(**fields):
-           e.update(fields); c.put(k+':receipt',e)
-          def api(path,method='GET',params=None,body=None):
-           r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,json=body,timeout=(8,38),allow_redirects=False)
-           if not r.ok:
-            save(api_status=r.status_code,api_path=path)
-            raise RuntimeError('WB_API_HTTP_'+str(r.status_code))
-           return r.json() if r.content else None
-          def campaign():
-           z=api('/api/advert/v2/adverts',params={'ids':str(a['campaign'])})['adverts']
-           assert len(z)==1 and z[0]['id']==a['campaign'] and z[0]['currency']=='CNY'
-           x=z[0]; assert x['status']==9 and x['bid_type']=='manual' and x['settings']['payment_type']=='cpc' and x['settings']['placements']=={'search':True,'recommendations':False}
-           bids=[i for i in x['nm_settings'] if i['nm_id']==a['sku']]
-           assert len(bids)==1
-           return x,bids[0]['bids_kopecks']['search']
-          try:
-           validate_identity(c,WB())
-           before,value=campaign()
-           save(value_before=value)
-           if value==a['to']:
-            save(status='already_target',value_after=value,verified_at=stamp())
-           else:
-            assert value==a['from']
-            raw=api('/api/advert/v4/fullstats',params={'advertIds':str(a['campaign']),'beginDate':a['order_from'],'endDate':a['order_to']})
-            rows=raw['rows']; assert isinstance(rows,list) and any(int(x.get('advertId',0))==a['campaign'] for x in rows)
-            own=[x for x in rows if int(x.get('advertId',0))==a['campaign'] and int(x.get('nmId',0))==a['sku']]
-            order_count=sum(int(x['orders']) for x in own)
-            save(attribution={'order_rows':order_count,'sku_rows':len(own),'checked_at':stamp()})
-            if order_count:
-             save(status='hold_attribution')
-            else:
-             assert c.get(k+':approved')==a and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
-             assert c.create(k+':write_lock',{'status':'submitting','submitted_at':stamp()})
-             save(status='submitting',writes=1)
-             api('/api/advert/v1/bids','PATCH',body={'currency':'CNY','bids':[{'advert_id':a['campaign'],'nm_bids':[{'nm_id':a['sku'],'bid_kopecks':a['to'],'placement':'search'}]}]})
-             save(status='accepted')
-             for s in (30,20,20):
-              time.sleep(s)
-              after,v=campaign(); save(value_after=v,read_at=stamp())
-              if v!=a['to']: continue
-              def other(x):
-               return {i['nm_id']:i for i in x['nm_settings'] if i['nm_id']!=a['sku']}
-              same=other(before)==other(after) and before['settings']==after['settings']
-              save(status='verified' if same else 'verified_with_concurrent_difference',verified_at=stamp())
-              break
-             else: save(status='not_verified')
-          except Exception as ex:
-           save(status='uncertain' if e['writes'] else 'blocked',failure=type(ex).__name__)
-          print('Scoped verification finished. Receipt kept private.')
+          a=c.get(k+':approved'); assert a and a['cabinet']=='China' and a['status']=='approved'
+          validate_identity(c,WB())
+          cid=a['campaign']; nm=a['sku']
+          def read(p,q=None,data=None):
+           time.sleep(1)
+           r=requests.request('POST' if data is not None else 'GET','https://advert-api.wildberries.ru'+p,params=q,json=data,headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(7,25),allow_redirects=False)
+           return (r.status_code,r.json() if r.ok else {})
+          e={'checked_at':stamp(),'wb_writes':0}
+          s,x=read('/api/advert/v3/adverts',{'advertIds':str(cid)})
+          e['v3_http']=s
+          if s==200:
+           for ca in x.get('adverts',[]):
+            if ca.get('advertId')==cid and ca.get('currency')=='CNY':
+             e['updated_at']=ca.get('timestamps',{}).get('updated')
+             e['search_bid']=[b.get('value') for n in ca.get('nms',[]) if n.get('nmId')==nm for b in n.get('bids',[]) if b.get('type')=='search']
+          s,x=read('/api/advert/v1/bids/min',data={'advert_id':cid,'nm_ids':[nm],'payment_type':'cpc','placement_types':['search']})
+          e['min_http']=s
+          if s==200:e['minimum']=[b.get('value') for n in x.get('bids',[]) if n.get('nm_id')==nm for b in n.get('bids',[]) if b.get('type')=='search' and b.get('currency')=='CNY']
+          s,x=read('/api/advert/v0/autobid',{'advertIds':str(cid)})
+          e['auto_http']=s
+          if s==200:e['autobid']=[{p:i.get(p) for p in ('enabled','maxBid','currency')} for i in x.get('settings',[]) if i.get('advertId')==cid and i.get('nmId')==nm]
+          c.put(k+':diagnostic',e)
+          print('Read-only checks finished.')
           PY
