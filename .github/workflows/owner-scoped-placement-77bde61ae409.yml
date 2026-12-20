@@ -1,4 +1,4 @@
-name: Scoped conditional placement update
+name: Scoped recommendation membership read
 on:
   push:
     branches: [main]
@@ -7,7 +7,7 @@ permissions: {contents: read}
 concurrency: {group: scoped-wb-placement-77bde61ae409, cancel-in-progress: false}
 jobs:
   verify:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run approved conditional placement pause 77bde61ae409'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify recommendation membership read only 77bde61ae409'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -23,61 +23,20 @@ jobs:
         run: |
           PYTHONPATH=scripts python - <<'PY'
           import os,time,requests
-          from datetime import datetime,timezone
           from china_cloud_cost_control import Cache, WB, validate_identity, stamp
           c=Cache(); k="china_agent:scoped_wb_write:77bde61ae409"
-          a=c.get(k); assert a and a['status']=='approved' and a['cabinet']=='China' and a['campaign']!=a['search_campaign'] and a['max_known_orders']==1
-          assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
-          e={'status':'checking','writes':0,'started_at':stamp()}
-          assert c.create(k+':receipt',e.copy())
-          def save(**d):
-           e.update(d); c.put(k+':receipt',e)
-          def api(path,method='GET',params=None,body=None):
-           r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,json=body,timeout=(8,38),allow_redirects=False)
-           if not r.ok:
-            save(api_status=r.status_code,api_path=path)
-            raise RuntimeError('WB_API_HTTP_'+str(r.status_code))
-           return r.json() if r.content else None
-          def cp(cid,zone):
-           x=api('/api/advert/v3/adverts',params={'advertIds':str(cid)})['adverts']
-           assert len(x)==1 and x[0]['advertId']==cid and x[0]['currency']=='CNY'
-           q=x[0]; assert q['status']==9 and q['settings']['paymentType']=='cpc' and q['settings']['placements']==[zone]
-           return q
-          def member(x): return next((n for n in x['nms'] if n['nmId']==a['nm']),None)
-          try:
-           validate_identity(c,WB())
-           rec=cp(a['campaign'],'recommendations'); find=cp(a['search_campaign'],'search')
-           n=member(rec); search=member(find)
-           assert search and {'type':'search','value':28} in search['bids']
-           if not n:
-            save(status='already_absent',verified_at=stamp())
-           else:
-            assert rec['restrictions']['canChangeNms'] and {'type':'recommendations','value':28} in n['bids']
-            time.sleep(2)
-            raw=api('/api/advert/v4/fullstats',params={'advertIds':str(a['campaign']),'beginDate':a['from'],'endDate':a['to']})
-            rows=raw['rows']; assert isinstance(rows,list) and any(int(x.get('advertId',0))==a['campaign'] for x in rows)
-            own=[x for x in rows if int(x.get('advertId',0))==a['campaign'] and int(x.get('nmId',0))==a['nm']]
-            orders=sum(int(x['orders']) for x in own); spend=round(sum(float(x['sum']) for x in own),2); rev=round(sum(float(x['sumPrice']) for x in own),2)
-            assert own and spend>0
-            save(attribution={'order_rows':orders,'spend':spend,'turnover':rev,'checked_at':stamp(),'types':sorted({x.get('conversionType','') for x in own if int(x['orders'])>0})})
-            if orders>a['max_known_orders']: save(status='hold_new_orders')
-            else:
-             assert c.get(k)==a and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
-             assert c.create(k+':write_lock',{'status':'submitting','submitted_at':stamp()})
-             save(status='submitting',writes=1)
-             api('/adv/v0/auction/nms','PATCH',body={'nms':[{'advert_id':a['campaign'],'nms':{'add':[],'delete':[a['nm']]}}]})
-             save(status='accepted',accepted_at=stamp())
-             for delay in (10,15,20,30):
-              time.sleep(delay);after=cp(a['campaign'],'recommendations')
-              save(present_after=member(after) is not None,read_at=stamp())
-              if member(after) is not None: continue
-              chk=member(cp(a['search_campaign'],'search'))
-              other_before={x['nmId']:x for x in rec['nms'] if x['nmId']!=a['nm']}
-              other_after={x['nmId']:x for x in after['nms']}
-              save(status='verified' if chk==search and other_before==other_after and rec['settings']==after['settings'] else 'verified_with_concurrent_difference',verified_at=stamp(),search_preserved=chk==search,other_members_preserved=other_before==other_after)
-              break
-             else: save(status='not_verified')
-          except Exception as x:
-           save(status='uncertain' if e['writes'] else 'blocked',failure=type(x).__name__)
-          print('Scoped verification finished. Receipt kept private.')
+          a=c.get(k); assert a and a['cabinet']=='China'
+          validate_identity(c,WB())
+          e={'checked_at':stamp(),'wb_writes':0,'campaigns':{}}
+          for i in [a['campaign'],a['search_campaign']]:
+           r=requests.get('https://advert-api.wildberries.ru/api/advert/v3/adverts',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'advertIds':i},timeout=(8,30),allow_redirects=False)
+           x=r.json().get('adverts',[]) if r.ok else []
+           d=next((x for x in x if x.get('currency')=='CNY' and x.get('advertId')==i),None)
+           if d:
+            n=[x.get('bids') for x in d['nms'] if x.get('nmId')==a['nm']]
+            e['campaigns'][str(i)]={'http':r.status_code,'status':d['status'],'placements':d['settings']['placements'],'present':len(n)==1,'bids':n,'count':len(d['nms'])}
+           else:e['campaigns'][str(i)]={'http':r.status_code,'unknown':True}
+           time.sleep(2)
+          c.put(k+':membership',e)
+          print('Read-only checks finished.')
           PY
