@@ -7,7 +7,7 @@ permissions: {contents: read}
 concurrency: {group: scoped-wb-bid-ab6f7d8ec329, cancel-in-progress: false}
 jobs:
   verify:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify saved bid through current WB reads ab6f7d8ec329'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Recheck saved bid after seller screenshot ab6f7d8ec329'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -46,6 +46,6 @@ jobs:
           s,x=read('/api/advert/v0/autobid',{'advertIds':str(cid)})
           e['auto_http']=s
           if s==200:e['autobid']=[{p:i.get(p) for p in ('enabled','maxBid','currency')} for i in x.get('settings',[]) if i.get('advertId')==cid and i.get('nmId')==nm]
-          c.put(k+':diagnostic',e)
+          c.put(k+':screenshot_recheck',e)
           print('Read-only checks finished.')
           PY
