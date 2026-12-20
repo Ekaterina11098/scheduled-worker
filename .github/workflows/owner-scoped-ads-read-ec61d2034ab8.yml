@@ -1,0 +1,43 @@
+name: Scoped closed advertising report
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-ads-read-ec61d2034ab8.yml']
+permissions: {contents: read}
+concurrency: {group: scoped-wb-closed-ec61d2034ab8, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Collect requested closed-day advertising figures ec61d2034ab8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k="china_agent:scoped_wb_read:ec61d2034ab8"
+          a=c.get(k); assert a and 0<len(a['ids'])<=50
+          validate_identity(c,WB())
+          e={'checked_at':stamp(),'wb_writes':0}
+          def get(path,params):
+           r=requests.get('https://advert-api.wildberries.ru'+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,timeout=(8,65),allow_redirects=False)
+           return (r.status_code,r.json() if r.ok else None)
+          s,raw=get('/adv/v3/fullstats',{'ids':','.join(map(str,a['ids'])),'beginDate':a['from'],'endDate':a['to']})
+          e['http']=s; e['stats']=raw if isinstance(raw,list) else None; e['observed_at']=stamp()
+          c.put(k+':closed_stats',e)
+          s,raw=get('/api/advert/v3/adverts',{'advertIds':','.join(map(str,a['configs']))})
+          z={'http':s,'observed_at':stamp(),'campaigns':[],'wb_writes':0}
+          for q in (raw or {}).get('adverts',[]):
+           if q.get('currency')=='CNY':z['campaigns'].append({'advertId':q['advertId'],'settings':q['settings'],'status':q['status'],'nms':[n for n in q.get('nms',[]) if n.get('nmId') in a['skus']]})
+          c.put(k+':configs',z)
+          print('Read-only checks finished.')
+          PY
