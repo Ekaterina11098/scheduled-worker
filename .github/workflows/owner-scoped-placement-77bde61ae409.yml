@@ -7,7 +7,7 @@ permissions: {contents: read}
 concurrency: {group: scoped-wb-placement-77bde61ae409, cancel-in-progress: false}
 jobs:
   verify:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify recommendation membership read only 77bde61ae409'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Recheck membership after WB refresh 77bde61ae409'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -37,6 +37,6 @@ jobs:
             e['campaigns'][str(i)]={'http':r.status_code,'status':d['status'],'placements':d['settings']['placements'],'present':len(n)==1,'bids':n,'count':len(d['nms'])}
            else:e['campaigns'][str(i)]={'http':r.status_code,'unknown':True}
            time.sleep(2)
-          c.put(k+':membership',e)
+          c.put(k+':after_ui',e)
           print('Read-only checks finished.')
           PY
