@@ -1,0 +1,44 @@
+name: Scoped advertising evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-ads-read-3d9a51bf204e.yml']
+permissions: {contents: read}
+concurrency: {group: scoped-wb-read-3d9a51bf204e, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read approved campaign reporting 3d9a51bf204e'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k="china_agent:scoped_wb_read:3d9a51bf204e"
+          a=c.get(k); assert a and len(a['ids'])==2
+          validate_identity(c,WB())
+          e={'checked_at':stamp(),'stats':{},'campaigns':{},'wb_writes':0}
+          for i in a['ids']:
+           def get(path,params):
+            time.sleep(2)
+            r=requests.get('https://advert-api.wildberries.ru'+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,timeout=(8,38),allow_redirects=False)
+            return (r.status_code,r.json() if r.ok else {})
+           s,r=get('/api/advert/v4/fullstats',{'advertIds':i,'beginDate':a['from'],'endDate':a['to']})
+           data=r.get('rows')
+           fields=('date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice')
+           e['stats'][str(i)]={'http':s,'campaign_rows':len(data) if isinstance(data,list) else None,'rows':[{k:j.get(k) for k in fields} for j in (data or []) if str(j.get('nmId'))==str(a['nm']) and str(j.get('advertId'))==str(i)]}
+           s,r=get('/api/advert/v3/adverts',{'advertIds':i})
+           e['campaigns'][str(i)]={'http':s,'bids':[n.get('bids') for q in r.get('adverts',[]) if q.get('advertId')==i and q.get('currency')=='CNY' for n in q.get('nms',[]) if n.get('nmId')==a['nm']]}
+           c.put(k+':receipt',e)
+          print('Read-only checks finished.')
+          PY
