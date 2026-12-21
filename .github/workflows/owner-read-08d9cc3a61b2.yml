@@ -1,0 +1,47 @@
+name: Scoped scheduled status checks
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-08d9cc3a61b2.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read the scheduled promotion and finance checks 08d9cc3a61b2'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import json,os,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_read:08d9cc3a61b2'; a=c.get(k)
+          assert a and 1<=len(a['ads'])<=8
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          def req(method,host,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,28),allow_redirects=False)
+            try: raw=r.json() if r.ok else None
+            except ValueError: raw=None
+            return {'http':r.status_code,'data':raw}
+           except requests.RequestException: return {'http':0,'data':None}
+          p=req('GET','dp-calendar-api','/api/v1/calendar/promotions/details',{'promotionIDs':a['promo']})
+          f=req('POST','finance-api','/api/finance/v1/sales-reports/list',body={'dateFrom':a['fin_from'],'dateTo':a['fin_to'],'period':'weekly','limit':20})
+          cfg=req('GET','advert-api','/api/advert/v3/adverts',{'advertIds':','.join(map(str,a['ads']))})
+          cfg['data']=[{'id':q['advertId'],'settings':q['settings'],'matches':[x for x in q.get('nms',[]) if x.get('nmId')==a['nm']]} for q in (cfg['data'] or {}).get('adverts',[]) if q.get('currency')=='CNY']
+          pr=req('GET','discounts-prices-api','/api/v2/list/goods/filter',{'filterNmID':a['nm'],'limit':5})
+          pr['data']=[{'nmID':d.get('nmID'),'currency':d.get('currencyIsoCode4217'),'sizes':d.get('sizes')} for d in ((pr['data'] or {}).get('data') or {}).get('listGoods',[]) if d.get('nmID')==a['nm']]
+          v=req('GET','advert-api','/api/advert/v4/fullstats',{'advertIds':','.join(map(str,a['ads'])),'beginDate':a['from'],'endDate':a['to']})
+          v['data']=[{key:x.get(key) for key in ('date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice')} for x in (v['data'] or {}).get('rows',[]) if x.get('nmId')==a['nm']]
+          c.put(k+':result',{'at':stamp(),'promo':p,'finance':f,'ads':v,'configs':cfg,'price':pr,'wb_writes':0})
+          print('Read-only checks finished.')
+          PY
