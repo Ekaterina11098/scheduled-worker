@@ -1,0 +1,67 @@
+name: Scoped review of Angela offers and conversion
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-575-offer-dec21.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read Angela offers promotions and conversion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from concurrent.futures import ThreadPoolExecutor
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_575_offer:2026-12-21'; validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          nms=[1473244355,1473244345,1473244358,1473244337]
+          def req(host,path,params=None):
+           try:
+            q=requests.get('https://'+host+'.wildberries.ru'+path,headers=hdr,params=params,timeout=(8,34),allow_redirects=False)
+            try: body=q.json() if q.ok else None
+            except ValueError: body=None
+            return q.status_code,body,q.headers.get('Retry-After')
+           except requests.RequestException: return 0,None,None
+          def prices():
+           o=[]
+           for nm in nms:
+            h,b,rt=req('discounts-prices-api','/api/v2/list/goods/filter',{'filterNmID':nm,'limit':3})
+            rows=(b or {}).get('data',{}).get('listGoods',[])
+            o.append({'nm':nm,'http':h,'retry':rt,'data':[{p:x.get(p) for p in ['nmID','currencyIsoCode4217','discount','clubDiscount','sizes']} for x in rows if x.get('nmID')==nm]})
+            if h==429:break
+            time.sleep(.65)
+           c.put(k+':prices',{'at':stamp(),'rows':o})
+          def ads():
+           h,b,rt=req('advert-api','/api/advert/v4/fullstats',{'advertIds':'40933588,41055480,41270309,41298169,41332083,41967612,42068228,42497529,42539415','beginDate':'2026-12-18','endDate':'2026-12-21'})
+           fields=['date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice']
+           c.put(k+':ads',{'at':stamp(),'http':h,'retry':rt,'rows':[{n:x.get(n) for n in fields} for x in (b or {}).get('rows',[]) if x.get('nmId') in nms]})
+          with ThreadPoolExecutor(max_workers=2) as pool:
+           f=pool.submit(prices);g=pool.submit(ads)
+           h,b,rt=req('dp-calendar-api','/api/v1/calendar/promotions',{'startDateTime':'2026-12-20T21:00:00Z','endDateTime':'2026-12-22T21:00:00Z','allPromo':'true','limit':100,'offset':0})
+           promos=(b or {}).get('data',{}).get('promotions',[])
+           o=[]
+           for i in [3339,3296,3321]:
+            for hit in ['true','false']:
+             time.sleep(.70)
+             hs,d,rr=req('dp-calendar-api','/api/v1/calendar/promotions/nomenclatures',{'promotionID':i,'inAction':hit,'limit':1000,'offset':0})
+             arr=(d or {}).get('data',{}).get('nomenclatures',[])
+             if not isinstance(arr,list): arr=[]
+             o.append({'id':i,'inAction':hit,'http':hs,'retry':rr,'n':len(arr),'matches':[{k:j.get(k) for k in ['id','nmId','nmID','inAction','price','planPrice','currencyCode','discount','planDiscount']} for j in arr if any(j.get(k) in nms for k in ['id','nmId','nmID'])]})
+             if hs==429:break
+            if o[-1]['http']==429:break
+           c.put(k+':promo',{'at':stamp(),'http':h,'retry':rt,'calendar':[{p:j.get(p) for p in ['id','name','startDateTime','endDateTime','type']} for j in promos],'checks':o})
+           f.result();g.result()
+          print('Read only.')
+          PY
