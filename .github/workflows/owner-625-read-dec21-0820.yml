@@ -1,0 +1,45 @@
+name: Scoped review of current Audrey placement
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-625-read-dec21-0820.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read current Audrey campaign and delayed orders'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_625_read:2026-12-21:0820'; validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          ids='40933588,41055480,41270309,41298169,41967612,42068228,42497529,42539415,42964803'
+          def req(path,params):
+           try:
+            r=requests.get('https://advert-api.wildberries.ru'+path,headers=hdr,params=params,timeout=(8,42),allow_redirects=False)
+            return r.status_code,r.json() if r.ok else None,r.headers.get('Retry-After')
+           except (requests.RequestException,ValueError): return 0,None,None
+          hs,raw,rs=req('/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':'2026-12-19','endDate':'2026-12-21'})
+          hc,conf,rc=req('/api/advert/v3/adverts',{'advertIds':ids})
+          fields=['date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice']
+          lines=(raw or {}).get('rows')
+          cfg=[]
+          for x in (conf or {}).get('adverts',[]):
+           if x.get('currency')!='CNY': continue
+           sku=next((d for d in x.get('nms',[]) if d.get('nmId')==1473245002),None)
+           cfg.append({'id':x['advertId'],'status':x.get('status'),'settings':x.get('settings'),'present':sku is not None,'bids':(sku or {}).get('bids'),'count':len(x.get('nms',[]))})
+          c.put(k,{'at':stamp(),'stats_http':hs,'config_http':hc,'stats_retry':rs,'config_retry':rc,'config':cfg,'stats_campaign_dates':sorted(set((x.get('advertId',0),str(x.get('date',''))) for x in lines or [])),'rows':[{n:x.get(n) for n in fields} for x in lines or [] if x.get('nmId')==1473245002] if isinstance(lines,list) else None,'wb_writes':0})
+          print('Read-only checks finished.')
+          PY
