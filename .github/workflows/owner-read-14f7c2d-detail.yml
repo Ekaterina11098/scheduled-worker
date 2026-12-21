@@ -1,0 +1,44 @@
+name: Weekly statement detail read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-14f7c2d-detail.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read verified weekly statement details 14f7c2d-detail'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, requests, time
+          from datetime import datetime, timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_finance:14f7c2d'; a=c.get(k+':result')
+          assert a and a.get('http')==200 and len(a.get('data') or [])==1
+          m=a['data'][0]; rid=m['reportId']
+          assert m['sellerFinanceName']=='VESCHI LIMITED' and m['currency']=='CNY' and m['reportType']==1
+          validate_identity(c,WB())
+          delta=(datetime.now(timezone.utc)-datetime.fromisoformat(a['at'])).total_seconds()
+          time.sleep(max(0,63-delta))
+          FIELDS=['rrdId','reportId','nmId','vendorCode','currency','docTypeName','sellerOperName','quantity','retailPrice','retailPriceWithDisc','retailAmount','commissionPercent','kvwBase','kvw','forPay','ppvzSalesCommission','vw','vwNds','acquiringFee','acquiringPercent','paymentProcessing','deliveryAmount','returnAmount','deliveryService','rebillLogisticCost','paidStorage','deduction','paidAcceptance','penalty','additionalPayment','cashbackAmount','cashbackDiscount','cashbackCommissionChange','installmentCofinancingAmount','deliveryMethod','saleDt','orderDt','rrDate','srid','officeName','spp','reportType']
+          try:
+           r=requests.post('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed/'+str(rid),headers={'Authorization':os.environ['WB_TOKEN_3']},json={'limit':100000,'rrdId':0,'fields':FIELDS},timeout=(8,70),allow_redirects=False)
+           try:d=r.json()
+           except ValueError:d=None
+           if r.ok and isinstance(d,list):
+            for i in range(0,len(d),350):c.put(k+':detail:'+str(i//350),{'rows':d[i:i+350]})
+           c.put(k+':detail-result',{'at':stamp(),'http':r.status_code,'count':len(d) if isinstance(d,list) else None,'error':d if not isinstance(d,list) else None,'retry_after':r.headers.get('Retry-After'),'wb_writes':0})
+          except requests.RequestException:
+           c.put(k+':detail-result',{'at':stamp(),'http':0,'wb_writes':0})
+          PY
