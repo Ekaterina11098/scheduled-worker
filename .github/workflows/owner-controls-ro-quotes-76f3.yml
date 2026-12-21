@@ -1,0 +1,46 @@
+name: Read order feed
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-76f3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-76f3, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read order feed 76f3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from datetime import datetime,timezone,timedelta
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_price_audit:76f3:v1:result'
+          validate_identity(c,w)
+          e={'started_at':stamp(),'rows':[],'wb_writes':0}
+          tz=timezone(timedelta(hours=3)); now=datetime.now(tz)
+          start=(now-timedelta(days=6)).replace(hour=0,minute=0,second=0,microsecond=0)
+          b={'selectedPeriod':{'start':start.isoformat(timespec='milliseconds'),'end':now.isoformat(timespec='milliseconds')},'pagination':{'limit':5000,'offset':0}}
+          try:
+           r=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',headers={'Authorization':w.token},json=b,timeout=(8,50),allow_redirects=False)
+           e.update(http=r.status_code,retry_after=r.headers.get('Retry-After'))
+           try:j=r.json()
+           except ValueError:j={}
+           d=j.get('data') or {}
+           e.update(start=start.isoformat(),end=now.isoformat(),currency=d.get('currency'),snapshot=d.get('snapshotTime'),reported=len(d.get('orders') or []),error=(j.get('detail') or j.get('title') or j.get('errorText') or str(j.get('errors') or ''))[:220] if not r.ok else None)
+           fields=('nmId','chrtId','srid','createdAt','updatedAt','status','cancelType','isMp','sellerPrice','isB2b')
+           e['rows']=[{f:i.get(f) for f in fields} for i in d.get('orders',[])]
+          except requests.RequestException:e['http']=0
+          e['observed_at']=stamp()
+          c.put(k,e)
+          PY
