@@ -1,0 +1,113 @@
+name: Reconcile seller storage read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-stock-read-1a92ac.yml']
+permissions: {contents: read}
+concurrency: {group: owner-stock-read-1a92ac, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read seller storage 1a92ac'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:scoped_stock_read:1a92ac:v1'; a=c.get(k)
+          assert a and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
+          validate_identity(c,w)
+          if not c.create(k+':once',{'at':stamp()}):raise SystemExit
+          out={'start':stamp(),'errors':{},'wb_writes':0,'ms_writes':0}
+          allowed={'content-api.wildberries.ru':('/content/v2/get/cards/list','/content/v2/get/cards/trash'),'marketplace-api.wildberries.ru':tuple('/api/v3/stocks/'+str(i) for i in a['wb'])+('/api/v3/warehouses',),'api.moysklad.ru':('/api/remap/1.2/report/stock/all',)}
+          def req(host,path,token,params=None,b=None):
+           assert path in allowed[host]
+           assert b is None or path.startswith('/content/v2/get/cards/') or path.startswith('/api/v3/stocks/')
+           for i in range(3):
+            try:
+             h=requests.request('POST' if b is not None else 'GET','https://'+host+path,headers={'Authorization':token,'Accept-Encoding':'gzip'},params=params,json=b,timeout=(8,38),allow_redirects=False)
+             code=h.status_code
+             if code==200:return h.json()
+             if code not in (429,500,502,503,504):break
+            except requests.RequestException: code=0
+            if i<2: time.sleep(2+4*i)
+           raise ValueError(str(code))
+          def ms(role,id):
+           root='https://api.moysklad.ru/api/remap/1.2/entity/store/'
+           token='Bearer '+os.environ['MOYSKLAD_API_TOKEN']
+           start=stamp(); rows=[]; seen=set()
+           for idx in range(15):
+            j=req('api.moysklad.ru','/api/remap/1.2/report/stock/all',token,params={'limit':1000,'offset':len(rows),'filter':'store='+root+id+';stockMode=all;quantityMode=all'})
+            cur=j['rows']
+            for x in cur:
+             meta=x.get('meta',{}).get('href','').split('?')[0]; key=meta.rsplit('/',1)[-1]
+             assert key and key not in seen; seen.add(key)
+             rows.append(dict(id=key,article=x.get('article'),code=x.get('code'),name=x.get('name'),stock=x.get('stock'),reserve=x.get('reserve'),price=x.get('price'),available=x.get('quantity'),inTransit=x.get('inTransit')))
+            if len(rows)>=j['meta']['size']:
+             assert len(rows)==j['meta']['size']
+             c.put(k+':ms:'+role,{'start':start,'end':stamp(),'warehouse':id,'rows':rows,'n':len(rows),'wb_writes':0,'ms_writes':0})
+             return {'start':start,'end':stamp(),'n':len(rows)}
+            if not cur:break
+           raise RuntimeError('pagination incomplete')
+          def cards(path):
+           start=stamp();rows=[];cur={'limit':100};seen=set();ts='trashedAt' if path=='trash' else 'updatedAt'
+           for _ in range(25):
+            d=req('content-api.wildberries.ru','/content/v2/get/cards/'+path,w.token,b={'settings':{'cursor':cur,'filter':{'withPhoto':-1}}})
+            for x in d['cards'] or []:
+             nm=x['nmID']
+             if nm in seen:raise RuntimeError('duplicate nm in content cursor')
+             seen.add(nm)
+             rows.append({'nm':nm,'sku':x.get('vendorCode'),'subject_id':x.get('subjectID'),'subject':x.get('subjectName'),'tags':x.get('tags') or [],'created':x.get('createdAt'),'updated':x.get('updatedAt'),'sizes':[s['chrtID'] for s in x.get('sizes',[]) if s.get('chrtID')]})
+            cu=d['cursor']
+            if cu['total']<100:
+             c.put(k+':cards:'+path,{'start':start,'end':stamp(),'rows':rows,'n':len(rows)})
+             return rows
+            cur={'limit':100,'nmID':cu['nmID'],ts:cu[ts]};time.sleep(.65)
+           raise RuntimeError('pagination incomplete')
+          def stock(ids):
+           wh=req('marketplace-api.wildberries.ru','/api/v3/warehouses',w.token)
+           eligible=[x for x in wh if not x.get('isDeleting') and not x.get('isDeleted')]
+           out['wb_warehouses']=[{q:x.get(q) for q in ['id','name','deliveryType']} for x in eligible]
+           for i in a['wb']:
+            if not any(x['id']==i for x in eligible):out['errors']['wb_'+str(i)]='warehouse absent';continue
+            def scope():
+             start=stamp();rows=[]
+             for o in range(0,len(ids),800):
+              j=req('marketplace-api.wildberries.ru','/api/v3/stocks/'+str(i),w.token,b={'chrtIds':ids[o:o+800]})
+              rows+=j.get('stocks',[]);time.sleep(.25)
+             by={x['chrtId']:x['amount'] for x in rows}
+             assert len(by)==len(rows)
+             c.put(k+':wb:'+str(i),{'warehouse':i,'start':start,'end':stamp(),'requested':len(ids),'rows':rows,'missing':[x for x in ids if x not in by],'wb_writes':0})
+             return {'requested':len(ids),'returned':len(rows),'end':stamp()}
+            run('wb_'+str(i),scope)
+          def run(label,fn):
+           try:return fn()
+           except Exception as x:
+            out['errors'][label]=str(x) if type(x)==ValueError and str(x).isdigit() else type(x).__name__
+          with ThreadPoolExecutor(max_workers=2) as ex:
+           jobs={r:ex.submit(run,'ms_'+r,lambda r=r,i=i:ms(r,i)) for r,i in a['ms'].items()}
+           active=run('cards_list',lambda:cards('list'))
+           if active:
+            out['cards_active']=len(active)
+            ids=sorted({y for x in active for y in x['sizes']})
+            run('stock_map',lambda:stock(ids))
+           trash=run('cards_trash',lambda:cards('trash'))
+           out['cards_trash']=None if trash is None else len(trash)
+           out['ms']={r:f.result() for r,f in jobs.items()}
+          out['end']=stamp()
+          c.put(k+':manifest',out)
+          print('Read only storage reconciliation complete.')
+          PY
