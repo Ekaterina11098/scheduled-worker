@@ -1,0 +1,39 @@
+name: Scoped finance publication check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-finance-read-08d9cc3a61b2.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Check exact weekly report publication after first read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from datetime import datetime
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_read:08d9cc3a61b2'; a=c.get(k); old=c.get(k+':result')
+          assert a and old
+          validate_identity(c,WB())
+          wait=65-(datetime.fromisoformat(stamp())-datetime.fromisoformat(old['at'])).total_seconds()
+          if wait>0: time.sleep(wait)
+          r=requests.post('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/list',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'dateFrom':a['fin_from']+'T00:00:00','dateTo':a['fin_to']+'T23:59:59','period':'weekly','limit':20,'offset':0},timeout=(7,30),allow_redirects=False)
+          try:j=r.json()
+          except ValueError:j=None
+          if isinstance(j,list): j=[{f:x.get(f) for f in ('reportId','dateFrom','dateTo','createDate','currency','reportType','sellerFinanceName')} for x in j]
+          if not r.ok and isinstance(j,dict): j={f:j.get(f) for f in ('title','detail','message','error','errorText')}
+          c.put(k+':finance',{'at':stamp(),'http':r.status_code,'data':j,'wb_writes':0})
+          print('Read only.')
+          PY
