@@ -1,0 +1,41 @@
+name: Read recommendations quotes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-06d.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-06d, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read product quotes 06d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:owner_652_offer_read:2026-12-21:1042';a=c.get(k);assert a and len(a['nms'])==2
+          validate_identity(c,w)
+          def req(method,d,path,params=None,b=None):
+           time.sleep(.8)
+           r=requests.request(method,'https://'+d+'.wildberries.ru'+path,headers={'Authorization':w.token},params=params,json=b,timeout=(8,30),allow_redirects=False)
+           try:j=r.json() if r.ok else {}
+           except ValueError:j={}
+           return r.status_code,j
+          e={'at':stamp(),'rows':[],'wb_writes':0}
+          for n in a['nms']:
+           h,v=req('GET','advert-api','/api/advert/v0/bids/recommendations',{'nmId':n,'advertId':a['aid']})
+           g,j=req('GET','discounts-prices-api','/api/v2/list/goods/filter',{'filterNmID':n,'offset':0,'limit':100})
+           e['rows'].append({'nm':n,'http':h,'bid':v,'price_http':g,'prices':(j.get('data') or {}).get('listGoods')})
+           c.put(k+':result',e)
+          PY
