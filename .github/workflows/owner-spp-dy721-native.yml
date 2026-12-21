@@ -1,0 +1,64 @@
+name: Read order discount evidence
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-spp-dy721-native.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read order discount evidence dy721'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from collections import Counter, defaultdict
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:spp_compare:dy721:v1'; a=c.get(k+':request')
+          assert a and len(a['ids'])==10
+          validate_identity(c,w)
+          try:
+           r=requests.get('https://statistics-api.wildberries.ru/api/v1/supplier/orders',headers={'Authorization':w.token},params={'dateFrom':a['start'],'flag':0},timeout=(8,38),allow_redirects=False)
+           d=r.json() if r.ok else []
+           e={'http':r.status_code,'at':stamp(),'total_rows':len(d) if isinstance(d,list) else None,'retry':r.headers.get('Retry-After'),'wb_writes':0}
+           if r.ok and isinstance(d,list) and len(d)<80000:
+            keep=set(a['ids']); uniq={}
+            for y in d:
+             if y.get('nmId') not in keep or not y.get('srid'):continue
+             key=y['srid'];pr=uniq.get(key)
+             if not pr or y.get('lastChangeDate','')>pr.get('lastChangeDate',''):uniq[key]=y
+            by=defaultdict(Counter); coverage=Counter(); zones=Counter(); regions=Counter()
+            for y in uniq.values():
+             if y.get('isCancel'):continue
+             wh=y.get('warehouseType',''); area=y.get('regionName',''); zones[wh]+=1
+             if wh!='Склад продавца':continue
+             t=y.get('date','')
+             try: dto=datetime.fromisoformat(t.replace('Z','+00:00'))
+             except (ValueError,TypeError):continue
+             if dto.tzinfo: dto=dto.astimezone(ZoneInfo('Europe/Moscow'))
+             day=dto.date().isoformat()
+             if day<'2026-12-13' or day>'2026-12-21' or dto.time().isoformat()>a['cutoff']:continue
+             regions[area]+=1
+             labels=['Russia'] if y.get('countryName')=='Россия' else []
+             if area=='Москва':labels.append('Moscow')
+             for lab in labels:
+              row=(day,y['nmId'],lab); coverage[row]+=1
+              x=y.get('spp')
+              if type(x) in (int,float) and 0<=x<=100:by[row][x]+=1
+            e.update(rows=[{'date':day,'nm':nm,'geo':geo,'total':coverage[(day,nm,geo)],'dist':dict(by[(day,nm,geo)])} for day,nm,geo in sorted(coverage)],zones=dict(zones),regions=dict(regions))
+           c.put(k+':native',e)
+          except (requests.RequestException,ValueError):
+           c.put(k+':native',{'at':stamp(),'http':0,'wb_writes':0})
+          PY
