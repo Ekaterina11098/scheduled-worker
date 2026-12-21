@@ -1,0 +1,37 @@
+name: Weekly statement availability check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-14f7c2d.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled weekly statement availability 14f7c2d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_finance:14f7c2d'; a=c.get(k)
+          assert a and a.get('scope')=='weekly' and (c.get(k+':result') is None)
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          try:
+           r=requests.post('https://finance-api.wildberries.ru/api/finance/v1/sales-reports/list',headers=hdr,json={'dateFrom':a['from'],'dateTo':a['to'],'period':'weekly','limit':20},timeout=(8,28),allow_redirects=False)
+           try:d=r.json()
+           except ValueError:d=None
+           c.put(k+':result',{'at':stamp(),'http':r.status_code,'data':d,'retry_after':r.headers.get('Retry-After'),'wb_writes':0})
+          except requests.RequestException:
+           c.put(k+':result',{'at':stamp(),'http':0,'data':None,'wb_writes':0})
+          PY
