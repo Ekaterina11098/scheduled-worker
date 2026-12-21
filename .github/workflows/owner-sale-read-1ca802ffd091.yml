@@ -1,0 +1,76 @@
+name: Scoped realization and placement review
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale-read-1ca802ffd091.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read requested Sale realization and attribution data'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import json,os,requests
+          from concurrent.futures import ThreadPoolExecutor
+          from collections import Counter
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_read:1ca802ffd091'; a=c.get(k)
+          assert a and 1<=len(a['ids'])<=40 and 1<=len(a['ads'])<=12
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          def req(host,path,params=None):
+           try:
+            r=requests.get('https://'+host+'.wildberries.ru'+path,headers=hdr,params=params,timeout=(8,46),allow_redirects=False)
+            try: raw=r.json() if r.ok else None
+            except ValueError: raw=None
+            return r.status_code,raw
+           except requests.RequestException: return 0,None
+          def sales():
+           h,raw=req('statistics-api','/api/v1/supplier/sales',{'dateFrom':a['from'],'flag':0})
+           if not isinstance(raw,list):
+            c.put(k+':sales',{'at':stamp(),'http':h,'complete':False});return
+           ids=set(a['ids']);unique={}
+           for x in raw:
+            if x.get('nmId') not in ids or not x.get('saleID'): continue
+            ky=(x['nmId'],x['saleID'])
+            if ky not in unique or str(x.get('lastChangeDate'))>str(unique[ky].get('lastChangeDate')): unique[ky]=x
+           count=Counter()
+           for (nm,sale_id),x in unique.items():
+            dt=str(x.get('date',''))[:10]
+            if a['from']<=dt<a['to']:
+             tag=sale_id[0].upper()
+             count[(nm,dt,tag)]+=1
+           c.put(k+':sales',{'at':stamp(),'http':h,'complete':len(raw)<80000,'raw_count':len(raw),'missing_in_scope':sum(1 for x in raw if x.get('nmId') in ids and not x.get('saleID')),'rows':[{'nm':nm,'date':dt,'type':tag,'count':n} for (nm,dt,tag),n in sorted(count.items())]})
+          def commercial():
+           h,raw=req('advert-api','/api/advert/v4/fullstats',{'advertIds':','.join(map(str,a['ads'])),'beginDate':a['from'],'endDate':a['to']})
+           nms=[a['cam'],a['ar'],a['ali'],a['an']]
+           fields=['date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice']
+           c.put(k+':ads',{'at':stamp(),'http':h,'rows':[{n:x.get(n) for n in fields} for x in (raw or {}).get('rows',[]) if x.get('nmId') in nms]})
+          with ThreadPoolExecutor(max_workers=2) as pool:
+           f=pool.submit(sales);g=pool.submit(commercial)
+           nm=a['cam']; fb=[]
+           for answered in ('true','false'):
+            h,r=req('feedbacks-api','/api/v1/feedbacks',{'nmId':nm,'isAnswered':answered,'take':50,'skip':0,'order':'dateDesc'})
+            d=(r or {}).get('data') or {}
+            fb.append({'http':h,'count':d.get('countUnanswered' if answered=='false' else 'countArchive'),'rows':[{n:x.get(n) for n in ('productValuation','text','pros','cons','createdDate')} for x in d.get('feedbacks',[])]})
+           returns=[]
+           for status in ('archive','active'):
+            h,r=req('seller-analytics-api','/api/analytics/v1/item-returns',{'dateFrom':a['from'],'dateTo':a['to'],'status':status,'limit':1000})
+            d=(r or {}).get('report') or (r or {}).get('data') or []
+            if not isinstance(d,list): d=[]
+            returns.append({'status':status,'http':h,'received':len(d),'rows':[{n:x.get(n) for n in ('nmId','returnType','returnStatus','dateReturn','dateOrder')} for x in d if x.get('nmId',x.get('nmID'))==nm]})
+           c.put(k+':camila',{'at':stamp(),'feedback':fb,'returns':returns})
+           f.result();g.result()
+          print('Read only.')
+          PY
