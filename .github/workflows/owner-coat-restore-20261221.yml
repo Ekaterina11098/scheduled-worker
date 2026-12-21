@@ -81,3 +81,5 @@ jobs:
 # Resume with per-request read cooldown handling, no FBO collection.
 
 # Exact MSK publication pool only; independent GZ omitted.
+
+# Bind approved ledger identity for scoped capture.
