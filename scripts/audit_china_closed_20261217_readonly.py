@@ -1,9 +1,11 @@
-"""Strict read-only reconciliation of WB China deliveries closed 17 December 2026 (Moscow)."""
+"""Strict read-only reconciliation of WB three seller cabinets closed 18/19 December 2026 (Moscow)."""
 import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
 DAY=os.environ["AUDIT_DAY"]
+CABINET=os.environ["AUDIT_CABINET"]
+if CABINET not in ("china","ip","ooo"): raise SystemExit("Unexpected cabinet")
 if DAY not in ("2026-12-18","2026-12-19"): raise SystemExit("Unexpected audit day")
 TZ=dt.timezone(dt.timedelta(hours=3))
 class ReadOnly(m.Transport):
@@ -14,13 +16,13 @@ class ReadOnly(m.Transport):
   return super().request(base,path,method,body,params)
 
 t=ReadOnly()
-db=ScopedCache(t,"china")
-config=db.get("fbs_document_chain:china:config:v1")
-if not config:raise m.Stop("China config missing; cannot establish document conventions")
+db=ScopedCache(t,CABINET)
+config=db.get("fbs_document_chain:"+CABINET+":config:v1")
+if not config:raise m.Stop("Cabinet config missing; cannot establish document conventions")
 w=m.Worker(t,db,config)
 supplies=w.supplies()
 selected=[s for s in supplies if s.get("closedAt") and m.stamp(s["closedAt"]).astimezone(TZ).date().isoformat()==DAY]
-print(json.dumps({"phase":"census","cabinet":"china","day":DAY,"total_listed":len(supplies),"closed_day":len(selected),"ids":[s["id"] for s in selected]},ensure_ascii=False),flush=True)
+print(json.dumps({"phase":"census","cabinet":CABINET,"day":DAY,"total_listed":len(supplies),"closed_day":len(selected),"ids":[s["id"] for s in selected]},ensure_ascii=False),flush=True)
 
 # Collect unique WB orders for every selected supply, including orders later cancelled.
 ids_by={}
@@ -65,11 +67,11 @@ for s in selected:
  included=[i for i in ids if not m.excluded_from_picking(statuses[i])]
  expected=collections.Counter(found[i].get("article","").strip().casefold() for i in included)
  if "" in expected:raise m.Stop("Missing WB article in "+sid)
- state=db.get("fbs_document_chain:china:supply:v1:"+sid)
+ state=db.get("fbs_document_chain:"+CABINET+":supply:v1:"+sid)
  docs={}
  issues=[]
  for typ in m.TYPES:
-  ext=config.get("document_prefix","fbs-china")+":"+sid+":"+typ
+  ext=config.get("document_prefix","fbs-"+CABINET)+":"+sid+":"+typ
   rows=w.ms_rows("entity/"+typ,{"filter":"externalCode="+ext})
   if state and (state.get("documents") or {}).get(typ):
    docid=state["documents"][typ].get("id")
@@ -105,6 +107,6 @@ for s in selected:
  result={"supply_id":sid,"supply_name":s.get("name"),"closed_at":s.get("closedAt"),"wb_done":s.get("done"),"warehouse_ids":warehouse_ids,"wb_raw":len(ids),"wb_expected":len(included),"expected_articles":dict(expected),"journal_status":(state or {}).get("status"),"documents":docs,"issues":issues,"status":"verified" if not issues else "requires_review"}
  results.append(result)
  print(json.dumps({"phase":"supply","result":result},ensure_ascii=False),flush=True)
-summary={"date_msk":DAY,"cabinet":"china","checked":len(results),"verified":sum(x["status"]=="verified" for x in results),"requires_review":sum(x["status"]!="verified" for x in results),"total_expected_units":sum(x["wb_expected"] for x in results),"audit_at_utc":m.now(),"all_verified":all(x["status"]=="verified" for x in results)}
+summary={"date_msk":DAY,"cabinet":CABINET,"checked":len(results),"verified":sum(x["status"]=="verified" for x in results),"requires_review":sum(x["status"]!="verified" for x in results),"total_expected_units":sum(x["wb_expected"] for x in results),"audit_at_utc":m.now(),"all_verified":all(x["status"]=="verified" for x in results)}
 print(json.dumps({"phase":"summary","result":summary},ensure_ascii=False),flush=True)
 if not selected:raise SystemExit("No closed WB China supplies found on the date; scope needs confirmation")
