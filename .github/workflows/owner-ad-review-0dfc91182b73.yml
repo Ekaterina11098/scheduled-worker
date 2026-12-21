@@ -1,0 +1,91 @@
+name: Scoped owner-approved bid and product checks
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-review-0dfc91182b73.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-review-0dfc91182b73, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run owner-approved narrow bid and product checks 0dfc91182b73'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import json,os,time,requests
+          from concurrent.futures import ThreadPoolExecutor
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_654_680_once:0dfc91182b73'; a=c.get(k)
+          assert a and 1<=len(a['ids'])<=12 and 1<=len(a['cards'])<=3 and a['bid']<a['old']
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          res={'opened':stamp(),'status':'checking','writes':0}
+          def save(): c.put(k+':result',json.loads(json.dumps(res)))
+          def api(method,host,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,36),allow_redirects=False)
+            try: raw=r.json() if r.ok else None
+            except ValueError: raw=None
+            return r.status_code,raw
+           except requests.RequestException: return 0,None
+          def ad(method,path,params=None,body=None):
+           return api(method,'advert-api',path,params,body)
+          def configs(ids):
+           h,raw=ad('GET','/api/advert/v3/adverts',{'advertIds':','.join(map(str,ids))})
+           return h,[{k:x.get(k) for k in ('advertId','currency','status','settings')}|{'nms':[n for n in x.get('nms',[]) if n.get('nmId') in [a['nm'],*a['cards']]]} for x in (raw or {}).get('adverts',[])]
+          def bid(cfg):
+           for q in cfg:
+            if q['advertId']==a['aid'] and q['currency']=='CNY' and q['status']==9 and q['settings'].get('paymentType')=='cpc' and 'search' in q['settings'].get('placements',[]):
+             return next((b['value'] for n in q['nms'] if n['nmId']==a['nm'] for b in n.get('bids',[]) if b['type']=='search'),None)
+           return None
+          def buy_offer():
+           r={'cards':[],'feedback':[],'at':stamp()}
+           for nm in a['cards']:
+            h,j=api('POST','content-api','/content/v2/get/cards/list',body={'settings':{'cursor':{'limit':10},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+            cc=[{n:x.get(n) for n in ('nmID','vendorCode','imtID','subjectName','title','description','characteristics','dimensions','photos','video','updatedAt')} for x in (j or {}).get('cards',[]) if x.get('nmID')==nm]
+            r['cards'].append({'nm':nm,'http':h,'cards':cc})
+           nm=a['cards'][0]
+           for answered in ('true','false'):
+            h,j=api('GET','feedbacks-api','/api/v1/feedbacks',{'nmId':nm,'isAnswered':answered,'take':25,'skip':0,'order':'dateDesc'})
+            r['feedback'].append({'http':h,'answer':answered,'rows':[{n:x.get(n) for n in ('productValuation','text','pros','cons','createdDate')} for x in ((j or {}).get('data') or {}).get('feedbacks',[])]})
+           c.put(k+':content',r)
+          with ThreadPoolExecutor(max_workers=1) as pool:
+           f=pool.submit(buy_offer)
+           s,j=ad('GET','/api/advert/v4/fullstats',{'advertIds':','.join(map(str,a['ids'])),'beginDate':a['from'],'endDate':a['to']})
+           coverage=s==200 and isinstance((j or {}).get('rows'),list)
+           fields=('date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice')
+           rows=[{n:x.get(n) for n in fields} for x in (j or {}).get('rows',[]) if x.get('nmId') in [a['nm'],*a['cards']]]
+           c.put(k+':stats',{'http':s,'at':stamp(),'rows':rows})
+           target=[x for x in rows if x['advertId']==a['aid'] and x['nmId']==a['nm'] and x['placement']=='search' and x['date']>=a['from']]
+           late=[x for x in target if x['date']>=a['to'][:8]+'20' and (x['orders'] or 0)>(x['canceled'] or 0)]
+           h,cfg=configs(a['ids']); before=bid(cfg);res.update(config_http=h,stats_http=s,bid_before=before,late=late,configs=cfg);save()
+           if before==a['bid']:
+            res.update(status='verified',bid_after=before,verified_at=stamp());save()
+           elif not coverage or not target or before!=a['old']:
+            res.update(status='check unavailable or different baseline');save()
+           elif late:
+            res.update(status='late orders; no change');save()
+           elif c.create(k+':started',{'at':stamp()}):
+            h,_=ad('PATCH','/api/advert/v1/bids',body={'bids':[{'advert_id':a['aid'],'nm_bids':[{'nm_id':a['nm'],'bid_kopecks':a['bid'],'placement':'search'}]}]})
+            res.update(status='submitted',patch_http=h,writes=1,submitted_at=stamp());save()
+            for sec in (30,124):
+             time.sleep(sec)
+             h,rs=configs([a['aid']]);res.update(readback_http=h,bid_after=bid(rs),checked_at=stamp())
+             if res['bid_after']==a['bid']:
+              res.update(status='verified',verified_at=stamp());save();break
+             save()
+            if res['status']!='verified':
+             res['status']='unconfirmed; do not retry';save()
+           f.result()
+          print('Read private receipts.')
+          PY
