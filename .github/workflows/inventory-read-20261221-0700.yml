@@ -17,12 +17,7 @@ jobs:
         with: {python-version: '3.12'}
       - run: pip install --quiet requests==2.32.5
       - env:
-          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
-          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
-          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
-          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
-          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         shell: python
@@ -38,7 +33,7 @@ jobs:
            r=requests.get(db,headers=auth,params={'cache_key':'eq.'+k,'select':'payload'},timeout=30)
            assert r.ok
            return r.json()
-          if get(key+':result'):quit()
+          if get(key+':crosscheck'):quit()
           nums=set(get(key)[0]['payload']['numbers'])
           assert len(nums)==28 and all(re.fullmatch('[0-9]{3}',x) for x in nums)
           out=dict(start=now(),errors={},writes=0,run=env['GITHUB_RUN_ID'])
@@ -57,49 +52,11 @@ jobs:
           def task(label,fn):
            try:out[label]=fn()
            except Exception as ex:out['errors'][label]=str(ex) if type(ex)==ValueError and str(ex).isdigit() else type(ex).__name__
-          def ms(path,flt):
-           rows=[]
-           for i in range(50):
-            time.sleep(.32)
-            q={'limit':1000,'offset':i*1000}
-            if flt:q['filter']=flt
-            j=api('https://api.moysklad.ru/api/remap/1.2/'+path,'Bearer '+env['MOYSKLAD_API_TOKEN'],q)
-            rows+=j['rows']
-            if len(rows)==j['meta']['size']:return rows
-            if not j['rows']:break
-           raise RuntimeError()
-          ids={}
-          def products(kind,arc):
-           rows=ms('entity/'+kind,'archived='+arc)
-           hits=[]
-           for p in rows:
-            parent=(p.get('product') or {}).get('meta',{}).get('href','').split('/')[-1]
-            n=match(p.get('article'),p.get('code'),p.get('name'),*[a.get('value') for a in p.get('attributes',[]) if a.get('name','').lower()=='вендоркод']) or ids.get(parent)
-            if n:
-             ids[p['id']]=n
-             hits.append(dict(n=n,**{k:p.get(k) for k in ('id','article','code','archived','name')}))
-           return dict(total=len(rows),hits=hits)
-          for kind in ['product','variant','bundle']:
-           for arc in ['false','true']:task(kind+arc,lambda:products(kind,arc))
-          def stock(path,flt=None):
-           rows=ms('report/stock/'+path,flt)
-           hits=[]
-           for p in rows:
-            uid=next((u for u in ids if u in str(p.get('meta')) or u==p.get('id')),None)
-            n=ids.get(uid) or match(p.get('code'),p.get('article'),p.get('name'))
-            if n:
-             hit=dict(n=n,id=uid,**{k:p.get(k) for k in ('article','code','stock','reserve','inTransit','quantity')})
-             if 'stockByStore' in p:hit['count']=len(p['stockByStore']);hit['stores']=[{k:s.get(k) for k in ('name','stock','reserve','inTransit')} for s in p['stockByStore'] if any(s.get(k) for k in ['stock','reserve','inTransit'])]
-             hits.append(hit)
-           return dict(total=len(rows),hits=hits)
-          for path in ['all','bystore']:
-           task(path,lambda:stock(path,'stockMode=all'))
-           if path not in out:task(path+'Default',lambda:stock(path))
-          def cards(trash,host):
+          def cards(trash,host,asc):
            cur={'limit':100};seen=set();hits=[]
            for i in range(80):
             time.sleep(.85)
-            j=api('https://content-api.wildberries.'+host+'/content/v2/get/cards/'+('trash' if trash else 'list'),token,body={'settings':{'cursor':cur,'filter':{'withPhoto':-1}}})
+            j=api('https://content-api.wildberries.'+host+'/content/v2/get/cards/'+('trash' if trash else 'list'),token,body={'settings':{'sort':{'ascending':asc},'cursor':cur,'filter':{'withPhoto':-1}}})
             for c in j['cards'] or []:
              nm=c['nmID'];seen.add(nm);allnm.add(nm)
              n=match(c['vendorCode'])
@@ -113,7 +70,7 @@ jobs:
            j=api('https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses',token,body={'limit':250000,'offset':0})
            rows=j['data']['items'] if j else []
            assert len(rows)<250000
-           return dict(total=len(rows),hits=[r for r in rows if r['nmId'] in nmids],unlinked=sum(1 for r in rows if r['nmId'] not in allnm and any(r.get(k) for k in ('quantity','inWayToClient','inWayFromClient'))))
+           return dict(total=len(rows),hits=[r for r in rows if r['nmId'] in nmids],unknown=[r["nmId"] for r in rows if r['nmId'] not in allnm and any(r.get(k) for k in ('quantity','inWayToClient','inWayFromClient'))])
           def fbs():
            base='https://marketplace-api.wildberries.ru/api/v3/'
            wh=api(base+'warehouses',token)
@@ -124,20 +81,17 @@ jobs:
             rows=api(base+'stocks/'+str(int(w['id'])),token,body={'chrtIds':sizes})['stocks'] if sizes else []
             res.append(dict(warehouse=w['id'],rows=rows))
            return res
-          for k in ['1','2','3']:
+          for k in ['3']:
            token=env['WB_TOKEN_'+k];allnm=set()
            for trash in [False,True]:
             label=k+('trash' if trash else 'active')
-            task(label,lambda:cards(trash,'cn'))
-            if label not in out:task(label,lambda:cards(trash,'ru'))
-           hits=[h for t in ['active','trash'] for h in out.get(k+t,{}).get('hits',[])]
+            task(label,lambda:cards(trash,'cn',True))
+            task(label+'Reverse',lambda:cards(trash,'cn',False))
+           hits=[h for t in ['active','trash','activeReverse','trashReverse'] for h in out.get(k+t,{}).get('hits',[])]
            nmids={h['nm'] for h in hits};sizes=sorted({s for h in hits for s in h['sizes']})
            task(k+'fbo',fbo)
            task(k+'fbs',fbs)
-           if k!='3' and k+'fbo' not in out and env.get('WB_FINANCE_TOKEN_'+k):
-            token=env['WB_FINANCE_TOKEN_'+k]
-            task(k+'fboAlt',fbo)
           out['end']=now()
-          r=requests.post(db,headers={**auth,'Prefer':'return=minimal'},json=dict(cache_key=key+':result',payload=out,updated_at=now(),expires_at=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=14)).isoformat()),timeout=40)
+          r=requests.post(db,headers={**auth,'Prefer':'return=minimal'},json=dict(cache_key=key+':crosscheck',payload=out,updated_at=now(),expires_at=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=14)).isoformat()),timeout=40)
           assert r.ok
           print('Private inventory check finished. No business writes.')
