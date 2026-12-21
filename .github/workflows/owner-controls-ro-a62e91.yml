@@ -1,0 +1,58 @@
+name: Scheduled control read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-a62e91.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-a62e91, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled controls a62e91'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import time, requests
+          from collections import defaultdict
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:scoped_rec_audit:a62e91:v1'; a=c.get(k)
+          assert a and 1 <= len(a['ids']) <= 50
+          validate_identity(c,w)
+          ids=','.join(str(q) for q in a['ids'])
+          def get(path,params):
+           try:
+            r=requests.get('https://advert-api.wildberries.ru'+path,headers={'Authorization':w.token},params=params,timeout=(8,90),allow_redirects=False)
+            try: d=r.json() if r.ok else {}
+            except ValueError: d={}
+            return r.status_code,d,r.headers.get('Retry-After')
+           except requests.RequestException: return 0,{},None
+          v={'started_at':stamp(),'wb_writes':0,'requested_count':len(a['ids'])}
+          h,d,rt=get('/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':a['start'],'endDate':a['end']})
+          r=d.get('rows'); v.update(ads_http=h,ads_at=stamp(),ads_retry=rt,ads_rows_type=type(r).__name__)
+          out=defaultdict(list)
+          for item in (r or []):
+           out[str(item['date'])[:10]].append(item)
+          v['days']={}
+          for day,rows in out.items():
+           c.put(k+':day:'+day,{'rows':rows})
+           v['days'][day]={'rows':len(rows),'reporting_campaigns':len(set(i['advertId'] for i in rows))}
+          v['campaigns_with_rows']=sorted(set(i['advertId'] for rows in out.values() for i in rows))
+          v['response_keys']=list(d)
+          c.put(k+':result',v)
+          time.sleep(1.0)
+          h,d,rt=get('/api/advert/v3/adverts',{'advertIds':ids})
+          cats=d.get('adverts') or []
+          c.put(k+':config',{'rows':cats,'at':stamp(),'http':h})
+          v.update(cfg_http=h,cfg_at=stamp(),cfg_retry=rt,cfg_count=len(cats))
+          c.put(k+':result',v)
+          PY
