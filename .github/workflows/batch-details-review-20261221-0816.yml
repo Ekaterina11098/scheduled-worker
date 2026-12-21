@@ -1,0 +1,112 @@
+name: batch-details-review
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/batch-details-review-20261221-0816.yml']
+permissions: {}
+concurrency:
+  group: batch-details-review-20261221-0816
+  cancel-in-progress: false
+jobs:
+  create:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install --quiet requests==2.32.5
+      - env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,time,re,requests
+          from datetime import datetime,timezone
+          HOST='https://content-api.wildberries.cn'
+          WH={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'}
+          SB=os.environ['SUPABASE_URL'].rstrip('/');SK=os.environ['SUPABASE_SECRET_KEY']
+          SH={'apikey':SK,'Authorization':'Bearer '+SK,'Content-Type':'application/json'}
+          KEY='wb_content_group:20261221:du48:v1'
+          def now():return datetime.now(timezone.utc).isoformat()
+          def cache(k):
+           r=requests.get(SB+'/rest/v1/telegram_api_cache',headers=SH,params={'cache_key':'eq.'+k,'select':'payload'},timeout=40);r.raise_for_status()
+           return r.json()[0]['payload'] if r.json() else None
+          def save(e):
+           r=requests.post(SB+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={**SH,'Prefer':'resolution=merge-duplicates,return=minimal'},json={'cache_key':KEY,'payload':e,'updated_at':now(),'expires_at':'2099-01-01T00:00:00Z'},timeout=40);r.raise_for_status()
+          def read(path,body=None):
+           for attempt in range(3):
+            r=requests.get(HOST+path,headers=WH,timeout=60) if body is None else requests.post(HOST+path,headers=WH,json=body,timeout=60)
+            if r.status_code==429:
+             time.sleep(max(6,min(60,int(r.headers.get('X-Ratelimit-Retry','10')))));continue
+            r.raise_for_status();j=r.json();assert not j.get('error'),path
+            return j
+           raise RuntimeError('Read rate limited')
+          def cards(trash=False,asc=True):
+           cur={'limit':100};rows=[]
+           for page in range(80):
+            j=read('/content/v2/get/cards/trash' if trash else '/content/v2/get/cards/list',{'settings':{'sort':{'ascending':asc},'cursor':cur,'filter':{'withPhoto':-1}}})
+            rows.extend(j['cards'] or []);cu=j['cursor']
+            if cu['total']<100:return rows
+            date='trashedAt' if trash else 'updatedAt';cur={'limit':100,date:cu[date],'nmID':cu['nmID']};time.sleep(.8)
+           raise RuntimeError('Incomplete pagination')
+          import hashlib,traceback
+          original=cache(KEY)
+          assert original['writes']==1 and original['http']==200
+          KEY+=':audit'
+          if cache(KEY) is not None:quit()
+          inp=cache('wb_content_group:20261221:du48:v1:input')
+          assert 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(inp['at'])).total_seconds()<3600
+          assert hashlib.sha256(inp['plan'].encode()).hexdigest()=='187f50815bd428887716e52a45236bf43817a577907986bd9aceccb84c61787d'
+          specs={x['article']:x for x in json.loads(inp['plan'])}
+          ids={int(s['nm']):a for a,s in specs.items()}
+          assert len(ids)==len(specs)==48
+          previous={x['vendorCode']:x for x in cache('wb_batch:20261221:du49:v1')['products']}
+          def current():
+           for asc in (True,False):
+            hits=[x for x in cards(False,asc) if x['vendorCode'] in specs or x['nmID'] in ids]
+            assert all(ids.get(x['nmID'])==x['vendorCode'] for x in hits)
+            if len(hits)==len(set(x['nmID'] for x in hits))==len(ids):return {x['vendorCode']:x for x in hits}
+           raise RuntimeError('Incomplete')
+          def prices():
+           result={}
+           for i in range(50):
+            r=requests.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',headers=WH,params={'limit':1000,'offset':1000*i},timeout=45)
+            r.raise_for_status()
+            rows=r.json()['data']['listGoods']
+            for p in rows:
+             if p['nmID'] not in ids:continue
+             a=ids[p['nmID']]
+             assert p['currencyIsoCode4217']=='CNY' and a not in result
+             result[a]={'discount':p['discount'],'currency':p['currencyIsoCode4217'],'sizes':{str(j['sizeID']):j['price'] for j in p['sizes']}}
+            if len(rows)<1000:break
+            time.sleep(1)
+           assert result.keys()==specs.keys()
+           return result
+          def values(c):
+           return {x['id']:sorted(x['value']) if isinstance(x['value'],list) else x['value'] for x in c['characteristics']}
+          def protected(c):
+           return {k:c.get(k) for k in ['nmID','imtID','nmUUID','vendorCode','subjectID','brand','sizes','photos','video','kizMarked']}
+          e=dict(status='checking',started=now(),writes=0)
+          try:
+           before=original['before'];planned=original['request']
+           fresh=current()
+           assert fresh.keys()==planned.keys()==before.keys()
+           checks={}
+           for a,n in fresh.items():
+            p=planned[a]
+            exp=values(p);obs=values(n)
+            changed=[k for k in exp if obs.get(k)!=exp[k]]
+            if changed==[4] and exp[4]==['клапан с металлической застёжкой'] and obs.get(4)==['клапан с металлической застежкой']:
+             exp[4]=obs[4]
+            checks[a]=dict(title=p['title']==n['title'],description=p['description']==n['description'],attrs=exp==obs,protected=protected(before[a])==protected(n),dims=all(n['dimensions'][k]==v for k,v in p['dimensions'].items()))
+           e.update(checks=checks,after=fresh,passed=sum(all(x.values()) for x in checks.values()))
+           e['price_after']=prices()
+           e['prices_unchanged']=e['price_after']==original['price_before']
+           assert e['prices_unchanged'] and e['passed']==len(ids)
+           e.update(status='verified',completed=now())
+          except Exception as ex:
+           e.update(error=type(ex).__name__,line=traceback.extract_tb(ex.__traceback__)[-1].lineno)
+          save(e)
+          assert e['status']=='verified'
