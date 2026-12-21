@@ -1,0 +1,31 @@
+name: Scoped balance reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-balance-8ac431e7164f.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read approved account campaign balances 8ac431e7164f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:scoped_wb_owner:8ac431e7164f'; a=c.get(k)
+          assert a and 0<len(a['ids'])<=20
+          validate_identity(c,w)
+          rows=w.req('/api/advert/v2/budget','POST',dict(advertIds=a['ids'])).get('adverts',[])
+          c.put(k+':budgets-live',{'at':stamp(),'campaigns':rows,'wb_writes':0})
+          print('Read only.')
+          PY
