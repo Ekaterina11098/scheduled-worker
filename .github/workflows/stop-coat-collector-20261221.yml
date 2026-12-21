@@ -1,0 +1,16 @@
+name: Stop superseded coat read collector
+on:
+  push:
+    paths: ['.github/workflows/stop-coat-collector-20261221.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/Ekaterina11098/scheduled-worker/actions/runs/50815812256 --jq '{name,status}'
+          gh api -X POST repos/Ekaterina11098/scheduled-worker/actions/runs/50815812256/cancel
