@@ -1,0 +1,64 @@
+name: Scheduled control read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-32f9e1.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-32f9e1, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled controls 32f9e1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import time,os,requests
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:owner_pause48_read:2026-12-21:1000';a=c.get(k)
+          assert a and len(a['nm'])==10
+          validate_identity(c,w)
+          s=set(a['nm'])
+          def get(host,path,params):
+           time.sleep(.65)
+           try:
+            r=requests.get('https://'+host+'.wildberries.ru'+path,headers={'Authorization':w.token},params=params,timeout=(8,44),allow_redirects=False)
+            try: d=r.json() if r.ok else {}
+            except ValueError: d={}
+            return r.status_code,d,r.headers.get('Retry-After')
+           except requests.RequestException: return 0,{},None
+          e={'at':stamp(),'orders':[],'wb_writes':0}
+          start=int(datetime.fromisoformat('2026-12-17T09:30:00+03:00').timestamp())
+          end=int(datetime.now(timezone.utc).timestamp())
+          e['orders_to']=end
+          cursor=0
+          for _ in range(10):
+           h,d,rt=get('marketplace-api','/api/v3/orders',{'limit':1000,'next':cursor,'dateFrom':start,'dateTo':end})
+           if h!=200 or not isinstance(d.get('orders'),list):
+            e.update(fbs_http=h,fbs_retry=rt,fbs_complete=False);break
+           rows=d['orders']
+           e['orders'] += [{f:i.get(f) for f in ('id','nmId','createdAt','convertedPrice','convertedCurrencyCode','isZeroOrder')} for i in rows if i.get('nmId') in s]
+           new=d.get('next')
+           if not rows or not new:
+            e.update(fbs_http=200,fbs_complete=True);break
+           if new==cursor:
+            e.update(fbs_http=200,fbs_complete=False);break
+           cursor=new
+          c.put(k+':result',e)
+          ids=','.join(str(q) for q in a['ids'])
+          h,d,rt=get('advert-api','/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':'2026-12-17','endDate':'2026-12-21'})
+          e.update(ads_http=h,ads_at=stamp(),ads_retry=rt,ads=[i for i in (d.get('rows') or []) if i.get('nmId') in s])
+          c.put(k+':result',e)
+          h,d,rt=get('advert-api','/api/advert/v3/adverts',{'advertIds':ids})
+          e.update(cfg_http=h,cfg_at=stamp(),config=[{'id':i['advertId'],'status':i['status'],'p':i.get('settings',{}).get('placements',[]),'rows':[n for n in i.get('nms',[]) if n.get('nmId') in s]} for i in (d.get('adverts') or [])]);c.put(k+':result',e)
+          PY
