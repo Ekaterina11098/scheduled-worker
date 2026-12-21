@@ -1,0 +1,72 @@
+name: Scoped owner-approved Arina recommendation pause
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-142-pause-dec21-0824.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply one approved Arina recommendation pause after fresh checks'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_142_pause:2026-12-21:0824'; aid=41055480; sid=41298169; nm=1473245493
+          validate_identity(c,WB()); hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          r={'at':stamp(),'status':'checking','writes':0}
+          def save(): c.put(k,r)
+          def req(method,path,params=None,body=None):
+           try:
+            q=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,42),allow_redirects=False)
+            try: raw=q.json() if q.ok else None
+            except ValueError: raw=None
+            return q.status_code,raw,q.headers.get('Retry-After')
+           except requests.RequestException: return 0,None,None
+          def cfg():
+           code,body,rt=req('GET','/api/advert/v3/adverts',{'advertIds':str(aid)+','+str(sid)})
+           return code,{z['advertId']:z for z in (body or {}).get('adverts',[]) if z.get('advertId') in [aid,sid]},rt
+          def rows(q): return {i['nmId']:i.get('bids',[]) for i in q.get('nms',[])}
+          hs,body,rs=req('GET','/api/advert/v4/fullstats',{'advertIds':str(aid)+','+str(sid),'beginDate':'2026-12-19','endDate':'2026-12-21'})
+          hc,cfg0,rc=cfg(); r.update(stats_http=hs,config_http=hc,stats_retry=rs,config_retry=rc)
+          data=(body or {}).get('rows'); save()
+          def stop(s):
+           r.update(status=s); save(); raise SystemExit
+          if hs!=200 or hc!=200 or not isinstance(data,list) or set(cfg0)!={aid,sid}: stop('fresh data unavailable')
+          s=cfg0[aid].get('settings',{}); ss=cfg0[sid].get('settings',{})
+          if any(cfg0[i].get('currency')!='CNY' or cfg0[i].get('status')!=9 for i in cfg0) or s.get('paymentType')!='cpc' or s.get('placements')!=['recommendations'] or ss.get('placements')!=['search']: stop('campaign settings differ')
+          before=rows(cfg0[aid]); preserved=rows(cfg0[sid]).get(nm)
+          if nm not in before: stop('already absent')
+          if len(before)<2 or not preserved or {'type':'recommendations','value':28} not in before[nm]: stop('campaign membership or bid differs')
+          lines=[i for i in data if i.get('advertId')==aid and i.get('nmId')==nm and i.get('placement')=='recommendation']
+          signal=[]
+          for date in ['2026-12-19','2026-12-20','2026-12-21']:
+           ds=[i for i in lines if str(i.get('date',''))[:10]==date]
+           signal.append({'date':date,'rows':len(ds),'clicks':sum(i.get('clicks',0) or 0 for i in ds),'spend':round(sum(i.get('sum',0) or 0 for i in ds),2),'direct':sum(max(0,(i.get('orders',0) or 0)-(i.get('canceled',0) or 0)) for i in ds if i.get('conversionType')=='direct'),'other':sum(max(0,(i.get('orders',0) or 0)-(i.get('canceled',0) or 0)) for i in ds if i.get('conversionType')!='direct')})
+          r.update(signal=signal,before_count=len(before),preserved_search=preserved);save()
+          if signal[0]['rows']<1 or signal[1]['rows']<1 or signal[1]['spend']<38.80: stop('insufficient comparable rows')
+          if signal[0]['direct']>1 or any(x['other'] for x in signal) or any(x['direct'] for x in signal[1:]): stop('new attribution; no pause')
+          if not c.create(k+':once',{'at':stamp()}): raise SystemExit
+          r.update(status='submitting',submitted_at=stamp()); save()
+          hw,_,rw=req('PATCH','/adv/v0/auction/nms',body={'nms':[{'advert_id':aid,'nms':{'add':[],'delete':[nm]}}]})
+          r.update(status='submitted',writes=1,patch_http=hw,patch_retry=rw); save()
+          for delay in (18,44):
+           time.sleep(delay); check,new,rr=cfg()
+           after=rows(new.get(aid,{}))
+           r.update(readback_http=check,after_count=len(after),checked_at=stamp())
+           if check==200 and set(after)==set(before)-{nm} and new[aid].get('status')==9 and rows(new.get(sid,{})).get(nm)==preserved:
+            r.update(status='verified',verified_at=stamp()); save(); raise SystemExit
+           save()
+          stop('readback not confirmed')
+          PY
