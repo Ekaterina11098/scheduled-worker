@@ -1,0 +1,55 @@
+name: Order price audit, read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-20e71b.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-20e71b, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled controls 20e71b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import time,os,requests
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:seller_audit_stage:20e71b:v1'
+          validate_identity(c,w)
+          def get(host,path,params):
+           time.sleep(.65)
+           try:
+            r=requests.get('https://'+host+'.wildberries.ru'+path,headers={'Authorization':w.token},params=params,timeout=(8,44),allow_redirects=False)
+            try: d=r.json() if r.ok else {}
+            except ValueError: d={}
+            return r.status_code,d,r.headers.get('Retry-After')
+           except requests.RequestException: return 0,{},None
+          from datetime import timedelta
+          now=datetime.now(timezone.utc); local=now.astimezone(timezone(timedelta(hours=3)))
+          end=local.replace(minute=0,second=0,microsecond=0); start=end.replace(hour=0)-timedelta(days=6)
+          e={'at':stamp(),'wb_writes':0,'from':start.isoformat(),'to':end.isoformat(),'parts':0,'count':0,'status':'partial'}
+          cursor=0
+          for part in range(10):
+           h,d,rt=get('marketplace-api','/api/v3/orders',{'limit':1000,'next':cursor,'dateFrom':int(start.timestamp()),'dateTo':int(end.timestamp())})
+           if h!=200 or not isinstance(d.get('orders'),list):
+            e.update(http=h,retry_after=rt);break
+           rows=d['orders']; new=d.get('next')
+           clean=[{f:i.get(f) for f in ('id','nmId','article','createdAt','price','currencyCode','convertedPrice','convertedCurrencyCode','isZeroOrder','warehouseId')} for i in rows]
+           c.put(k+':p'+str(part),{'rows':clean});e.update(parts=part+1,count=e['count']+len(rows),http=200)
+           if not rows or not new:
+            e.update(status='complete');break
+           if new==cursor:break
+           cursor=new
+          e.update(completed_at=stamp());c.put(k+':manifest',e)
+          PY
