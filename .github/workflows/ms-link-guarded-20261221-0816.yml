@@ -1,0 +1,178 @@
+name: ms-link-guarded
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-link-guarded-20261221-0816.yml']
+permissions: {}
+concurrency:
+  group: ms-link-guarded-20261221-0816
+  cancel-in-progress: false
+jobs:
+  create:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install --quiet requests==2.32.5
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,requests,time,datetime,hashlib,json,uuid
+          env=os.environ
+          now=lambda:datetime.datetime.now(datetime.timezone.utc)
+          stamp=lambda:now().isoformat()
+          key='ms_barcode_link:20261221:du49:v1'
+          db=env['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+          sk=env['SUPABASE_SECRET_KEY']
+          auth={'apikey':sk,'Authorization':'Bearer '+sk}
+          base='https://api.moysklad.ru/api/remap/1.2/entity/'
+          ms={'Authorization':'Bearer '+env['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip','Content-Type':'application/json'}
+          def getdb(k):
+           r=requests.get(db,headers=auth,params={'cache_key':'eq.'+key+k,'select':'payload,updated_at'},timeout=25)
+           assert r.status_code==200
+           return r.json()
+          def save(k,v):
+           r=requests.post(db,headers={**auth,'Prefer':'return=minimal'},json={'cache_key':key+k,'payload':v,'updated_at':stamp(),'expires_at':(now()+datetime.timedelta(days=365)).isoformat()},timeout=40)
+           assert r.status_code==201
+          if getdb(':before') or getdb(':result'):quit()
+          a=getdb('')[0]
+          assert 0 <= (now()-datetime.datetime.fromisoformat(a['updated_at'])).total_seconds()<3600
+          raw=a['payload']['plan']
+          assert hashlib.sha256(raw.encode()).hexdigest()=='06a1148834aa60e2fbe9a9e42803e4e3223fecb31354a370056604023546fbf8'
+          plan=json.loads(raw)
+          def read(path,params=None):
+           for i in range(3):
+            time.sleep(.23)
+            r=requests.get(base+path,headers=ms,params=params,timeout=45,allow_redirects=False)
+            if r.status_code==200:return r.json()
+            if r.status_code!=429 and r.status_code<500:break
+            time.sleep(3)
+           raise RuntimeError(str(r.status_code))
+          def product(uid):return read('product/'+uid)
+          HOST='https://content-api.wildberries.cn'
+          WH={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'}
+          def wbread(path,body=None):
+           for attempt in range(3):
+            r=requests.get(HOST+path,headers=WH,timeout=60) if body is None else requests.post(HOST+path,headers=WH,json=body,timeout=60)
+            if r.status_code==429:
+             time.sleep(max(6,min(60,int(r.headers.get('X-Ratelimit-Retry','10')))));continue
+            r.raise_for_status();j=r.json();assert not j.get('error'),path
+            return j
+           raise RuntimeError('Read rate limited')
+          def cards(trash=False,asc=True):
+           cur={'limit':100};rows=[]
+           for page in range(80):
+            j=wbread('/content/v2/get/cards/trash' if trash else '/content/v2/get/cards/list',{'settings':{'sort':{'ascending':asc},'cursor':cur,'filter':{'withPhoto':-1}}})
+            rows.extend(j['cards'] or []);cu=j['cursor']
+            if cu['total']<100:return rows
+            date='trashedAt' if trash else 'updatedAt';cur={'limit':100,date:cu[date],'nmID':cu['nmID']};time.sleep(.8)
+           raise RuntimeError('Incomplete pagination')
+          import traceback
+          assert len(plan)==49 and all(len({x[k] for x in plan})==49 for k in ['article','id','nm','chrt','barcode','ean','code'])
+          owners={x['barcode']:x['id'] for x in plan}
+          def barcode_list(p):return p.get('barcodes',[])
+          def norm(b):return sorted(json.dumps(x,sort_keys=True) for x in b)
+          def core(p):
+           x={k:v for k,v in p.items() if k not in ('updated','barcodes')}
+           for k in ['attributes','salePrices']:
+            if k in x:x[k]=norm(x[k])
+           return x
+          def inventory():
+           for kind in ['product','variant','bundle']:
+            for arc in ['false','true']:
+             offset=0
+             for i in range(40):
+              j=read(kind,dict(limit=1000,offset=offset,filter='archived='+arc))
+              yield from j['rows']
+              offset+=len(j['rows'])
+              if offset==j['meta']['size']:break
+              assert j['rows']
+             else:raise RuntimeError('pages')
+          def checkms(p,x):
+           assert p['id']==x['id'] and p['article']==x['article'] and p['code']==x['code'] and not p.get('archived')
+           assert {'ean13':x['ean']} in barcode_list(p)
+          def verify(p,x):
+           checkms(p,x)
+           b=before[x['id']]
+           assert core(p)==core(b)
+           assert norm(barcode_list(p))==norm(expected[x['id']])
+          def persist():
+           r=requests.patch(db,params={'cache_key':'eq.'+key+':progress'},headers={**auth,'Prefer':'return=minimal'},json=dict(payload=e,updated_at=stamp()),timeout=35)
+           assert r.status_code==204
+          e=dict(run=env['GITHUB_RUN_ID'],phase='WB',start=stamp(),verified=[],writes=0,wb_writes=0)
+          before={};expected={}
+          save(':progress',e)
+          try:
+           live=cards()
+           if not all(any(p['vendorCode']==x['article'] for p in live) for x in plan):
+            live=list({p['nmID']:p for p in live+cards(False,False)}.values())
+           for x in plan:
+            a=[c for c in live if c['vendorCode']==x['article']]
+            assert len(a)==1
+            c=a[0]
+            assert str(c['nmID'])==x['nm'] and str(c['imtID'])==x['imt'] and len(c['sizes'])==1
+            z=c['sizes'][0]
+            assert str(z['chrtID'])==x['chrt'] and list(map(str,z['skus']))==[x['barcode']]
+           e.update(phase='MS',wb_matches=len(plan));persist()
+           inv=list(inventory())
+           for p in inv:
+            for obj in barcode_list(p):
+             for typ,val in obj.items():
+              if str(val) in owners:assert typ=='code128' and owners[str(val)]==p['id']
+           for x in plan:
+            uid=x['id'];assert str(uuid.UUID(uid))==uid
+            candidates=[p for p in inv if (p.get('article') or '').strip().casefold()==x['article'].casefold() or p.get('code')==x['code']]
+            assert len(candidates)==1 and candidates[0]['id']==uid
+            checkms(candidates[0],x)
+           e.update(phase='snapshot',checked=len(inv));persist()
+           for x in plan:
+            uid=x['id'];p=product(uid);checkms(p,x)
+            before[uid]=p
+            if len(before)%12==0:e.update(snapshots=len(before));persist()
+            added={'code128':x['barcode']}
+            old=barcode_list(p)
+            assert old.count(added)<=1
+            expected[uid]=old if added in old else old+[added]
+           save(':before',before)
+           assert getdb(':before')[0]['payload']==before
+           e.update(phase='linking');persist()
+           for x in plan:
+            uid=x['id'];e['pending']=x['article']
+            p=product(uid);checkms(p,x)
+            assert core(p)==core(before[uid]) and norm(barcode_list(p))==norm(barcode_list(before[uid]))
+            changed=norm(barcode_list(p))!=norm(expected[uid])
+            if changed:
+             e['writes']+=1
+             try:
+              r=requests.put(base+'product/'+uid,headers=ms,json={'barcodes':expected[uid]},timeout=50,allow_redirects=False)
+              e['http']=r.status_code
+             except requests.RequestException:e['http']='uncertain'
+            after=product(uid)
+            verify(after,x)
+            e['verified'].append(dict(id=uid,article=x['article'],barcodes=barcode_list(after),changed=changed,other_fields_unchanged=True))
+            e['pending']=None
+            if len(e['verified'])%4==0:persist()
+           e.update(phase='final_check');persist()
+           final=list(inventory())
+           for x in plan:
+            hits=[p for p in final if any(x['barcode'] in b.values() for b in barcode_list(p))]
+            assert len(hits)==1
+            assert [p['id'] for p in final if any(x['ean'] in b.values() for b in barcode_list(p))]==[x['id']]
+            checkms(hits[0],x)
+            assert norm(barcode_list(hits[0]))==norm(expected[x['id']])
+           e.update(phase='verified',unique_links=len(plan))
+          except Exception as ex:
+           e.update(error=type(ex).__name__,line=traceback.extract_tb(ex.__traceback__)[-1].lineno)
+           if type(ex)==RuntimeError:e['reason']=str(ex)
+          e['end']=stamp()
+          save(':result',e)
+          assert e['phase']=='verified'
+          print('Verified links and preserved fields.')
+          
+          
