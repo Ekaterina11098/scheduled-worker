@@ -1,0 +1,80 @@
+name: Scoped owner-approved campaign funding
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-budget-once-6f7a20b94ed3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-budget-6f7a20b94ed3, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute one owner-approved campaign budget package 6f7a20b94ed3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, time, requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_budget_once:6f7a20b94ed3'; a=c.get(k)
+          assert a and 1<=len(a['items'])<=8 and a['source']==1
+          assert sum(x[1] for x in a['items'])==a['total'] and all(100<=x[1]<=2500 for x in a['items'])
+          ids=[x[0] for x in a['items']]
+          assert len(set(ids))==len(ids)
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          res={'opened':stamp(),'status':'checking','writes':0,'items':[]}
+          def save(): c.put(k+':result',res)
+          def req(method,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,28),allow_redirects=False)
+            try: j=r.json()
+            except ValueError: j=None
+            return r.status_code,j
+           except requests.RequestException: return 0,None
+          def balances():
+           h,j=req('POST','/api/advert/v2/budget',body={'advertIds':ids})
+           return h,{x['advertId']:x for x in (j or {}).get('adverts',[])}
+          h,w=req('GET','/adv/v1/balance')
+          b,bs=balances()
+          h2,cfg=req('GET','/api/advert/v3/adverts',params={'advertIds':','.join(map(str,ids))})
+          ad={x['advertId']:x for x in (cfg or {}).get('adverts',[])}
+          res.update(wallet_before=w,campaign_before=bs,checks=[h,b,h2]);save()
+          if h!=200 or b!=200 or h2!=200 or (w or {}).get('currency')!=a['currency'] or (w or {}).get('net',-1)!=a['wallet_before']:
+           res['status']='funding preflight requires review';save();raise SystemExit
+          for i,(aid,amt,last) in enumerate(a['items']):
+           car=ad.get(aid,{})
+           cur=bs.get(aid,{})
+           usable=(car.get('status')==9 or (i==0 and car.get('status')==11 and cur.get('total',10)<=last))
+           if not usable or car.get('currency')!=a['currency'] or car.get('settings',{}).get('paymentType')!='cpc' or cur.get('currency')!=a['currency'] or not 0<=cur.get('total',-1)<=last:
+            res.update(status='campaign preflight requires review', blocked=aid);save();raise SystemExit
+          if not c.create(k+':started',{'at':stamp()}):
+           raise SystemExit
+          for aid,amt,last in a['items']:
+           it={'id':aid,'amount':amt,'at':stamp(),'status':'sending'}
+           res['items'].append(it);res['status']='in_progress';save()
+           code,j=req('POST','/adv/v1/budget/deposit',params={'id':aid},body={'sum':amt,'type':a['source'],'return':True})
+           it.update(http=code,receipt=j,status='accepted' if code==200 else 'requires reconciliation')
+           res['writes']+=1;save()
+           if code!=200: break
+           time.sleep(1.15)
+          time.sleep(3)
+          _,fw=req('GET','/adv/v1/balance')
+          _,fb=balances()
+          _,cc=req('GET','/api/advert/v3/adverts',params={'advertIds':','.join(map(str,ids))})
+          statuses={x['advertId']:x.get('status') for x in (cc or {}).get('adverts',[])}
+          posted=sum(i['amount'] for i in res['items'] if i['http']==200)
+          funded=[i['id'] for i in res['items'] if i['http']==200]
+          delta=w.get('net',0)-(fw or {}).get('net',-1)
+          readback=all(fb.get(j,{}).get('total',0)>=next(i['amount'] for i in res['items'] if i['id']==j)-25 for j in funded)
+          res.update(status='verified' if posted==a['total'] and delta==posted and readback else 'requires reconciliation',wallet_after=fw,campaign_after=fb,ad_status_after=statuses,posted=posted,delta=delta,checked_at=stamp());save()
+          print('Funding run ended; verify private receipts.')
+          PY
