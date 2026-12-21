@@ -1,0 +1,87 @@
+name: Scoped owner-approved advertising check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-8ac431e7164f.yml']
+permissions: {contents: read}
+concurrency: {group: scoped-wb-8ac431e7164f, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run owner-approved narrow advertising check 8ac431e7164f'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, time, requests
+          from concurrent.futures import ThreadPoolExecutor
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_wb_owner:8ac431e7164f'; a=c.get(k)
+          assert a and len(a['ids'])<=20 and a['bid']==a['old']+1
+          validate_identity(c,WB())
+          headers={'Authorization':os.environ['WB_TOKEN_3']}
+          def api(path,params=None,method='get',body=None):
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=headers,params=params,json=body,timeout=(8,28),allow_redirects=False)
+            try: raw=r.json() if r.ok else None
+            except ValueError: raw=None
+            return r.status_code,raw
+           except requests.RequestException: return 0,None
+          result={'at':stamp(),'writes':0}
+          def commit(): c.put(k+':result',result)
+          def settings(ids):
+           s,r=api('/api/advert/v3/adverts',{'advertIds':','.join(map(str,ids))})
+           return s,[{'id':q['advertId'],'currency':q.get('currency'),'status':q.get('status'),'settings':q.get('settings',{}),'matches':[n for n in q.get('nms',[]) if n.get('nmId') in a['skus']]} for q in (r or {}).get('adverts',[])]
+          def bid_value(rows):
+           for q in rows:
+            if q['id']!=a['aid'] or q['currency']!='CNY' or q['status']!=9 or q['settings'].get('paymentType')!='cpc': continue
+            if 'recommendations' not in q['settings'].get('placements',[]): continue
+            for n in q['matches']:
+             if n['nmId']==a['nm']:
+              for b in n.get('bids',[]):
+               if b.get('type')=='recommendations': return b.get('value')
+           return None
+          s,rows=settings(a['ids']); result.update(config_http=s,campaigns=rows,bid_before=bid_value(rows)); commit()
+          if result['bid_before']==a['old']:
+           if c.get(k+':sent'):
+            result['decision']='already attempted'
+           else:
+            c.put(k+':sent',{'at':stamp()})
+            code,_=api('/api/advert/v1/bids',method='patch',body={'bids':[{'advert_id':a['aid'],'nm_bids':[{'nm_id':a['nm'],'bid_kopecks':a['bid'],'placement':'recommendations'}]}]})
+            result.update(writes=1,patch_http=code,sent_at=stamp()); commit()
+          elif result['bid_before']==a['bid']:
+           result.update(decision='already confirmed',bid_after=a['bid'],confirmed_at=stamp()); commit()
+          else:
+           result['decision']='current target or baseline not verified'; commit()
+          def collect():
+           s,ads=api('/api/advert/v4/fullstats',{'advertIds':','.join(map(str,a['ids'])),'beginDate':a['days'][0],'endDate':a['days'][1]})
+           fields=['date','advertId','nmId','conversionType','placement','orders','canceled','views','clicks','atbs','sum','sumPrice']
+           c.put(k+':stats',{'http':s,'at':stamp(),'rows':[{n:x.get(n) for n in fields} for x in (ads or {}).get('rows',[]) if x.get('nmId') in a['skus']]})
+          def money():
+           b=[]
+           for j in a['ids']:
+            s,r=api('/adv/v1/budget',{'id':j}); b.append({'id':j,'http':s,'at':stamp(),'v':r})
+            time.sleep(.28)
+           s,w=api('/adv/v1/balance')
+           c.put(k+':budgets',{'at':stamp(),'campaigns':b,'wallet_http':s,'wallet':w})
+          with ThreadPoolExecutor(max_workers=2) as pool:
+           f=pool.submit(collect); m=pool.submit(money)
+           if result['writes']:
+            for sec in (30,126):
+             time.sleep(sec)
+             h,rs=settings([a['aid']]); result.update(readback_http=h,bid_after=bid_value(rs),checked_at=stamp())
+             if result['bid_after']==a['bid']: result['confirmed_at']=stamp()
+             commit()
+             if result.get('confirmed_at'): break
+           f.result(); m.result()
+          print('Scoped verification finished; no commercial data in logs.')
+          PY
