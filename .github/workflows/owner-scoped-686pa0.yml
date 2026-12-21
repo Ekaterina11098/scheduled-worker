@@ -1,0 +1,99 @@
+name: Approved isolated placement controls
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-686pa0.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify and apply isolated placement operations 686pa0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from datetime import date,timedelta,datetime,timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();w=WB();k='china_agent:scoped_placement_control:686pa0:v1';a=c.get(k)
+          assert a and a.get('approval') and len(a['items'])==1 and datetime.now(timezone.utc)<datetime.fromisoformat(a['until'])
+          v=a['items']; ids={z[f] for z in v for f in ('aid','sid')}; assert len(ids)==2
+          validate_identity(c,w)
+          hdr={'Authorization':w.token}; qids=','.join(str(q) for q in sorted(ids))
+          r={'at':stamp(),'status':'checking','writes':0,'items':[]}
+          def save(): c.put(k+':individual:result',r)
+          def req(method,path,params=None,body=None):
+           try:
+            q=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,42),allow_redirects=False)
+            try: raw=q.json()
+            except ValueError: raw=None
+            return q.status_code,raw,q.headers.get('Retry-After')
+           except requests.RequestException: return 0,None,None
+          def cfg():
+           code,body,rt=req('GET','/api/advert/v3/adverts',{'advertIds':qids})
+           return code,{z['advertId']:z for z in (body or {}).get('adverts',[]) if z.get('advertId') in ids},rt
+          def rows(q):return {i['nmId']:i.get('bids',[]) for i in q.get('nms',[])}
+          def valid(q,zone):
+           s=q.get('settings',{})
+           return q.get('currency')=='CNY' and q.get('status')==9 and s.get('paymentType')=='cpc' and s.get('placements')==[zone]
+          fresh=c.get(a['source']+':result') or {}; hs=fresh.get('http');body={'rows':fresh.get('rows')};rs=fresh.get('retry');assert fresh.get('at') and 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(fresh['at'])).total_seconds()<420
+          hc,cfg0,rc=cfg();data=(body or {}).get('rows')
+          r.update(stats_http=hs,config_http=hc,stats_retry=rs,config_retry=rc);save()
+          if hs!=200 or hc!=200 or not isinstance(data,list) or set(cfg0)!=ids:
+           r.update(status='fresh data unavailable');save();raise SystemExit
+          pending=[]
+          for b in v:
+           aid,sid,nm,z,keep=[b[f] for f in ('aid','sid','nm','zone','keep_zone')]
+           e={'nm':nm,'aid':aid,'sid':sid,'zone':z,'status':'checking'};r['items'].append(e)
+           u=cfg0[aid];o=cfg0[sid];before=rows(u);preserve=rows(o).get(nm)
+           if not b.get('zone_cleared') or not valid(u,z) or not valid(o,keep) or not preserve or {'type':keep,'value':b['keep_bid']} not in preserve:
+            e.update(status='protection or preserved zone differs');continue
+           if nm not in before:
+            e.update(status='verified_already_absent',verified_at=stamp());continue
+           if len(before)<2 or {'type':z,'value':b['bid']} not in before[nm]:
+            e.update(status='unexpected baseline');continue
+           zon='recommendation' if z=='recommendations' else 'search'
+           lines=[i for i in data if i.get('advertId')==aid and i.get('nmId')==nm and i.get('placement')==zon]
+           ev=[]
+           for ii in range(3):
+            day=(date.fromisoformat(a['start'])+timedelta(days=ii)).isoformat()
+            ll=[j for j in lines if j.get('date','')[:10]==day]
+            def orders(d):return sum(max(0,(j.get('orders') or 0)-(j.get('canceled') or 0)) for j in ll if (j.get('conversionType')=='direct')==d)
+            ev.append({'day':day,'lines':len(ll),'spend':round(sum(j.get('sum',0) or 0 for j in ll),2),'direct':orders(True),'other':orders(False)})
+           e.update(signal=ev,before_count=len(before),preserved=preserve)
+           if not all(x['lines'] for x in ev[:2]) or any(x['direct']>mx or x['other'] for x,mx in zip(ev,b['max_direct'])):
+            e.update(status='fresh attribution or insufficient data');continue
+           e.update(status='eligible');pending.append((aid,sid,nm,before,preserve,e))
+          save()
+          if not pending or not c.create(k+':individual:once',{'at':stamp()}):
+           r.update(status='no new submission');save();raise SystemExit
+          r.update(status='submitting',submitted_at=stamp());save()
+          for aid,sid,nm,before,preserve,e in pending:
+           e.update(submitted_at=stamp());save()
+           h,j,rt=req('PATCH','/adv/v0/auction/nms',body={'nms':[{'advert_id':aid,'nms':{'add':[],'delete':[nm]}}]})
+           e.update(patch_http=h,patch_retry=rt)
+           if h>=400 and isinstance(j,dict):e['error']={k:str(j[k])[:400] for k in ('title','detail','error','errorText') if k in j}
+           r['writes']+=1;save();time.sleep(1.3)
+          r.update(status='submitted');save()
+          for delay in (18,44):
+           time.sleep(delay);h,now,rt=cfg()
+           for aid,sid,nm,before,preserve,e in pending:
+            if e['status']=='verified':continue
+            u=now.get(aid,{});after=rows(u)
+            e.update(readback_http=h,after_count=len(after),checked_at=stamp())
+            if h==200 and set(after)==set(before)-{nm} and u.get('status')==9 and rows(now.get(sid,{})).get(nm)==preserve:
+             e.update(status='verified',verified_at=stamp())
+           save()
+           if all(e['status']=='verified' for *_,e in pending):
+            r.update(status='verified',verified_at=stamp());save();raise SystemExit
+          r.update(status='readback unconfirmed; do not retry');save()
+          PY
