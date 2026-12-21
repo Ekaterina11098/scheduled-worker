@@ -1,0 +1,56 @@
+name: Match order prices
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-76f4.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-76f4, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Match order prices 76f4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from datetime import datetime
+          from collections import defaultdict, Counter
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_price_audit:76f4:v1'
+          validate_identity(c,w)
+          f=c.get('china_agent:scoped_price_audit:76f3:v1:result'); assert f and f.get('http')==200 and f.get('currency')=='CNY'
+          m=c.get('china_agent:seller_audit_stage:20e71b:v1:manifest'); assert m and m.get('http')==200
+          exact=defaultdict(list)
+          for x in f['rows']:
+           if x.get('srid') and x.get('isMp') is True: exact[(x['srid'],x.get('nmId'))].append(x)
+          d0=datetime.fromisoformat(m['from']); d1=datetime.fromisoformat(m['to'])
+          cursor=0; seen=set(); matches=[]; e={'started_at':stamp(),'pages':[],'wb_writes':0}
+          for n in range(8):
+           r=requests.get('https://marketplace-api.wildberries.ru/api/v3/orders',headers={'Authorization':w.token},params={'dateFrom':int(d0.timestamp()),'dateTo':int(d1.timestamp()),'limit':1000,'next':cursor},timeout=(8,30),allow_redirects=False)
+           j=r.json() if r.ok else {}; rows=j.get('orders') or []
+           e['pages'].append({'http':r.status_code,'n':len(rows),'at':stamp()})
+           if not r.ok or not rows: break
+           for x in rows:
+            if x.get('id') in seen or x.get('isZeroOrder'): continue
+            seen.add(x['id'])
+            hit=exact.get((x.get('rid'),x.get('nmId'))) or []
+            net={(y.get('sellerPrice'),y.get('status')) for y in hit}
+            p,s=next(iter(net)) if len(net)==1 else (None,None)
+            matches.append({'id':x['id'],'nmId':x.get('nmId'),'createdAt':x.get('createdAt'),'sellerPrice':p,'orderStatus':s,'match':len(hit),'currency':'CNY' if p is not None else None})
+           nc=j.get('next')
+           if not nc or nc==cursor: break
+           cursor=nc
+          for i in range(0,len(matches),800):c.put(k+':p'+str(i//800),{'rows':matches[i:i+800]})
+          e.update(observed_at=stamp(),parts=[k+':p'+str(i//800) for i in range(0,len(matches),800)],source=f.get('observed_at'),total=len(matches),unique_price=sum(x['sellerPrice'] is not None for x in matches),matched=dict(Counter(x['match'] for x in matches)))
+          c.put(k+':manifest',e)
+          PY
