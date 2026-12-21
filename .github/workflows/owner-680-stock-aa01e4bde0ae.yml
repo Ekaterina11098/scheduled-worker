@@ -1,0 +1,86 @@
+name: Scoped owner-approved bid and inventory reads
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-680-stock-aa01e4bde0ae.yml']
+permissions: {contents: read}
+concurrency: {group: owner-680-stock-aa01e4bde0ae, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Run the authorized bid and current inventory checks'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import json,os,time,requests
+          from concurrent.futures import ThreadPoolExecutor
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_680_stock_once:aa01e4bde0ae'; a=c.get(k)
+          assert a and 1<=len(a['stock_nms'])<=2 and a['bid']<a['old']
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          res={'opened':stamp(),'status':'checking','writes':0}
+          def save(): c.put(k+':result',json.loads(json.dumps(res)))
+          def api(method,host,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,36),allow_redirects=False)
+            try: raw=r.json() if r.ok else None
+            except ValueError: raw=None
+            return r.status_code,raw
+           except requests.RequestException: return 0,None
+          def cfg():
+           h,raw=api('GET','advert-api','/api/advert/v3/adverts',{'advertIds':str(a['aid'])+','+str(a['rec'])})
+           rows={}
+           for q in (raw or {}).get('adverts',[]):
+            if q.get('currency')=='CNY' and q.get('status')==9 and q.get('settings',{}).get('paymentType')=='cpc':
+             for n in q.get('nms',[]):
+              if n.get('nmId')==a['nm']: rows[q['advertId']]={b['type']:b['value'] for b in n.get('bids',[])}
+           return h,rows
+          def inventory():
+           result={'opened':stamp(),'cards':[],'warehouses':[]}
+           hz,x=api('GET','marketplace-api','/api/v3/warehouses')
+           result['warehouse_http']=hz
+           result['warehouses']=[{'id':i['id'],'name':i.get('name'),'isDeleting':i.get('isDeleting')} for i in x or [] if not i.get('isDeleting')]
+           chart=[]
+           for nm in a['stock_nms']:
+            h,j=api('POST','content-api','/content/v2/get/cards/list',body={'settings':{'cursor':{'limit':10},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+            ct=[z for d in (j or {}).get('cards',[]) if d.get('nmID')==nm for z in [s.get('chrtID') for s in d.get('sizes',[])] if z]
+            result['cards'].append({'nm':nm,'http':h,'chrtIds':ct})
+            chart.extend(ct)
+           if chart:
+            for w in result['warehouses']:
+             hy,v=api('POST','marketplace-api','/api/v3/stocks/'+str(w['id']),body={'chrtIds':chart})
+             w.update(http=hy,stocks=(v or {}).get('stocks'))
+           result['observed_at']=stamp();c.put(k+':stock',result)
+          with ThreadPoolExecutor(max_workers=1) as pool:
+           f=pool.submit(inventory)
+           h,z=cfg(); before=z.get(a['aid'],{}).get('search'); rec=z.get(a['rec'],{}).get('recommendations')
+           res.update(cfg_http=h,bid_before=before,rec_before=rec);save()
+           if h==200 and before==a['bid'] and rec==28:
+            res.update(status='verified',bid_after=before,rec_after=rec,verified_at=stamp());save()
+           elif h!=200 or before!=a['old'] or rec!=28:
+            res.update(status='different baseline; no change');save()
+           elif c.create(k+':started',{'at':stamp()}):
+            h,_=api('PATCH','advert-api','/api/advert/v1/bids',body={'bids':[{'advert_id':a['aid'],'nm_bids':[{'nm_id':a['nm'],'bid_kopecks':a['bid'],'placement':'search'}]}]})
+            res.update(status='submitted',patch_http=h,writes=1,submitted_at=stamp());save()
+            for sec in (30,124):
+             time.sleep(sec)
+             h,z=cfg();res.update(readback_http=h,bid_after=z.get(a['aid'],{}).get('search'),rec_after=z.get(a['rec'],{}).get('recommendations'),checked_at=stamp())
+             if res['bid_after']==a['bid'] and res['rec_after']==28:
+              res.update(status='verified',verified_at=stamp());save();break
+             save()
+            if res['status']!='verified':
+             res['status']='unconfirmed; do not retry';save()
+           f.result()
+          print('Read private receipts.')
+          PY
