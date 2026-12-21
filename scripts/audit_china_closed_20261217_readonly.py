@@ -3,7 +3,8 @@ import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
-DAY="2026-12-17"
+DAY=os.environ["AUDIT_DAY"]
+if DAY not in ("2026-12-18","2026-12-19"): raise SystemExit("Unexpected audit day")
 TZ=dt.timezone(dt.timedelta(hours=3))
 class ReadOnly(m.Transport):
  def request(self,base,path,method="GET",body=None,params=None):
