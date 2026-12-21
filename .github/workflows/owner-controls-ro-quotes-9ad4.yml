@@ -1,0 +1,55 @@
+name: Read product feedback
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-9ad4.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-9ad4, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read product feedback 9ad4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_offer_audit:9ad4:v1';a=c.get(k);assert a and len(a['nms'])==2
+          validate_identity(c,w)
+          e={'started_at':stamp(),'rows':[],'wb_writes':0}
+          def req(method,d,path,params=None,b=None):
+           time.sleep(.8)
+           try:
+            r=requests.request(method,'https://'+d+'.wildberries.ru'+path,headers={'Authorization':w.token},params=params,json=b,timeout=(8,30),allow_redirects=False)
+            try:j=r.json() if r.ok else {}
+            except ValueError:j={}
+            return r.status_code,j
+           except requests.RequestException:return 0,{}
+          for n in a['nms']:
+           audits=[]; items=[]
+           for answered in (True,False,None):
+            p={'nmId':n,'take':100,'skip':0,'order':'dateDesc'}
+            if answered is not None:p['isAnswered']='true' if answered else 'false'
+            h,j=req('GET','feedbacks-api','/api/v1/feedbacks'+('/archive' if answered is None else ''),p)
+            d=j.get('data') or {}
+            rows=d.get('feedbacks') or []
+            audits.append({'source':str(answered),'http':h,'n':len(rows),'count':d.get('countUnanswered'),'count_arch':d.get('countArchive'),'answered':d.get('countArchive')})
+            for x in rows:
+             pd=x.get('productDetails') or {}
+             items.append({**{y:x.get(y) for y in ('id','createdDate','productValuation','text','pros','cons','lastOrderShkId','lastOrderCreatedAt','color','matchingSize','photoLinks','video','bables','wasViewed','returnProductOrdersDate')},'nmId':pd.get('nmId'),'supplierArticle':pd.get('supplierArticle')})
+           h,j=req('POST','content-api','/content/v2/get/cards/list',b={'settings':{'cursor':{'limit':10},'filter':{'textSearch':str(n),'withPhoto':-1}}})
+           fields=('nmID','vendorCode','title','description','characteristics','photos','video','dimensions','subjectName')
+           e['rows'].append({'nm':n,'requests':audits,'reviews':items,'card_http':h,'card':[{f:x.get(f) for f in fields} for x in j.get('cards',[]) if x.get('nmID')==n]})
+          e['observed_at']=stamp()
+          c.put(k+':result',e)
+          PY
