@@ -25,6 +25,17 @@ with runtime_db() as lease:
    def budget():
     if time.monotonic()-last[0]>=90:verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
    g.check_run_budget=budget
+   real_api=g.api
+   def read_retry_api(method,url,token,**kwargs):
+    readonly=method.upper()=='GET' or (method.upper()=='POST' and '/api/v3/stocks/' in url)
+    for n in range(10):
+     try:return real_api(method,url,token,**kwargs)
+     except g.RateLimited as ex:
+      if not readonly or n==9:raise
+      time.sleep(max(1,getattr(ex,'wait',30))+2);budget()
+   g.api=read_retry_api
+   # Restoration uses physical MSK and accepted orders; FBO is a separate pool.
+   g.load_cabinet_fbo=lambda token,cards:None
    try:
     for attempt in range(6):
      try:
