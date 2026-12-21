@@ -40,6 +40,7 @@ with runtime_db() as lease:
    def moscow_warehouses(token):
     return [[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
    g.cached_wb_warehouse_ids=moscow_warehouses
+   g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
    try:
     for attempt in range(6):
      try:
