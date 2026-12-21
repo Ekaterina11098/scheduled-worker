@@ -1,0 +1,121 @@
+name: Read current cabinet discount sample
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/owner-spp-dy721.yml]
+permissions: {contents: read}
+concurrency:
+  group: bot-mpstats-data
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read current discount sample dy721'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /.github/
+            /*request*.json
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: a7efd98c6ef7e54f415471abcb694c748c2b4f6d
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          path: source
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /analytics/
+            /business_agents/
+            /advertising_agent/
+            /china_agent/
+            /tests/
+            /*.py
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 pillow==11.3.0 python-dotenv simplejson==4.2.0 openai==3.42.1
+      - name: Read private MPStats buyer price fields
+        env:
+          PYTHONPATH: scripts:source
+          OPENAI_API_KEY: ""
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MPSTATS_API_TOKEN: ${{ secrets.MPSTATS_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          CHINA_TELEGRAM_BOT_TOKEN: ""
+        run: |
+          python - <<'PY'
+          import json
+          import math
+          import os
+          from collections import defaultdict
+          from datetime import datetime, timedelta, timezone
+          from zoneinfo import ZoneInfo
+          from analytics.mpstats_probe import discover
+          from analytics.mpstats_gaps import execute_reads
+          from china_cloud_cost_control import Cache
+          
+          KEY = 'china_agent:spp_compare:dy721:v1'
+          TZ = ZoneInfo('Europe/Moscow')
+          now = datetime.now(timezone.utc)
+          today = now.astimezone(TZ).date()
+          date_arg = today.isoformat()
+          cache = Cache()
+          
+          def collect(call, checks, seen):
+              observations = []
+              def retain(cabinet, observation):
+                  observations.append(observation)
+              task = {'cabinet': 'token_3', 'tool': 'lk_wb_products', 'key': 'sheet-spp-'+date_arg,
+                      'arguments': {'date_from': date_arg, 'date_to': date_arg, 'start_row': 0, 'end_row': 1000}}
+              execute_reads(call, checks, seen, [task], {}, retain, max_requests=1)
+              if len(observations) != 1 or observations[0]['status'] != 'received' or not observations[0]['scope_verified']:
+                  return {'status': observations[0]['status'] if observations else 'no_report'}
+              report = observations[0]['data']['data']
+              source_time = report.get('created_at')
+              if type(source_time) not in (int, float) or not math.isfinite(source_time):
+                  return {'status': 'missing_source_timestamp'}
+              observed = datetime.fromtimestamp(source_time, timezone.utc)
+              if observed.astimezone(TZ).date() != today:
+                  return {'status': 'source_snapshot_not_from_today'}
+              variants = defaultdict(set)
+              buy = {}
+              for row in report['data']:
+                  nm = row.get('nm_id')
+                  spp = row.get('price_spp')
+                  if type(nm) is not int or nm <= 0:
+                      continue
+                  if type(spp) not in (int,float) or not math.isfinite(spp) or not 0 <= spp <= 100:
+                      variants[nm].add(None)
+                      continue
+                  variants[nm].add(spp)
+                  buy[nm] = {k:row.get(k) for k in ('price','price_after_discount','price_after_spp','price_final','last_update')}
+              samples = [{'date': date_arg, 'nm': nm, 'spp_pct': next(iter(values)), 'buyer':buy.get(nm)}
+                         for nm, values in sorted(variants.items()) if len(values) == 1 and None not in values]
+              if not samples:
+                  return {'status': 'no_confirmed_spp'}
+              return {'status': 'complete', 'rows': samples, 'asof': observed.isoformat(), 'report_skus': len(variants), 'need_update':report.get('need_update')}
+          
+          result = discover(os.environ.get('MPSTATS_API_TOKEN', ''), read_checks=True, extra_reader=collect)
+          snapshot = result.get('extra_reads') or {'status': result['status']}
+          if snapshot['status'] == 'complete':
+              old = cache.get(KEY) or {}
+              cutoff = (today-timedelta(days=44)).isoformat()
+              merged = {(row['date'],row['nm']):row for row in old.get('rows',[]) if row['date'] >= cutoff}
+              merged.update({(row['date'],row['nm']):row for row in snapshot['rows']})
+              cache.put(KEY, {'status': 'complete', 'source': 'MPStats lk_wb_products', 'cabinet': 10026946,
+                              'asof': snapshot['asof'], 'rows': list(merged.values()), 'need_update':snapshot.get('need_update')})
+          receipt = {'status': snapshot['status'], 'asof': now.isoformat(), 'count': len(snapshot.get('rows',[])), 'report_skus': snapshot.get('report_skus')}
+          cache.put(KEY+':last_attempt', receipt)
+          print(json.dumps(receipt))
+          if snapshot['status'] != 'complete':
+              raise SystemExit('No confirmed MPStats snapshot for this date')
+          PY
