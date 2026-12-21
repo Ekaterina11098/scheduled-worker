@@ -1,0 +1,94 @@
+name: Scoped inventory and materials read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-read-dec21-v5u2.yml']
+permissions: {}
+concurrency:
+  group: inventory-read-dec21-v5u2
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install --quiet requests==2.32.5
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import requests,os,time,re,datetime
+          from concurrent.futures import ThreadPoolExecutor
+          env=os.environ
+          now=lambda:datetime.datetime.now(datetime.timezone.utc).isoformat()
+          key='inventory_read:dec21:material:v5u2'
+          db=env['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+          sk=env['SUPABASE_SECRET_KEY']
+          auth={'apikey':sk,'Authorization':'Bearer '+sk}
+          get=requests.get(db,headers=auth,params={'cache_key':'eq.'+key,'select':'cache_key'},timeout=30)
+          assert get.ok
+          if get.json():quit()
+          out=dict(start=now(),errors={},writes=0,run=env['GITHUB_RUN_ID'])
+          eco=re.compile(r'эк[оo][ -]*кож|искусственн[а-яё]*[ -]*кож|кож[ -]*зам|vegan[ -]*leather|faux[ -]*leather|synthetic[ -]*leather|(?:^|\W)PU[ -]*leather|полиуретан',re.I)
+          strong=re.compile(r'эк[оo][ -]*кож|искусственн[а-яё]*[ -]*кож|кож[ -]*зам|vegan[ -]*leather|faux[ -]*leather|synthetic[ -]*leather|(?:^|\W)PU[ -]*leather',re.I)
+          known=re.compile(r'^(?:40[0-9]|41[01])-|(?:ruby|april|sophia|ruth|miranda|blake|stacy|kerry|ash)[ -]*bag',re.I)
+          def api(host,path,token,params=None,body=None):
+           if body is not None:assert re.fullmatch(r'/content/v2/get/cards/(list|trash)|/api/v3/stocks/\d+',path)
+           for i in range(3):
+            try:
+             r=requests.request('GET' if body is None else 'POST','https://'+host+path,headers={'Authorization':token,'Accept-Encoding':'gzip'},params=params,json=body,timeout=(8,30),allow_redirects=False)
+             if r.ok:return r.json()
+             code=r.status_code
+             if code not in (429,500,502,503,504):break
+            except requests.RequestException: code=0
+            if i<2:time.sleep(2+4*i)
+           raise ValueError(str(code))
+          def task(label,fn):
+           try:out[label]=fn()
+           except Exception as ex:out['errors'][label]=str(ex) if type(ex)==ValueError and str(ex).isdigit() else type(ex).__name__
+          def ms(path,flt=None):
+           rows=[];token='Bearer '+env['MOYSKLAD_API_TOKEN']
+           for _ in range(40):
+            q={'limit':1000,'offset':len(rows)}
+            if flt:q['filter']=flt
+            j=api('api.moysklad.ru','/api/remap/1.2/'+path,token,q)
+            rows+=j['rows']
+            if len(rows)>=j['meta']['size']:return rows
+            if not j['rows']:break
+           raise RuntimeError()
+          def mscatalog():
+           hits={};cnt={};allags={}
+           for kind in ('product','variant','bundle'):
+            for a in ('false','true'):
+             rows=ms('entity/'+kind,'archived='+a);cnt[kind+a]=len(rows)
+             for p in rows:
+              art=p.get('article','') or '';name=p.get('name','') or ''
+              allags[p['id']]=(art,name)
+              parent=(p.get('product') or {}).get('meta',{}).get('href','').split('/')[-1]
+              materials= [(x.get('name'),x.get('value')) for x in p.get('attributes',[]) if str(x.get('name') or '').lower().find('материал')>=0]
+              article_hit=bool(known.search(art)); name_hit=bool(eco.search(name) and ('сумк' in name.lower() or article_hit))
+              mat_hit=bool((kind in ('product','variant') and ('сумк' in name.lower() or 'bag' in art.lower())) and eco.search(str(materials)))
+              if article_hit or name_hit or mat_hit or parent in hits:
+               hits[p['id']]=dict(id=p['id'],article=art,name=name,kind=kind,archived=p.get('archived'),parent=parent or None,materials=materials)
+           rows=ms('report/stock/bystore','stockMode=all')
+           cnt['stockByStore']=len(rows)
+           rg=re.compile('[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}',re.I)
+           by={}
+           for p in rows:
+            for uid in set(rg.findall(str(p.get('meta',{}))))|{str(p.get('id') or '')}:
+             if uid in hits:by[uid]=p.get('stockByStore',[])
+           for i,h in hits.items():
+            rr=by.get(i)
+            h['stock_row_present']=rr is not None
+            h['nonzero_stores']=[{k:s.get(k) for k in ('name','stock','reserve','inTransit')} for s in (rr or []) if any(s.get(k) for k in ('stock','reserve','inTransit'))]
+           return dict(counts=cnt,hits=list(hits.values()))
+          task('ms',mscatalog)
+          out['end']=now()
+          r=requests.post(db,headers={**auth,'Prefer':'return=minimal'},json=dict(cache_key=key,payload=out,updated_at=now(),expires_at=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(days=14)).isoformat()),timeout=40)
+          assert r.ok
+          print('Private source reconciliation complete. No marketplace or warehouse writes.')
