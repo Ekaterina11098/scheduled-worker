@@ -1,0 +1,68 @@
+name: Approved single recommendation bid and stock read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-2af69d.yml']
+permissions: {contents: read}
+concurrency: {group: owner-scoped-2af69d, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Confirm approved single bid 2af69d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:owner_58ginger:2026-12-21:1012'; a=c.get(k)
+          assert a and a['to_bid']==a['from_bid']+1 and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
+          validate_identity(c,w)
+          r={'opened':stamp(),'status':'checking','writes':0}
+          def save():c.put(k+':result',r)
+          def req(method,domain,path,params=None,b=None):
+           try:
+            h=requests.request(method,'https://'+domain+'.wildberries.ru'+path,headers={'Authorization':w.token},params=params,json=b,timeout=(8,38),allow_redirects=False)
+            try:d=h.json()
+            except ValueError:d={}
+            return h.status_code,d,h.headers.get('Retry-After')
+           except requests.RequestException:return 0,{},None
+          def cfg():
+           h,d,_=req('GET','advert-api','/api/advert/v3/adverts',{'advertIds':str(a['aid'])})
+           def valid(j):
+            q=j.get('settings',{})
+            return j.get('advertId')==a['aid'] and j.get('status')==9 and j.get('currency')=='CNY' and q.get('placements')==['recommendations'] and q.get('paymentType')=='cpc'
+           n=[x for q in (d or {}).get('adverts',[]) if valid(q) for x in q.get('nms',[]) if x.get('nmId')==a['nm'] and x.get('subject',{}).get('id')==51]
+           return h,next((b['value'] for x in n for b in x.get('bids',[]) if b.get('type')=='recommendations'),None)
+          h,b0=cfg();r.update(config_http=h,bid_before=b0);save()
+          if h==200 and b0==a['to_bid']:
+           r.update(status='verified_already',bid_after=b0,verified_at=stamp());save()
+          elif h==200 and b0==a['from_bid'] and c.create(k+':once',{'at':stamp()}):
+           r.update(status='submitting',submitted_at=stamp());save()
+           h,d,rt=req('PATCH','advert-api','/api/advert/v1/bids',b={'bids':[{'advert_id':a['aid'],'nm_bids':[{'nm_id':a['nm'],'bid_kopecks':a['to_bid'],'placement':'recommendations'}]}]})
+           r.update(status='submitted',patch_http=h,patch_retry=rt,writes=1)
+           if h>=400 and isinstance(d,dict):r['error']=str(d.get('detail') or d.get('title') or '')[:180]
+           save()
+          else:
+           r.update(status='not submitted; unexpected baseline');save()
+          hs,j,rt=req('POST','marketplace-api','/api/v3/stocks/'+str(a['warehouse']),b={'chrtIds':a['sizes']})
+          r.update(stock_http=hs,stock_at=stamp(),stocks=[{'id':i['chrtId'],'amount':i['amount']} for i in j.get('stocks',[]) if i.get('chrtId') in a['sizes']]);save()
+          if r['status']=='submitted':
+           for delay in (18,44):
+            time.sleep(delay);h,bb=cfg()
+            r.update(readback_http=h,bid_after=bb,checked_at=stamp())
+            if h==200 and bb==a['to_bid']:
+             r.update(status='verified',verified_at=stamp());save();raise SystemExit
+            save()
+           r.update(status='not verified; do not retry');save()
+          PY
