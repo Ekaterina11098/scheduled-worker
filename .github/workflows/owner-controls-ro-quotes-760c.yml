@@ -1,0 +1,47 @@
+name: Read seller catalogue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-760c.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-760c, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read seller catalogue 760c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_price_audit:760c:v1:result'
+          validate_identity(c,w)
+          e={'started_at':stamp(),'rows':[],'pages':[],'wb_writes':0,'status':'running'}
+          for offset in range(0,4000,1000):
+           try:
+            r=requests.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',headers={'Authorization':w.token},params={'limit':1000,'offset':offset},timeout=(8,30),allow_redirects=False)
+            try:j=r.json() if r.ok else {}
+            except ValueError:j={}
+            v=(j.get('data') or {}).get('listGoods')
+            e['pages'].append({'http':r.status_code,'offset':offset,'n':len(v) if isinstance(v,list) else None,'retry_after':r.headers.get('Retry-After'),'at':stamp()})
+            if not isinstance(v,list):
+             e['status']='partial' if e['rows'] else 'unavailable'; break
+            if len(v)==0:
+             e['status']='complete'; break
+            e['rows'].extend(v)
+            time.sleep(.8)
+           except requests.RequestException:
+            e['status']='partial' if e['rows'] else 'unavailable';break
+          e['observed_at']=stamp()
+          c.put(k,e)
+          PY
