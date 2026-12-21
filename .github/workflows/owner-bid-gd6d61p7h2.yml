@@ -1,0 +1,82 @@
+name: Scoped owner-approved search bid
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-bid-gd6d61p7h2.yml']
+permissions: {contents: read}
+concurrency: {group: owner-bid-gd6d61p7h2, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply approved search bid after attribution check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests
+          from datetime import datetime, timezone
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_approved_bid_once:gd6d61p7h2'; a=c.get(k)
+          assert a and a.get('completed_photo_test') is True and a['bid']<a['old']
+          assert datetime.now(timezone.utc)<datetime.fromisoformat(a['valid_to'])
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          r={'at':stamp(),'status':'checking','writes':0}
+          def save():
+           c.put(k+':result',r)
+          def stop(status):
+           r.update(status=status);save();raise SystemExit
+          def req(method,path,params=None,body=None):
+           try:
+            q=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,42),allow_redirects=False)
+            try: data=q.json()
+            except ValueError: data=None
+            return q.status_code,data,q.headers.get('Retry-After')
+           except requests.RequestException: return 0,None,None
+          ids=','.join(str(a[z]) for z in ('aid','rec'))
+          def cfg():
+           h,data,_=req('GET','/api/advert/v3/adverts',{'advertIds':ids})
+           z={q['advertId']:q for q in (data or {}).get('adverts',[]) if q.get('currency')=='CNY' and q.get('status')==9 and q.get('settings',{}).get('paymentType')=='cpc'}
+           def bid(id,p):
+            q=z.get(id,{})
+            if p not in q.get('settings',{}).get('placements',[]): return None
+            return next((b['value'] for n in q.get('nms',[]) if n.get('nmId')==a['nm'] for b in n.get('bids',[]) if b.get('type')==p),None)
+           return h,bid(a['aid'],'search'),bid(a['rec'],'recommendations')
+          save()
+          h,b,rec=cfg();r.update(config_http=h,bid_before=b,rec_before=rec);save()
+          if h!=200 or rec!=a['rec_bid'] or b not in (a['old'],a['bid']): stop('different baseline; no change')
+          hs,d,rt=req('GET','/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':a['from'],'endDate':a['to']})
+          rows=(d or {}).get('rows') if isinstance(d,dict) else None
+          r.update(stats_http=hs,stats_retry=rt,stats_at=stamp());save()
+          if hs!=200 or not isinstance(rows,list): stop('fresh attribution unavailable')
+          target=[i for i in rows if i.get('advertId')==a['aid'] and i.get('nmId')==a['nm'] and i.get('placement')=='search']
+          r['search_signal']=[{x:i.get(x) for x in ('date','conversionType','sum','clicks','orders','canceled')} for i in target]
+          r['rec_net']=[{x:i.get(x) for x in ('date','conversionType','orders','canceled')} for i in rows if i.get('advertId')==a['rec'] and i.get('nmId')==a['nm'] and i.get('placement')=='recommendation' and (i.get('orders') or 0)>0]
+          save()
+          if not target or sum(float(i.get('sum') or 0) for i in target)<5.5: stop('search data incomplete')
+          if any((i.get('orders') or 0)>(i.get('canceled') or 0) for i in target): stop('search attribution found; no change')
+          if b==a['bid']:
+           r.update(bid_after=b,rec_after=rec,verified_at=stamp());stop('verified')
+          if not c.create(k+':once',{'at':stamp()}): raise SystemExit
+          r.update(status='submitting',submitted_at=stamp());save()
+          h,d,rt=req('PATCH','/api/advert/v1/bids',body={'bids':[{'advert_id':a['aid'],'nm_bids':[{'nm_id':a['nm'],'bid_kopecks':a['bid'],'placement':'search'}]}]})
+          r.update(status='submitted',patch_http=h,patch_retry=rt,writes=1)
+          if h>=400 and isinstance(d,dict):
+           r['rejection']={x:d.get(x) for x in ('title','detail','status','errorText') if d.get(x)}
+          save()
+          for delay in (20,60):
+           time.sleep(delay)
+           h,b,rec=cfg();r.update(readback_http=h,bid_after=b,rec_after=rec,checked_at=stamp());save()
+           if h==200 and b==a['bid'] and rec==a['rec_bid']:
+            r['verified_at']=stamp();stop('verified')
+          stop('not verified; do not retry')
+          PY
