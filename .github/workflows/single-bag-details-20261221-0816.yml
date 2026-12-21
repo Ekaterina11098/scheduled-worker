@@ -1,0 +1,139 @@
+name: single-bag-details
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/single-bag-details-20261221-0816.yml']
+permissions: {}
+concurrency:
+  group: single-bag-details-20261221-0816
+  cancel-in-progress: false
+jobs:
+  create:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install --quiet requests==2.32.5
+      - env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,time,re,requests
+          from datetime import datetime,timezone
+          HOST='https://content-api.wildberries.cn'
+          WH={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'}
+          SB=os.environ['SUPABASE_URL'].rstrip('/');SK=os.environ['SUPABASE_SECRET_KEY']
+          SH={'apikey':SK,'Authorization':'Bearer '+SK,'Content-Type':'application/json'}
+          KEY='wb_content_single:20261221:du211:v1'
+          def now():return datetime.now(timezone.utc).isoformat()
+          def cache(k):
+           r=requests.get(SB+'/rest/v1/telegram_api_cache',headers=SH,params={'cache_key':'eq.'+k,'select':'payload'},timeout=40);r.raise_for_status()
+           return r.json()[0]['payload'] if r.json() else None
+          def save(e):
+           r=requests.post(SB+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={**SH,'Prefer':'resolution=merge-duplicates,return=minimal'},json={'cache_key':KEY,'payload':e,'updated_at':now(),'expires_at':'2099-01-01T00:00:00Z'},timeout=40);r.raise_for_status()
+          def read(path,body=None):
+           for attempt in range(3):
+            r=requests.get(HOST+path,headers=WH,timeout=60) if body is None else requests.post(HOST+path,headers=WH,json=body,timeout=60)
+            if r.status_code==429:
+             time.sleep(max(6,min(60,int(r.headers.get('X-Ratelimit-Retry','10')))));continue
+            r.raise_for_status();j=r.json();assert not j.get('error'),path
+            return j
+           raise RuntimeError('Read rate limited')
+          def cards(trash=False,asc=True):
+           cur={'limit':100};rows=[]
+           for page in range(80):
+            j=read('/content/v2/get/cards/trash' if trash else '/content/v2/get/cards/list',{'settings':{'sort':{'ascending':asc},'cursor':cur,'filter':{'withPhoto':-1}}})
+            rows.extend(j['cards'] or []);cu=j['cursor']
+            if cu['total']<100:return rows
+            date='trashedAt' if trash else 'updatedAt';cur={'limit':100,date:cu[date],'nmID':cu['nmID']};time.sleep(.8)
+           raise RuntimeError('Incomplete pagination')
+          import hashlib,traceback
+          if cache(KEY) is not None:quit()
+          inp=cache(KEY+':input')
+          assert 0<=(datetime.now(timezone.utc)-datetime.fromisoformat(inp['at'])).total_seconds()<3600
+          assert hashlib.sha256(inp['plan'].encode()).hexdigest()=='9dc958f9086318639c78772c39913457f5c714c6a6de752f0a9e88c4c71e1f23'
+          s=json.loads(inp['plan'])
+          a=s['article'];nm=int(s['nm'])
+          previous=next(x for x in cache('wb_batch:20261221:du49:v1')['products'] if x['vendorCode']==a)
+          def current():
+           for asc in (True,False):
+            hits=[x for x in cards(False,asc) if x['vendorCode']==a or x['nmID']==nm]
+            if hits:
+             assert len(hits)==1 and hits[0]['nmID']==nm and hits[0]['vendorCode']==a
+             return hits[0]
+           raise RuntimeError('missing')
+          def price():
+           r=requests.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',headers=WH,params={'limit':100,'filterNmID':nm},timeout=45)
+           r.raise_for_status()
+           rows=[x for x in r.json()['data']['listGoods'] if x['nmID']==nm]
+           assert len(rows)==1 and rows[0]['currencyIsoCode4217']=='CNY'
+           p=rows[0]
+           return {'discount':p['discount'],'currency':p['currencyIsoCode4217'],'sizes':{str(i['sizeID']):i['price'] for i in p['sizes']}}
+          def values(c):
+           return {x['id']:sorted(x['value']) if isinstance(x['value'],list) else x['value'] for x in c['characteristics']}
+          def protected(c):
+           return {k:c.get(k) for k in ['nmID','imtID','nmUUID','vendorCode','subjectID','brand','sizes','photos','video','kizMarked']}
+          e=dict(status='checking',run=os.environ['GITHUB_RUN_ID'],started_at=now(),writes=0)
+          r=requests.post(SB+'/rest/v1/telegram_api_cache',headers=SH,json={'cache_key':KEY,'payload':e,'updated_at':now(),'expires_at':'2099-01-01T00:00:00Z'},timeout=35)
+          assert r.status_code==201
+          try:
+           schema={x['name']:x for x in read('/content/v2/object/charcs/50?locale=ru')['data']}
+           colors={x['name'] for x in read('/content/v2/directory/colors?locale=ru')['data']}
+           normalize=lambda v:v.lower().strip().replace('ё','е').replace('-',' ')
+           palette={normalize(v):v for v in colors}
+           fieldmap={normalize(v):v for v in schema}
+           e['fields']=list(schema)
+           e['skipped']=[]
+           assert 'синий' in colors
+           pr=price();e['price_before']=pr
+           c=current();e['before']=c
+           assert c['subjectID']==50 and str(c['imtID'])==s['imt'] and str(c['sizes'][0]['chrtID'])==s['chrt'] and c['sizes'][0]['skus']==[s['barcode']]
+           assert c['title']==previous['title'] and c['description']==previous['description'] and values(c)==values(previous)
+           attrs={x['id']:{'id':x['id'],'value':x['value']} for x in c['characteristics']}
+           assert len(c['sizes'])==1 and c['dimensions']==previous['dimensions']
+           cf=schema['Цвет']
+           chosen=[palette[normalize(v)] for v in s['colors'] if normalize(v) in palette][:cf['maxCount']]
+           assert chosen[0]=='синий' and attrs[cf['charcID']]['value']==['синий']
+           attrs[cf['charcID']]['value']=chosen
+           e['colors']=chosen
+           aliases={'Форма':['Форма сумки'],'Способ ношения':['Способ ношения сумки','Вид ношения'],'Вид застежки':['Тип застежки','Застежка'],'Материал подкладки':['Состав подкладки','Подкладка']}
+           for requested,v in s['attrs'].items():
+            name=next((fieldmap[normalize(a)] for a in [requested]+aliases.get(requested,[]) if normalize(a) in fieldmap),None)
+            if not name:
+             assert requested in ('Форма','Способ ношения')
+             e['skipped'].append(requested);continue
+            field=schema[name];i=field['charcID']
+            if isinstance(v,list) and len(v)>field['maxCount']==1:v=[', '.join(v)]
+            assert i not in attrs and ((field['charcType']==1 and len(v)<=field['maxCount']) or (field['charcType']==4 and isinstance(v,int)))
+            attrs[i]={'id':i,'value':v}
+           p={k:c[k] for k in ['nmID','vendorCode','brand']}
+           p.update(title=s['title'],description=s['description'],kizMarked=c.get('kizMarked',False),characteristics=list(attrs.values()),sizes=[{**{k:v for k,v in x.items() if k in ('chrtID','techSize','wbSize','skus')},'price':pr['sizes'][str(x['chrtID'])]} for x in c['sizes']],documents={'excludeDocuments':c.get('documents',{}).get('excludeDocuments',False)})
+           p['dimensions']={k:c['dimensions'][k] for k in ['width','height','length','weightBrutto']}
+           p['dimensions'].update(s['pack'])
+           e.update(status='prepared',request=p);save(e)
+           assert cache(KEY)['before']==c
+           e.update(status='submitting',writes=1);save(e)
+           try:
+            r=requests.post(HOST+'/content/v2/cards/update',headers=WH,json=[p],timeout=60,allow_redirects=False)
+            e.update(http=r.status_code,response=r.json())
+           except Exception:e['uncertain']=True
+           e['status']='readback';save(e)
+           for attempt in range(30):
+            time.sleep(12)
+            n=current()
+            checks={'dimensions':all(n['dimensions'][k]==v for k,v in p['dimensions'].items()),'title':n['title']==p['title'],'description':n['description']==p['description'],'attributes':values(n)==values(p),'preserved':protected(n)==protected(c)}
+            e.update(after=n,checks=checks,observed_at=now());save(e)
+            if all(checks.values()):
+             e['price_after']=price()
+             assert pr==e['price_after']
+             e.update(status='verified',completed_at=now());save(e);break
+            if e.get('response',{}).get('error') or not checks['preserved']:break
+           assert e['status']=='verified'
+          except Exception as ex:
+           e.update(error_type=type(ex).__name__,error_line=traceback.extract_tb(ex.__traceback__)[-1].lineno,stopped_at=now())
+           save(e);raise SystemExit('Check private single card receipt before any further action.')
+          
