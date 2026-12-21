@@ -1,0 +1,100 @@
+name: Scoped owner-approved campaign placement pause
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-pause-21b4d7f0c63e.yml']
+permissions: {contents: read}
+concurrency: {group: owner-pause-21b4d7f0c63e, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify and apply one owner-approved scoped advertising pause set'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import json,os,time,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_pause_once:21b4d7f0c63e'; a=c.get(k)
+          assert a and 1<=len(a['items'])<=3 and len(set(x[0] for x in a['items']))==len(a['items'])
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          ids=','.join(str(x[0]) for x in a['items'])
+          res={'opened':stamp(),'status':'checking','writes':0,'items':[]}
+          def save(): c.put(k+':result',json.loads(json.dumps(res)))
+          def api(method,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,42),allow_redirects=False)
+            try: raw=r.json()
+            except ValueError: raw=None
+            return r.status_code,raw
+           except requests.RequestException: return 0,None
+          def configs():
+           h,raw=api('GET','/api/advert/v3/adverts',{'advertIds':ids})
+           return h,{x['advertId']:x for x in (raw or {}).get('adverts',[])}
+          def sku(q,nm):
+           return next((x for x in q.get('nms',[]) if x.get('nmId')==nm),None)
+          def sku_set(q):
+           return {x['nmId'] for x in q.get('nms',[])}
+          hs,raw=api('GET','/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':a['from'],'endDate':a['to']})
+          hc,conf=configs()
+          res.update(stats_http=hs,config_http=hc); save()
+          if hs!=200 or hc!=200 or not isinstance((raw or {}).get('rows'),list):
+           res['status']='fresh data unavailable';save();raise SystemExit
+          pc,pn,pz,pv=a['preserve'];preserved=sku(conf.get(pc,{}),pn)
+          keep=bool(preserved and any(b.get('type')==pz and b.get('value')==pv for b in preserved.get('bids',[])))
+          payload=[]
+          for aid,nm,zone in a['items']:
+           q=conf.get(aid,{})
+           s=q.get('settings',{})
+           nm_row=sku(q,nm)
+           d=[x for x in raw['rows'] if x.get('advertId')==aid and x.get('nmId')==nm and x.get('placement')=={'search':'search','recommendations':'recommendation'}[zone]]
+           goods=sum(max(0,(x.get('orders') or 0)-(x.get('canceled') or 0)) for x in d)
+           it={'id':aid,'nm':nm,'zone':zone,'orders_net':goods,'spend':round(sum(x.get('sum') or 0 for x in d),2),'clicks':sum(x.get('clicks') or 0 for x in d),'before_count':len(sku_set(q))}
+           res['items'].append(it)
+           qchange=q.get('canChangeNms',q.get('can_change_nms',s.get('canChangeNms',True)))
+           if q.get('currency')!=a['currency'] or q.get('status')!=9 or s.get('paymentType')!='cpc' or s.get('placements')!=[zone] or not qchange:
+            it['decision']='campaign settings need review'
+           elif not nm_row:
+            it['decision']='already absent'
+           elif not keep or len(sku_set(q))<2 or not d:
+            it['decision']='preservation or coverage not confirmed'
+           elif goods:
+            it['decision']='new attribution; no pause'
+           else:
+            it['decision']='eligible';payload.append({'advert_id':aid,'nms':{'add':[],'delete':[nm]}})
+          save()
+          if not payload:
+           res['status']='no eligible changes';save();raise SystemExit
+          if not c.create(k+':started',{'at':stamp()}):
+           raise SystemExit
+          res['submitting_at']=stamp();save()
+          hw,reply=api('PATCH','/adv/v0/auction/nms',body={'nms':payload})
+          res.update(patch_http=hw,writes=1,status='submitted');save()
+          for seconds in (24,72):
+           time.sleep(seconds)
+           h,new=configs()
+           res.update(readback_http=h,checked_at=stamp())
+           if h==200:
+            for t in res['items']:
+             if t['decision']!='eligible': continue
+             aid=t['id']; nm=t['nm']; q=new.get(aid,{})
+             t['confirmed']= bool(q and sku_set(q)==sku_set(conf[aid])-{nm} and q.get('status')==conf[aid].get('status'))
+             t['after_count']=len(sku_set(q))
+            obs=sku(new.get(pc,{}),pn)
+            res['keep_rec']=bool(obs and any(b.get('type')==pz and b.get('value')==pv for b in obs.get('bids',[])))
+            if res['keep_rec'] and all(t.get('confirmed') for t in res['items'] if t['decision']=='eligible'):
+             res.update(status='verified',verified_at=stamp());save();raise SystemExit
+           save()
+          res['status']='requires reconciliation';save()
+          print('Readback completed; review private results.')
+          PY
