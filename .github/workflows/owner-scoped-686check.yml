@@ -1,0 +1,33 @@
+name: Verify isolated placement readback
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-scoped-686check.yml']
+permissions: {contents: read}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify placement state 686check'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();w=WB();k='china_agent:scoped_placement_control:686pa0:v1';a=c.get(k)
+          assert a and len(a['items'])==1
+          v=a['items'][0]; ids=[v['aid'],v['sid']]
+          validate_identity(c,w)
+          u=requests.get('https://advert-api.wildberries.ru/api/advert/v3/adverts',headers={'Authorization':w.token},params={'advertIds':','.join(map(str,ids))},timeout=(8,38),allow_redirects=False)
+          d=u.json() if u.ok else {}
+          c.put(k+':fresh',{'at':stamp(),'http':u.status_code,'items':[{'id':i['advertId'],'status':i['status'],'count':len(i.get('nms',[])),'exact':[x.get('bids') for x in i.get('nms',[]) if x.get('nmId')==v['nm']]} for i in d.get('adverts',[]) if i.get('currency')=='CNY' and i.get('advertId') in ids],'wb_writes':0})
+          PY
