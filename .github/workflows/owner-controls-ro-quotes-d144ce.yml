@@ -1,0 +1,70 @@
+name: Approved single item seller price
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-d144ce.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-d144ce, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Restore approved seller price d144ce'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_price_restore:d144ce:v1'
+          a=c.get(k);assert a and a.get('approved') and datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
+          assert a['base_after']*(100-a['discount'])==100*a['target'] and a['base_before']*(100-a['discount'])==100*a['current']
+          validate_identity(c,w)
+          e={'started_at':stamp(),'status':'checking','writes':0}
+          def save():c.put(k+':result',e)
+          def req(method,path,params=None,j=None):
+           try:
+            r=requests.request(method,'https://discounts-prices-api.wildberries.ru'+path,headers={'Authorization':w.token},params=params,json=j,timeout=(8,30),allow_redirects=False)
+            try:d=r.json()
+            except ValueError:d={}
+            return r.status_code,d,r.headers.get('Retry-After')
+           except requests.RequestException:return 0,{},None
+          def cfg():
+           # targeted item read; no inventory or other account changes
+           h,d,t=req('GET','/api/v2/list/goods/filter',{'limit':100,'filterNmID':a['nm']})
+           if h!=200:return h,None
+           v=(d.get('data') or {}).get('listGoods') or []
+           sel=[b for b in v if b.get('nmID')==a['nm'] and b.get('vendorCode')==a['sku'] and b.get('currencyIsoCode4217')=='CNY' and len(b.get('sizes') or [])==1]
+           return h,sel[0] if len(sel)==1 else None
+          h,x=cfg()
+          e.update(before=x,read_http=h,seen_at=stamp());save()
+          if not x or x['discount']!=a['discount'] or x.get('clubDiscount')!=0 or x.get('editableSizePrice'):
+           e.update(status='unexpected listed fields; not submitted');save();raise SystemExit
+          u=x['sizes'][0]
+          if u.get('discountedPrice')==a['target'] and u.get('price')==a['base_after']:
+           e.update(status='already verified',after=x,verified_at=stamp());save();raise SystemExit
+          if u.get('discountedPrice')!=a['current'] or u.get('price')!=a['base_before']:
+           e.update(status='unexpected baseline; not submitted');save();raise SystemExit
+          if not c.create(k+':once',{'at':stamp()}):
+           e.update(status='previous attempt; do not retry');save();raise SystemExit
+          e.update(status='submitting',submitted_at=stamp());save()
+          h,d,rt=req('POST','/api/v2/upload/task',j={'data':[{'nmID':a['nm'],'price':a['base_after'],'discount':a['discount']}]})
+          up=(d.get('data') or {}).get('id');e.update(status='submitted' if h==200 and up else 'request not confirmed',post_http=h,response=d,upload_id=up,retry_after=rt,writes=1);save()
+          for delay in (18,35,60):
+           time.sleep(delay);h,x=cfg()
+           e.update(readback_http=h,after=x,checked_at=stamp());save()
+           if h==200 and x and x.get('discount')==a['discount'] and x.get('clubDiscount')==0 and x['sizes'][0].get('discountedPrice')==a['target'] and x['sizes'][0].get('price')==a['base_after']:
+            e.update(status='verified',verified_at=stamp());save();raise SystemExit
+           if up:
+            g,j,_=req('GET','/api/v2/history/tasks',{'uploadID':up});e.update(history_http=g,history=j);save()
+          e.update(status='readback unconfirmed; do not retry');save()
+          PY
