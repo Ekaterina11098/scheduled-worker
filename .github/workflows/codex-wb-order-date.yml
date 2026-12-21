@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Query WB Statistics
         env:
-          WB_STATISTICS_TOKEN: ${{ secrets.WB_TOKEN_2 }}
+          WB_STATISTICS_TOKEN: ${{ secrets.WB_TOKEN_3 }}
         run: |
           cat > /tmp/order-public.pem <<'PEM'
           -----BEGIN PUBLIC KEY-----
@@ -30,7 +30,7 @@ jobs:
           import base64, concurrent.futures
           token = os.environ["WB_STATISTICS_TOKEN"]
           ids = ["f9a08c9e9fc3621258342a44d204f310c5f7aa1553f4de547becacde1c4c6527","9b790b1b32407caeb433c19112620a87a139bb60b49779c43164f53a65239506","20dd90e836cd2014bd25e819ea161ee93b8e49d1a50797e50137b70511dadecd","a6cbeeab6336a14fadfc5eaa8539d62dca03ff6d8ebeec315e4f1dbaa92aba20"]
-          market = "https://marketplace-api.wildberries.ru"
+          market = "https://marketplace-api.wildberries.cn"
           stats = "https://statistics-api.wildberries.cn/api/v1/supplier"
           finance = "https://finance-api.wildberries.cn/api/finance/v1/sales-reports/detailed"
           tz = datetime.timezone(datetime.timedelta(hours=3))
@@ -62,54 +62,37 @@ jobs:
               return any(digest(row.get(k)) in ids for k in ("srid","rid","sticker","stickerId","shkId","shk_id","supplyId","id"))
           def stamp(month, day):
               return int(datetime.datetime(2026, month, day, tzinfo=tz).timestamp())
-          supply = next(s for n in range(301345000, 301346000) if digest(s := f"WB-GI-{n}") == ids[0])
-          detail = api("Exact supply", market + "/api/v3/supplies/" + supply)
-          refs = api("Exact supply order IDs", market + "/api/marketplace/v3/supplies/" + supply + "/order-ids")
-          if detail:
-              emit("supply", detail, {"id","createdAt","closedAt","scanDt","done","warehouseId"})
-          target_order = "8bb9f3c33659a454df541181f5e62923ae76c0c64d94961eec7a9c0c29a2219b"
-          if refs is not None:
-              values = refs if isinstance(refs, list) else refs.get("orderIds", refs.get("orders", []))
-              wanted = {v.get("id", v.get("orderId")) if isinstance(v, dict) else v for v in values}
-              wanted.discard(None)
-              wanted = {str(v) for v in wanted}
-              print(f"Order list shape: {list(refs) if isinstance(refs, dict) else 'list'}", flush=True)
-              print(f"Target task in supply IDs: {any(digest(v) == target_order for v in wanted)}", flush=True)
-              print(f"Supply order count: {len(wanted)}", flush=True)
-              targets = set(ids[1:] + [target_order] + ["77a01335fc1e6bdc305568b8fcaf8b3f261495a42ac11998efe6439e79a2086d","cffea2086eb841b772ebc9e5a62ae9406db110c0ad9800d710e02bcf2b9640d8","843ef040c871f44dd8acefa61218af54bd5e323898fa99d5213153e372edf11f","aa83897c47d29ab005c4bb526877298d02fd8e6cb6f52124e32058a8d021ce54","7610fcb627e0481e8e5b8e065497192754404078fb87926ab2845b11f3966540"])
-              chosen = [int(v) for v in wanted if digest(v) in targets]
-              status = api("FBS status", market + "/api/v3/orders/status", {"orders":chosen})
-              for row in (status or {}).get("orders", []):
-                  emit("FBS",row,{"id","supplierStatus","wbStatus"})
-          sku_ids = {"453951161","493953813"}
-          ar = "https://seller-analytics-api.wildberries.ru/api/analytics/v1/"
-          def lookup(kind):
-              offset = 0
-              limit = 100
-              while True:
-                  dates = ("2026-11-13T00:00:00+03:00","2026-11-24T00:00:00+03:00")
-                  qs = urllib.parse.urlencode(dict(dateFrom=dates[0], dateTo=dates[1], limit=limit, offset=offset))
-                  data = api(kind, ar + kind + "?" + qs)
-                  if not isinstance(data, dict):
-                      print(f"{kind} response: {type(data).__name__}", flush=True)
-                      break
-                  block = data.get("data", data)
-                  rows = block.get("report", block.get("reports", []))
-                  count = block.get("count", block.get("total", len(rows)))
-                  hit = [row for row in rows if str(row.get("nmId")) in sku_ids or
-                         any(digest(row.get(k)) in targets for k in ("srid","shkId","stickerId","orderId","oldShkId","newShkId","oldSku","newSku","sku"))]
-                  print(f"{kind} rows: {len(rows)}; total: {count}; matches: {len(hit)}", flush=True)
-                  for row in hit:
-                      row["photoCount"] = len(row.get("photoUrls") or [])
-                      emit(kind, row, {"sku","barcode","completedDt","dstOfficeAddress","dstOfficeId","expiredDt","nmId",
-                         "orderDt","orderId","readyToReturnDt","returnReason","returnType","shkId","srid","returnStatus","status",
-                         "stickerId","dtBonus","oldShkId","oldSku","oldVendorCode","newShkId","newSku","newVendorCode",
-                         "bonusSumm","bonusType","photoCount"})
-                  offset += len(rows)
-                  if not rows or offset >= count or offset >= 10000:
-                      break
-                  time.sleep(61)
-          with concurrent.futures.ThreadPoolExecutor() as pool:
-              # Serialize encrypted record output per report.
-              lookup("deductions")
+          target = "5f882eccde868c4a8db9e227f81bdebce1deeefdcdca4d2b51198f3aacfd0f58"
+          order_id = next(n for n in range(6399328000,6399329000) if digest(n)==target)
+          for label, endpoint in (("current","/api/v3/orders/status"),("history","/api/v3/orders/status/history")):
+              result = api(label,market+endpoint,{"orders":[order_id]})
+              if result is not None:
+                  print(label+" received",flush=True)
+                  if isinstance(result,dict):
+                      emit(label,result,set(result))
+                  elif isinstance(result,list):
+                      for row in result:
+                          emit(label,row,set(row))
+          period = {"dateFrom":stamp(12,10),"dateTo":stamp(12,14),"limit":1000,"next":0}
+          for page in range(12):
+              data=api("archive",market+"/api/v3/orders?"+urllib.parse.urlencode(period))
+              if not data or not data.get("orders"):
+                  break
+              match=next((x for x in data["orders"] if x.get("id")==order_id),None)
+              if match:
+                  emit("archive",match,{"id","rid","createdAt","warehouseId","officeId","supplyId","nmId","chrtId","price","salePrice","convertedPrice","deliveryType","isZeroOrder","isZeroStock","isCrossBorder","status","cancelReason"})
+                  print("archive match",flush=True)
+                  break
+              cursor=data.get("next")
+              if not cursor or cursor==period["next"]:
+                  break
+              period["next"]=cursor
+          else:
+              print("archive page limit",flush=True)
+          data=api("stats",stats+"/orders?dateFrom=2026-12-11&flag=1")
+          if isinstance(data,list):
+              rows=[x for x in data if x.get("nmId")==1473244342]
+              print(f"stats article rows: {len(rows)}",flush=True)
+              for row in rows:
+                  emit("stats",row,{"srid","date","warehouseName","isCancel","cancelDate","lastChangeDate","sticker","nmId"})
           PY
