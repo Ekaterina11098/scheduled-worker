@@ -1,0 +1,65 @@
+name: Recheck unmatched order prices
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-8e06.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-8e06, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Recheck unmatched order prices 8e06'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from datetime import datetime
+          from collections import defaultdict, Counter
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_price_audit:8e06:v1'
+          validate_identity(c,w)
+          src=c.get('china_agent:scoped_price_audit:76f4:v1:manifest')
+          m=c.get('china_agent:seller_audit_stage:20e71b:v1:manifest')
+          assert src and m
+          missing={row['id']:row for p in src['parts'] for row in c.get(p)['rows'] if row.get('sellerPrice') is None}
+          e={'started_at':stamp(),'wb_writes':0,'missing_count':len(missing),'marketplace_pages':[]}
+          d0=datetime.fromisoformat(m['from']); d1=datetime.fromisoformat(m['to'])
+          cursor=0; market={}
+          for n in range(8):
+           r=requests.get('https://marketplace-api.wildberries.ru/api/v3/orders',headers={'Authorization':w.token},params={'dateFrom':int(d0.timestamp()),'dateTo':int(d1.timestamp()),'limit':1000,'next':cursor},timeout=(8,30),allow_redirects=False)
+           j=r.json() if r.ok else {}; rows=j.get('orders') or []
+           e['marketplace_pages'].append({'http':r.status_code,'n':len(rows),'at':stamp()})
+           for i in rows:
+            if i.get('id') in missing: market[i['id']]=i
+           nc=j.get('next')
+           if not rows or len(market)==len(missing) or not nc or nc==cursor: break
+           cursor=nc
+          low=datetime.fromisoformat(m['from']); high=datetime.now(low.tzinfo)
+          b={'selectedPeriod':{'start':low.isoformat(timespec='milliseconds'),'end':high.isoformat(timespec='milliseconds')},'pagination':{'limit':5000,'offset':0},'nmIds':sorted({x['nmId'] for x in missing.values()})}
+          r=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed',headers={'Authorization':w.token},json=b,timeout=(8,50),allow_redirects=False)
+          j=r.json() if r.ok else {}; d=j.get('data') or {}
+          e.update(feed_http=r.status_code,feed_retry=r.headers.get('Retry-After'),feed_currency=d.get('currency'),feed_count=len(d.get('orders') or []),feed_time=stamp(),period_end=high.isoformat())
+          exact=defaultdict(list)
+          for x in d.get('orders',[]):
+           if x.get('srid'):exact[(x['srid'],x.get('nmId'))].append(x)
+          sc=requests.post('https://marketplace-api.wildberries.ru/api/v3/orders/status',headers={'Authorization':w.token},json={'orders':list(market)},timeout=(8,30),allow_redirects=False)
+          e['status_http']=sc.status_code
+          statuses={i['id']:i.get('wbStatus') for i in (sc.json() or {}).get('orders',[]) if 'id' in i} if sc.ok else {}
+          rows=[]
+          for oid,i in market.items():
+           hit=exact.get((i.get('rid'),i.get('nmId'))) or []
+           prices={y['sellerPrice'] for y in hit if y.get('sellerPrice') is not None}
+           rows.append({'id':oid,'nmId':i['nmId'],'createdAt':i['createdAt'],'match':len(hit),'sellerPrice':next(iter(prices)) if len(prices)==1 and d.get('currency')=='CNY' else None,'wbStatus':statuses.get(oid),'feedStatus':hit[0].get('status') if len(hit)==1 else None,'isMp':hit[0].get('isMp') if len(hit)==1 else None})
+          e.update(market_rows=len(market),price_match=sum(x['sellerPrice'] is not None for x in rows),status_counts=dict(Counter(x['wbStatus'] for x in rows)),rows=rows,observed_at=stamp())
+          c.put(k+':result',e)
+          PY
