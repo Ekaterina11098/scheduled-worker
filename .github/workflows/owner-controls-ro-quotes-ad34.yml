@@ -1,0 +1,47 @@
+name: Read regular promotion membership
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-ad34.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-ad34, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read regular promotion membership ad34'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from datetime import datetime,timezone
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_stocked_sku:ad33:v1'
+          validate_identity(c,w)
+          a=c.get('china_agent:owner_eco_sale:2026-12-21:0944:promos');assert a and a.get('http')==200
+          now=datetime.now(timezone.utc)
+          def dt(x):return datetime.fromisoformat(x.replace('Z','+00:00'))
+          active=[x for x in a['promotions'] if dt(x['startDateTime']) <= now <= dt(x['endDateTime'])]
+          results=[]
+          for x in active:
+           if x.get('type')!='regular':continue
+           for active_param in ('true','false'):
+            for off in range(0,2000,100):
+             h=requests.get('https://dp-calendar-api.wildberries.ru/api/v1/calendar/promotions/nomenclatures',headers={'Authorization':w.token},params={'promotionID':x['id'],'inAction':active_param,'limit':100,'offset':off},timeout=(8,30),allow_redirects=False)
+             j=h.json() if h.ok else {}
+             rows=(j.get('data') or {}).get('nomenclatures') or []
+             results.append({'id':x['id'],'participation_requested':active_param,'offset':off,'http':h.status_code,'retry':h.headers.get('Retry-After'),'rows':rows})
+             if not h.ok or len(rows)<100:break
+             time.sleep(1)
+            time.sleep(1)
+          c.put(k+':regular_promo',{'observed_at':stamp(),'active_calendar':active,'checks':results,'wb_writes':0})
+          PY
