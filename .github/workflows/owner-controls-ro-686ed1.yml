@@ -1,0 +1,37 @@
+name: Scheduled control read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-686ed1.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-686ed1, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled controls 686ed1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:scoped_offer_control:686ed1';a=c.get(k)
+          assert a and 1<=len(a['ids'])<=2
+          validate_identity(c,w)
+          e={'at':stamp(),'wb_writes':0}
+          try:
+           r=requests.get('https://advert-api.wildberries.ru/api/advert/v4/fullstats',headers={'Authorization':w.token},params={'advertIds':','.join(map(str,a['ids'])),'beginDate':a['from'],'endDate':a['to']},timeout=(8,42),allow_redirects=False)
+           d=r.json() if r.ok else {}
+           e.update(http=r.status_code,retry=r.headers.get('Retry-After'),rows=[x for x in d.get('rows',[]) if x.get('nmId')==a['nm']])
+          except (requests.RequestException,ValueError):e.update(http=0)
+          c.put(k+':result',e)
+          PY
