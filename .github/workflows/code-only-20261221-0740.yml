@@ -1,0 +1,116 @@
+name: Apply approved legacy codes once
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/code-only-20261221-0740.yml']
+permissions: {}
+concurrency:
+  group: code-only-20261221-0740
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install --quiet requests==2.32.5
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,requests,time,datetime,hashlib,json,uuid
+          env=os.environ
+          now=lambda:datetime.datetime.now(datetime.timezone.utc)
+          stamp=lambda:now().isoformat()
+          key='ms_code_only:20261221:0740:v1'
+          db=env['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
+          sk=env['SUPABASE_SECRET_KEY']
+          auth={'apikey':sk,'Authorization':'Bearer '+sk}
+          base='https://api.moysklad.ru/api/remap/1.2/entity/'
+          ms={'Authorization':'Bearer '+env['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip','Content-Type':'application/json'}
+          def getdb(k):
+           r=requests.get(db,headers=auth,params={'cache_key':'eq.'+key+k,'select':'payload,updated_at'},timeout=25)
+           assert r.status_code==200
+           return r.json()
+          def save(k,v):
+           r=requests.post(db,headers={**auth,'Prefer':'return=minimal'},json={'cache_key':key+k,'payload':v,'updated_at':stamp(),'expires_at':(now()+datetime.timedelta(days=14)).isoformat()},timeout=40)
+           assert r.status_code==201
+          if getdb(':before') or getdb(':result'):quit()
+          a=getdb('')[0]
+          assert 0 <= (now()-datetime.datetime.fromisoformat(a['updated_at'])).total_seconds()<3600
+          raw=a['payload']['plan']
+          assert hashlib.sha256(raw.encode()).hexdigest()=='1fe22d9baeb99135b282e4890cf52601a197e7740116172fe2f9dce84861c92e'
+          plan=json.loads(raw)
+          assert len(plan)==len(set(x[0] for x in plan))==len(set(x[1] for x in plan))==5
+          for uid,c,art in plan:assert str(uuid.UUID(uid))==uid
+          def read(path,params=None):
+           for i in range(3):
+            time.sleep(.33)
+            r=requests.get(base+path,headers=ms,params=params,timeout=45,allow_redirects=False)
+            if r.status_code==200:return r.json()
+            if r.status_code!=429 and r.status_code<500:break
+            time.sleep(3)
+           raise RuntimeError(str(r.status_code))
+          def product(uid):return read('product/'+uid)
+          def changes(p,b):return sorted(k for k in set(p)|set(b) if k not in ('updated','code') and p.get(k)!=b.get(k))
+          out=dict(run=env['GITHUB_RUN_ID'],start=stamp(),phase='check',receipts=[],totals={})
+          before={}
+          try:
+           codes={}
+           for kind in ['product','variant','bundle']:
+            for arc in ['false','true']:
+             count=0
+             for i in range(40):
+              j=read(kind,dict(limit=1000,offset=count,filter='archived='+arc))
+              for x in j['rows']:
+               codes.setdefault((x.get('code') or '').strip().casefold(),[]).append(x['id'])
+              count+=len(j['rows'])
+              if count==j['meta']['size']:break
+              assert j['rows']
+             else:raise RuntimeError('pages')
+             out['totals'][kind+arc]=count
+           for uid,c,art in plan:
+            out['checking']=c
+            assert codes.get(c)==[uid] and not codes.get(c+'-old')
+            b=product(uid)
+            assert b['id']==uid and b['code']==c and b['article']==art and b['archived']==False
+            before[uid]=b
+           out.pop('checking')
+           save(':before',before)
+           assert getdb(':before')[0]['payload']==before
+           out['phase']='apply'
+           for uid,c,art in plan:
+            out['checking']=c
+            assert product(uid)==before[uid]
+            assert read('product',{'filter':'code='+c+'-old','limit':1})['meta']['size']==0
+            target=c+'-old'
+            rec=dict(id=uid,old=c,target=target)
+            out['receipts'].append(rec)
+            try:
+             w=requests.put(base+'product/'+uid,headers=ms,json={'code':target},timeout=35,allow_redirects=False)
+             rec['http']=w.status_code
+            except requests.RequestException:rec['http']='unknown'
+            p=product(uid)
+            rec.update(actual=p.get('code'),other=changes(p,before[uid]),at=stamp())
+            assert rec['actual']==target and not rec['other']
+           out.pop('checking')
+           out['phase']='verify'
+           for rec in out['receipts']:
+            uid=rec['id']
+            p=product(uid)
+            rec.update(actual=p.get('code'),other=changes(p,before[uid]),at=stamp())
+            assert rec['actual']==rec['target'] and not rec['other']
+           out['phase']='verified'
+          except Exception as e:
+           out['error']=type(e).__name__
+           if isinstance(e,RuntimeError):out['reason']=str(e)
+           import traceback
+           out['line']=traceback.extract_tb(e.__traceback__)[-1].lineno
+          out['end']=stamp()
+          save(':result',out)
+          assert out['phase']=='verified'
+          print('Code-only update verified.')
