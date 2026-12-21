@@ -1,0 +1,55 @@
+name: Read review coverage
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-quotes-ad35.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-quotes-ad35, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read review coverage ad35'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests,time
+          from collections import Counter
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:scoped_stocked_sku:ad33:v1'
+          validate_identity(c,w)
+          pages=[]; by={}; seen=set(); complete=True
+          for answered in ('true','false'):
+           for skip in range(0,8000,1000):
+            r=requests.get('https://feedbacks-api.wildberries.ru/api/v1/feedbacks',headers={'Authorization':w.token},params={'isAnswered':answered,'take':1000,'skip':skip,'order':'dateDesc'},timeout=(8,45),allow_redirects=False)
+            try:j=r.json() if r.ok else {}
+            except ValueError:j={}
+            v=(j.get('data') or {}).get('feedbacks') or []
+            pages.append({'answer':answered,'http':r.status_code,'n':len(v),'offset':skip,'retry':r.headers.get('Retry-After'),'at':stamp()})
+            if not r.ok: complete=False;break
+            for x in v:
+             iid=x.get('id'); pd=x.get('productDetails') or {}; nm=pd.get('nmId')
+             if not iid or not nm or iid in seen:continue
+             seen.add(iid)
+             d=by.setdefault(nm,{'nmId':nm,'ratings':Counter(),'n':0,'text_n':0,'with_image':0,'last_date':None,'negative_examples':[]})
+             score=x.get('productValuation'); date=x.get('createdDate'); text=' / '.join(str(x.get(field) or '').strip() for field in ('text','pros','cons') if str(x.get(field) or '').strip())
+             d['ratings'][str(score)]+=1;d['n']+=1
+             if text:d['text_n']+=1
+             if x.get('photoLinks'):d['with_image']+=1
+             if date and (not d['last_date'] or date>d['last_date']):d['last_date']=date
+             if score and score<=3 and text and len(d['negative_examples'])<2:d['negative_examples'].append({'score':score,'text':text[:350],'date':date})
+            if len(v)<1000:break
+            if skip==7000:complete=False
+            time.sleep(.8)
+           time.sleep(.8)
+          c.put(k+':reviews',{'observed_at':stamp(),'pages':pages,'complete_for_available_feedback_feed':complete,'rows':list(by.values()),'unique_feedbacks':len(seen),'wb_writes':0})
+          PY
