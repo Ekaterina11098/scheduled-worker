@@ -1,0 +1,58 @@
+name: Read Sale promo eligibility
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale-read-98cc03.yml']
+permissions: {contents: read}
+concurrency: {group: owner-sale-read-98cc03, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read Sale promo eligibility 98cc03'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Verify stock and exact approved prices
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_APPLY_ROOT: china_agent:owner_eco_sale:2026-12-21:0944
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import os,time,requests
+          from datetime import datetime,timezone,timedelta
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k=os.environ['OWNER_APPLY_ROOT'];a=c.get(k+':approval')
+          assert a and a['cabinet']=='token_3'
+          validate_identity(c,w)
+          s={x[0] for x in a['scope']}
+          now=datetime.now(timezone.utc); t='%Y-%m-%dT%H:%M:%SZ'
+          def req(path,params):
+           time.sleep(0.7)
+           try:
+            r=requests.get('https://dp-calendar-api.wildberries.ru/api/v1/calendar/'+path,params=params,headers={'Authorization':w.token},timeout=(8,28),allow_redirects=False)
+            try: d=r.json() if r.ok else {}
+            except ValueError: d={}
+            return r.status_code,d.get('data',{}),r.headers.get('Retry-After')
+           except requests.RequestException: return 0,{},None
+          h,d,rt=req('promotions',{'startDateTime':(now-timedelta(days=1)).strftime(t),'endDateTime':(now+timedelta(days=14)).strftime(t),'allPromo':'true','limit':1000,'offset':0})
+          out={'at':stamp(),'http':h,'retry':rt,'promotions':d.get('promotions',[]),'checks':[],'wb_writes':0}
+          c.put(k+':promos',out)
+          for u in out['promotions']:
+           if u.get('type')!='regular':continue
+           for state in ('true','false'):
+            offset=0
+            while offset<=4000:
+             h,x,r=req('promotions/nomenclatures',{'promotionID':u['id'],'inAction':state,'limit':1000,'offset':offset})
+             data=x.get('nomenclatures',[])
+             out['checks'].append({'id':u['id'],'inAction':state,'http':h,'retry':r,'offset':offset,'n':len(data),'match':[q for q in data if q.get('id') in s]})
+             if h!=200 or len(data)<1000:break
+             offset+=1000
+            c.put(k+':promos',out)
+          PY
