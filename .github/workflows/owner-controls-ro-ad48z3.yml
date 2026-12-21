@@ -1,0 +1,45 @@
+name: Scheduled control read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-controls-ro-ad48z3.yml']
+permissions: {contents: read}
+concurrency: {group: owner-controls-ro-ad48z3, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scheduled controls ad48z3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB(); k='china_agent:scoped_rec_audit:ad48z3:v1';a=c.get(k)
+          assert a and 14<=len(a['ids'])<=17
+          validate_identity(c,w)
+          ids=','.join(map(str,a['ids'])); e={'at':stamp(),'wb_writes':0}
+          def get(path,params):
+           try:
+            r=requests.get('https://advert-api.wildberries.ru'+path,headers={'Authorization':w.token},params=params,timeout=(8,42),allow_redirects=False)
+            try:d=r.json() if r.ok else {}
+            except ValueError:d={}
+            return r.status_code,d,r.headers.get('Retry-After')
+           except requests.RequestException:return 0,{},None
+          h,x,ret=get('/api/advert/v3/adverts',{'advertIds':ids})
+          e.update(config_http=h,config_at=stamp(),config=x.get('adverts',[]))
+          h,d,ret=get('/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':a['day'],'endDate':a['day']})
+          e.update(stats_http=h,stats_at=stamp(),rows=d.get('rows',[]),retry=ret)
+          c.put(k+':result',e)
+          h,v,ret=get('/adv/v1/budget',{'id':a['scarf']})
+          c.put(k+':budget',{'at':stamp(),'http':h,'data':v,'wb_writes':0})
+          PY
