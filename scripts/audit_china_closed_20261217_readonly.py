@@ -110,4 +110,4 @@ for s in selected:
  print(json.dumps({"phase":"supply","result":result},ensure_ascii=False),flush=True)
 summary={"date_msk":DAY,"cabinet":CABINET,"checked":len(results),"verified":sum(x["status"]=="verified" for x in results),"requires_review":sum(x["status"]!="verified" for x in results),"total_expected_units":sum(x["wb_expected"] for x in results),"audit_at_utc":m.now(),"all_verified":all(x["status"]=="verified" for x in results)}
 print(json.dumps({"phase":"summary","result":summary},ensure_ascii=False),flush=True)
-if not selected:raise SystemExit("No closed WB China supplies found on the date; scope needs confirmation")
+if not selected:print(json.dumps({"phase":"no_closed_supplies","cabinet":CABINET,"day":DAY,"status":"no_closed_supplies_to_reconcile"}),flush=True)
