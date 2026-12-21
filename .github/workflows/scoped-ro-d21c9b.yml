@@ -1,0 +1,41 @@
+name: Scoped attribution read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/scoped-ro-d21c9b.yml']
+permissions: {contents: read}
+concurrency: {group: scoped-ro-d21c9b, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read scoped attribution d21c9b'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, requests, time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:scoped_rec_audit:d21c9b:v1'; a=c.get(k)
+          assert a and 1<=len(a['ads'])<=3
+          w=WB(); validate_identity(c,w)
+          if c.get(k+':result'): raise SystemExit
+          ids=','.join(str(q) for q in a['ads'])
+          e={'at':stamp(),'wb_writes':0}
+          def get(path,params):
+           h=requests.get('https://advert-api.wildberries.ru'+path,headers={'Authorization':w.token},params=params,timeout=(8,40),allow_redirects=False)
+           return h.status_code,h.json() if h.ok else {},h.headers.get('Retry-After')
+          h,d,r=get('/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':a['from'],'endDate':a['to']})
+          e.update(ads_http=h,retry=r,ads=d.get('rows'),ads_at=stamp());c.put(k+':result',e)
+          time.sleep(1)
+          h,d,r=get('/api/advert/v3/adverts',{'advertIds':ids})
+          e.update(cfg_http=h,cfg=d.get('adverts'),cfg_at=stamp());c.put(k+':result',e)
+          PY
