@@ -77,3 +77,5 @@ jobs:
 
 
 # Resume fresh read-only collection after WB cooldown; no prior writes sent.
+
+# Resume with per-request read cooldown handling, no FBO collection.
