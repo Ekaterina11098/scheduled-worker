@@ -1,0 +1,137 @@
+name: Apply approved Sale listing updates
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-sale-approved-7c19a5.yml']
+permissions: {contents: read}
+concurrency: {group: owner-sale-approved-7c19a5, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply approved Sale listing updates 7c19a5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Verify stock and exact approved prices
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          OWNER_APPLY_ROOT: china_agent:owner_eco_sale:2026-12-21:0944
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import copy,os,time,requests
+          from datetime import datetime,timezone
+          from decimal import Decimal as D
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache(); w=WB(); k=os.environ['OWNER_APPLY_ROOT']; a=c.get(k+':approval')
+          assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
+          def authority():
+           assert a and c.get(k+':approval')==a and a['cabinet']=='token_3' and a['tag']=='SALE'
+           assert datetime.now(timezone.utc)<datetime.fromisoformat(a['expires'])
+          authority();validate_identity(c,w)
+          ss={x[0]:x[1:] for x in a['scope']}
+          assert len(ss)==5 and all(D(new)<D(old) for article,old,new in ss.values())
+          e={'status':'checking','at':stamp(),'items':{},'price_writes':0,'tag_writes':0,'promo_writes':0,'ad_writes':0}
+          for n,(article,old,new) in ss.items():
+           e['items'][str(n)]={'article':article,'old':old,'target':new}
+          if not c.create(k+':execution',e):raise SystemExit
+          def save(): c.put(k+':execution',copy.deepcopy(e))
+          def req(method,domain,path,params=None,body=None):
+           assert domain in ('discounts-prices-api','content-api')
+           time.sleep(0.7)
+           try:
+            r=requests.request(method,'https://'+domain+'.wildberries.ru'+path,params=params,json=body,headers={'Authorization':w.token},timeout=(8,35),allow_redirects=False)
+            try: d=r.json()
+            except ValueError: d={}
+            return r.status_code,d,r.headers.get('Retry-After') or r.headers.get('X-Ratelimit-Retry')
+           except requests.RequestException: return 0,{},None
+          def require(req):
+           h,j,_=req
+           assert h==200 and isinstance(j,dict) and not j.get('error'), 'WB HTTP '+str(h)
+           return j.get('data',j)
+          def card(n):
+           q=require(req('POST','content-api','/content/v2/get/cards/list',body={'settings':{'cursor':{'limit':25},'filter':{'textSearch':str(n),'withPhoto':-1}}}))
+           z=next((x for x in q.get('cards',[]) if x.get('nmID')==n),None)
+           assert z and z.get('vendorCode')==ss[n][0],'Card identity mismatch'
+           return z
+          def price(n):
+           q=require(req('GET','discounts-prices-api','/api/v2/list/goods/filter',params={'filterNmID':n,'limit':100,'offset':0}))
+           z=next((x for x in q.get('listGoods',[]) if x.get('nmID')==n),None)
+           assert z and z['vendorCode']==ss[n][0] and z['currencyIsoCode4217']=='CNY' and not z.get('editableSizePrice') and z.get('sizes'),'Price identity mismatch'
+           return z
+          def amounts(z):return {D(str(u['discountedPrice'])) for u in z['sizes']}
+          def tags(q):return sorted({x['id'] for x in q.get('tags',[])})
+          try:
+           label=require(req('GET','content-api','/content/v2/tags'))
+           label=label if isinstance(label,list) else label.get('tags',[])
+           sale=[r['id'] for r in label if r.get('name')=='SALE'];assert len(sale)==1,'Sale label not unique'
+           sale=sale[0];e['sale_id']=sale;save()
+           rows=[]; base={}
+           for n,(article,old,new) in ss.items():
+            it=e['items'][str(n)]
+            try:
+             q=card(n);g=price(n);base[n]=g
+             it.update(tags_before=tags(q),price_before=[str(x) for x in amounts(g)],discount_before=g['discount'],club_before=g['clubDiscount'])
+             if amounts(g)=={D(new)}: it['price_status']='already_at_target'
+             elif amounts(g)!={D(old)}: it['price_status']='changed_baseline'
+             elif (c.get('china_agent:price_write_lock:v1:'+str(n)) or {}).get('status') in ('submitting','submitted','uncertain'): it['price_status']='existing_price_lock'
+             else:
+              discount=int(g['discount'])
+              raw=D(new)*100/(100-discount)
+              if raw!=raw.to_integral_value(): discount=50;raw=D(new)*2
+              assert raw>0 and raw*(100-discount)/100==D(new)
+              data={'nmID':n,'price':int(raw),'discount':discount}
+              it['price_status']='ready';rows.append(data)
+            except Exception as x: it['preflight_error']=str(x)[:130]
+            save()
+           if rows:
+            authority()
+            assert c.create(k+':price_once',{'at':stamp()})
+            e.update(status='submitting_prices',price_writes=1,price_sent_at=stamp());save()
+            for row in rows:
+             c.put('china_agent:price_write_lock:v1:'+str(row['nmID']),{'status':'submitting','execution':k+':execution','created_at':stamp()})
+            h,j,rt=req('POST','discounts-prices-api','/api/v2/upload/task',body={'data':rows})
+            task=(j.get('data') or {}).get('id') if isinstance(j,dict) else None
+            e.update(upload_http=h,upload_retry=rt,upload_id=task,upload_error=j.get('errorText') if isinstance(j,dict) else None);save()
+           # Apply only the existing SALE label; preserve every other label present at the time of writing.
+           for n,it in e['items'].items():
+            n=int(n)
+            try:
+             q=card(n); prev=tags(q); target=sorted(set(prev)|{sale});it['tags_before_write']=prev
+             if prev!=target:
+              authority()
+              assert c.create(k+':tag_once:'+str(n),{'at':stamp()})
+              e['tag_writes']+=1;save()
+              h,j,rt=req('POST','content-api','/content/v2/tag/nomenclature/link',body={'nmID':n,'tagsIDs':target})
+              it.update(tag_http=h,tag_error=j.get('errorText') if isinstance(j,dict) else None,tag_retry=rt)
+             after=tags(card(n));it.update(tag_after=after,tag_verified=sale in after and set(prev)<=set(after));save()
+            except Exception as x:it['tag_issue']=str(x)[:130];save()
+           if e.get('upload_id'):
+            for _ in range(10):
+             h,j,_=req('GET','discounts-prices-api','/api/v2/history/tasks',params={'uploadID':e['upload_id']})
+             state=(j.get('data') or {}) if isinstance(j,dict) else {}
+             e.update(upload_state=state,history_http=h);save()
+             if state.get('status') in (3,4,5,6):break
+             time.sleep(4)
+           for n,(article,old,new) in ss.items():
+            it=e['items'][str(n)]
+            try:
+             g=price(n);it['price_after']=[str(x) for x in amounts(g)];it['club_after']=g.get('clubDiscount')
+             good=amounts(g)=={D(new)} and (n not in base or g.get('clubDiscount')==base[n].get('clubDiscount'))
+             it['price_verified']=good
+             if it.get('price_status')=='ready':
+              c.put('china_agent:price_write_lock:v1:'+str(n),{'status':'done' if good else 'uncertain','execution':k+':execution','upload_id':e.get('upload_id'),'readback':g})
+             if not it.get('tag_verified') and 'tags_before_write' in it:
+              after=tags(card(n));it.update(tag_after=after,tag_verified=sale in after and set(it['tags_before_write'])<=set(after))
+            except Exception as x:it['readback_issue']=str(x)[:130]
+            save()
+           e.update(status='verified' if all(i.get('price_verified') and i.get('tag_verified') for i in e['items'].values()) else 'partial',verified_at=stamp());save()
+          except Exception as x:
+           e.update(status='blocked_or_partial',reason=type(x).__name__+': '+str(x)[:160],checked_at=stamp());save();raise
+          PY
