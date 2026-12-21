@@ -12,5 +12,5 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api repos/Ekaterina11098/scheduled-worker/actions/runs/50815812256 --jq '{name,status}'
-          gh api -X POST repos/Ekaterina11098/scheduled-worker/actions/runs/50815812256/cancel
+          gh api repos/Ekaterina11098/scheduled-worker/actions/runs/50818987827 --jq '{name,status}'
+          gh api -X POST repos/Ekaterina11098/scheduled-worker/actions/runs/50818987827/cancel
