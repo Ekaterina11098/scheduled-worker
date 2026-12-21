@@ -36,6 +36,10 @@ with runtime_db() as lease:
    g.api=read_retry_api
    # Restoration uses physical MSK and accepted orders; FBO is a separate pool.
    g.load_cabinet_fbo=lambda token,cards:None
+   # Each publication pool is physical-store specific. GZ stocks cannot consume MSK.
+   def moscow_warehouses(token):
+    return [[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
+   g.cached_wb_warehouse_ids=moscow_warehouses
    try:
     for attempt in range(6):
      try:
