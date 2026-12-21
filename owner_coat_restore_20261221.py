@@ -26,7 +26,13 @@ with runtime_db() as lease:
     if time.monotonic()-last[0]>=90:verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
    g.check_run_budget=budget
    try:
-    d=m.execute(g,s);readback=m.read(g)
+    for attempt in range(6):
+     try:
+      d=m.execute(g,s);readback=m.read(g);break
+     except g.RateLimited as ex:
+      if attempt==5:raise
+      time.sleep(max(1,getattr(ex,'wait',30))+2)
+      budget()
     d['post_complete_readback']={str(k):v for k,v in readback.items()};d['post_complete_readback_at']=time.time()
     with s.transaction():m.save(s,d)
     seal('china-trash-zero',d)
