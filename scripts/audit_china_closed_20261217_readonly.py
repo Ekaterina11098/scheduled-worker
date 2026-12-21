@@ -15,6 +15,7 @@ class ReadOnly(m.Transport):
    raise m.Stop("Write blocked by audit transport")
   return super().request(base,path,method,body,params)
 
+os.environ["WB_TOKEN_3"]=os.environ["WB_TOKEN_"+{"china":"3","ip":"2","ooo":"1"}[CABINET]]
 t=ReadOnly()
 db=ScopedCache(t,CABINET)
 config=db.get("fbs_document_chain:"+CABINET+":config:v1")
