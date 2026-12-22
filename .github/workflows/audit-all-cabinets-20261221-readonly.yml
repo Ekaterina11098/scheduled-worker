@@ -32,3 +32,5 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           PYTHONPATH: scripts
         run: python -u scripts/audit_china_closed_20261217_readonly.py
+
+# Revalidate classification for legitimate zero-closed-supply days.
