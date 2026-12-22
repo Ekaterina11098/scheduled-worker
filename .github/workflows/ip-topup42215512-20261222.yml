@@ -1,7 +1,6 @@
 name: IP owner single2000 Dec22
 on:
-  push:
-    paths: ['.github/workflows/ip-topup42215512-20261222.yml']
+  workflow_dispatch:
 permissions: {contents: read}
 concurrency:
   group: wb-ip-advertising-agent
