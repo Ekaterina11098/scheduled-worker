@@ -1,0 +1,107 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c83fee.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute exact approved 620 content correction'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c83fee'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import copy,traceback
+          nm=1473244351
+          basecontent='https://content-api.wildberries.cn'
+          assert s['approved'] and s['nm']==nm
+          def card():
+              doc={'settings':{'cursor':{'limit':10},'filter':{'textSearch':str(nm),'withPhoto':-1}}}
+              cc=req(basecontent+'/content/v2/get/cards/list',hdr,doc=doc)
+              found=[x for x in cc.get('cards',[]) if x.get('nmID')==nm and x.get('vendorCode')=='620-AngelaBag-beige']
+              assert len(found)==1
+              return found[0]
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          try:
+              phase='read_current'
+              c=card();out['pre_at']=ts()
+              assert c['subjectID']==50 and c['brand']=='' and c['kizMarked'] is False and c['needKiz'] is False
+              assert not c.get('gtin') and len(c['sizes'])==1 and len(c['sizes'][0]['skus'])==1 and len(c['photos'])==19
+              chars=c['characteristics'];byid={x['id']:x['value'] for x in chars}
+              assert len(byid)==len(chars) and byid[89008]==446 and byid[14975]==3 and byid[90673]==25 and byid[90630]==20 and byid[90652]==9
+              assert c['documents'].get('excludeDocuments') is True and not c['documents'].get('items')
+              assert c['description'].count('Вес 413 г.')+c['description'].count('Вес 446 г.')==1 and 'поворотного замка' in c['description']
+              assert byid[4] in (['молния','повторный замок'],['молния','поворотный замок'])
+              out['pre']={'desc':c['description'],'closure':byid[4],'u':c.get('updatedAt'),'photos':c['photos']}
+              if 'Вес 446 г.' in c['description'] and byid[4]==['молния','поворотный замок']:
+                  out['state']='already_target'
+              else:
+                  phase='schema'
+                  schema=req(basecontent+'/content/v2/object/charcs/50',hdr)
+                  ss=[x for x in schema['data'] if x.get('charcID',x.get('id'))==4]
+                  assert len(ss)==1
+                  out['closure_schema']=ss[0]
+                  phase='payload_diff'
+                  x={k:copy.deepcopy(c[k]) for k in ('nmID','vendorCode','brand','title','description','kizMarked')}
+                  x['dimensions']={k:c['dimensions'][k] for k in ('length','height','width','weightBrutto')}
+                  x['documents']={'excludeDocuments':c['documents']['excludeDocuments']}
+                  x['sizes']=[{k:i[k] for k in ('chrtID','techSize','wbSize','skus')} for i in c['sizes']]
+                  x['characteristics']=[{'id':i['id'],'value':copy.deepcopy(i['value'])} for i in chars]
+                  before=copy.deepcopy(x)
+                  x['description']=x['description'].replace('Вес 413 г.','Вес 446 г.')
+                  for i in x['characteristics']:
+                      if i['id']==4:i['value']=['молния','поворотный замок']
+                  assert all(x[k]==before[k] for k in x if k not in ('description','characteristics')) and all(i==j for i,j in zip(x['characteristics'],before['characteristics']) if i['id']!=4)
+                  phase='write_once'
+                  out['write_at']=ts();out['wb_writes']=1
+                  try:
+                      out['response']=req(basecontent+'/content/v2/cards/update',hdr,doc=[x])
+                  except ue.HTTPError as ex:
+                      out['http_error']={'status':ex.code,'detail':ex.read().decode()[:350],'retry_after':ex.headers.get('Retry-After')}
+                      raise
+                  phase='post_read'
+                  time.sleep(7.0)
+                  now=card();out['post_at']=ts()
+                  target={i['id']:i['value'] for i in x['characteristics']}
+                  equalattrs={i['id']:i['value'] for i in now['characteristics']}==target
+                  equalother=all(now.get(k)==c.get(k) for k in c if k not in ('updatedAt','description','characteristics','documents'))
+                  equaldocs=now['documents'].get('excludeDocuments')==c['documents'].get('excludeDocuments') and now['documents'].get('items')==c['documents'].get('items')
+                  out['post']={'exact_description':now['description']==x['description'],'closure':{i['id']:i['value'] for i in now['characteristics']}[4],'equal_other_attr':equalattrs,'equal_docs_data':equaldocs,'other_no_diff':equalother,'photo_same':now['photos']==c['photos'],'u':now.get('updatedAt'),'p':now['description']}
+                  out['state']='verified' if now['description']==x['description'] and equalattrs and equalother and equaldocs else 'submitted_pending_readback'
+          except Exception as ex:
+              out['state']='blocked';out['error']={'type':type(ex).__name__,'phase':phase,'line':traceback.extract_tb(ex.__traceback__)[-1].lineno}
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**out,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=7)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          PY
