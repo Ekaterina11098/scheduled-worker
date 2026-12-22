@@ -1,0 +1,86 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c83fba.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read one scoped FBS anomaly window'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          RUA: ${{ secrets.WB_TOKEN_1 }}
+          RUB: ${{ secrets.WB_TOKEN_2 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c83fba'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          out['read_at']=dt.datetime.now(dt.timezone.utc).isoformat()
+          endpoint='https://marketplace-api.wildberries.ru/api/v3/orders'
+          center=dt.timezone(dt.timedelta(hours=3))
+          def to_dt(x):return dt.datetime.fromisoformat(x.replace('Z','+00:00'))
+          def read(slot):
+              token=os.environ.get(slot)
+              if not token:return {'status':'missing'}
+              auth={'Authorization':token,'Content-Type':'application/json'}
+              try:
+                  who=req('https://common-api.wildberries.ru/api/v1/seller-info',auth)
+                  country=str(who.get('country','')).lower(); name=str(who.get('name','')).upper().strip()
+                  is_ip=country=='ru' and name.startswith(('ИП','ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ'))
+                  is_ooo=country in ('kg','kgz') and (name.startswith(('ООО','ОСОО','ОБЩЕСТВО')) or slot=='RUA')
+                  if not (is_ip or is_ooo):return {'status':'identity_not_matched','country':country,'entity_type':name.split()[0] if name else ''}
+                  key='IP' if is_ip else 'OOO'
+                  outa={'status':200,'country':country,'cabinet':key,'days':{}}
+                  for day in s['dates']:
+                      try:
+                          lo=to_dt(day+'T09:00:00+03:00');end=to_dt(day+'T16:24:00+03:00')
+                          batch=req(endpoint,auth,q={'dateFrom':int(lo.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':0})['orders']
+                          if len(batch)>=1000:outa['days'][day]={'status':'incomplete_page'};continue
+                          rows=sorted({x['id']:x['createdAt'] for x in batch if not x.get('isZeroOrder',False) and lo<=to_dt(x['createdAt'])<end}.items(),key=lambda z:z[1])
+                          rec=[]
+                          for start,stop in s['windows']:
+                              x=to_dt(day+'T'+start+'+03:00');y=to_dt(day+'T'+stop+'+03:00')
+                              w=[z for z in rows if x<to_dt(z[1])<y]; before=[z for z in rows if to_dt(z[1])<=x];after=[z for z in rows if to_dt(z[1])>=y]
+                              rec.append({'n':len(w),'inner':w if day==s['dates'][0] else None,'before':before[-1] if before else None,'after':after[0] if after else None,'first':w[0] if w else None,'last':w[-1] if w else None})
+                          outa['days'][day]={'status':200,'n':len(rows),'windows':rec}
+                      except ue.HTTPError as ex:
+                          outa['days'][day]={'status':ex.code,'retry_after':ex.headers.get('Retry-After')}
+                          if ex.code in (401,403,429):break
+                      time.sleep(0.7)
+                  return outa
+              except ue.HTTPError as ex:return {'status':ex.code,'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'type':type(ex).__name__}
+          out['results']=[read(i) for i in ('RUA','RUB')]
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**out,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=7)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          PY
