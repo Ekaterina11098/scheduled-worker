@@ -1,0 +1,91 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c83fcb.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact candidate pilot prerequisites'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c83fcb'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          nm=s['nm']; target=s['target']
+          out['read_at']=dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,host=url):
+              try:return {'status':200,'body':req(host+path,hdr,q,doc)}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:280],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          c=call('/adv/v1/promotion/count')
+          try:
+              ids=sorted({x['advertId'] for z in c['body']['adverts'] if z['status'] in (9,11) for x in z['advert_list']}|{target})
+              assert 1<len(ids)<=50
+              cfgs=call('/api/advert/v2/adverts',{'ids':','.join(map(str,ids))})['body']['adverts']
+              out['census']={'requested':len(ids),'returned':len(cfgs),'present':[{'id':i['id'],'status':i['status'],'p':i['settings']['placements'],'bids':y['bids_kopecks']} for i in cfgs for y in i['nm_settings'] if y['nm_id']==nm]}
+              k=next(i for i in cfgs if i['id']==target);out['target']={'id':target,'status':k['status'],'currency':k['currency'],'m':len(k['nm_settings']),'settings':k['settings'],'restrictions':k.get('restrictions'),'times':k.get('timestamps'),'peers_subject50_at28':sum(1 for y in k['nm_settings'] if y.get('subject',{}).get('id')==50 and y['bids_kopecks']['search']==28)}
+          except Exception as ex:out['census_error']=type(ex).__name__
+          cc=call('/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':10},'filter':{'textSearch':str(nm),'withPhoto':-1}}},host='https://content-api.wildberries.cn')
+          try:
+              ca=next(x for x in cc['body']['cards'] if x['nmID']==nm)
+              ch=[z['chrtID'] for z in ca['sizes']]
+              st=call('/api/v3/stocks/2126188',doc={'chrtIds':ch},host='https://marketplace-api.wildberries.cn')
+              out['stock_MSK']=sum(z['amount'] for z in st['body']['stocks'] if z['chrtId'] in ch)
+              out['vendor']=ca['vendorCode']
+          except Exception as ex:out['stock_error']=type(ex).__name__
+          out['minimum']=call('/api/advert/v1/bids/min',doc={'advert_id':target,'nm_ids':[nm],'payment_type':'cpc','placement_types':['search']})
+          e=call('/adv/v2/supplier/nms',doc=[50])
+          try:
+              def has(x):
+                  if isinstance(x,list):return any(has(y) for y in x)
+                  if isinstance(x,dict):return x.get('nm',x.get('nmId',x.get('nm_id')))==nm or any(has(y) for y in x.values())
+                  return False
+              out['eligible']={'status':e['status'],'found':has(e.get('body'))}
+          except Exception as ex:out['eligible_error']=type(ex).__name__
+          ids=','.join(map(str,sorted({target}|{i['id'] for i in out.get('census',{}).get('present',[])})))
+          v=call('/api/advert/v4/fullstats',{'advertIds':ids,'beginDate':s['date'],'endDate':s['date']})
+          out['v4']={k:x for k,x in v.items() if k!='body'};out['v4']['rows']=[]
+          def scan(o,ctx={}):
+              if isinstance(o,list):
+                  for i in o:scan(i,ctx)
+              elif isinstance(o,dict):
+                  if o.get('nmId',o.get('nm_id'))==nm:out['v4']['rows'].append({**ctx,**o})
+                  else:
+                      cc={**ctx,**{k:o[k] for k in ['conversionType','placement','date','advertId'] if k in o}}
+                      for z in o.values():scan(z,cc)
+          scan(v.get('body'))
+          at=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':result','payload':{**out,'observed_at':at.isoformat()},'updated_at':at.isoformat(),'expires_at':(at+dt.timedelta(days=7)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          PY
