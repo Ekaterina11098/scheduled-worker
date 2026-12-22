@@ -1,0 +1,81 @@
+name: Read current Kirov pickup returns for all three authorized cabinets
+'on':
+  push:
+    branches:
+    - main
+    paths:
+    - .github/workflows/read-requested-kirov-returns-20261222.yml
+  workflow_dispatch: null
+permissions:
+  contents: read
+concurrency:
+  group: kirov-return-review-20261222
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        sparse-checkout: scripts
+    - name: Read only seller returns; keep source rows privately
+      shell: python
+      env:
+        WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+        WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+        WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        PICKUP_REVIEW_ROOT: 'return_pickup_review:kirov:20261222:'
+      run: "\"\"\"Read seller return reports only; retain address-matching records\
+        \ privately.\"\"\"\nimport sys,os,json,gzip,urllib.request,urllib.error,urllib.parse,time,datetime\
+        \ as dt,concurrent.futures,collections,re\nsys.path.insert(0,'scripts')\n\
+        import fbs_document_chain as m\nROOT=os.environ['PICKUP_REVIEW_ROOT'];assert\
+        \ ROOT.startswith('return_pickup_review:') and ROOT.endswith(':')\ndef dbnew():return\
+        \ m.Cache(m.Transport())\ncfg=dbnew().get(ROOT+'request:v1');assert cfg['status']=='authorized_read_only'\
+        \ and cfg['wb_writes'] is False\nclass NoRedirect(urllib.request.HTTPRedirectHandler):\n\
+        \ def redirect_request(self,*args,**kwargs):raise RuntimeError('Redirect blocked')\n\
+        def candidate(address):\n words=re.findall(r'[а-яё0-9]+',str(address).casefold().replace('ё','е'))\n\
+        \ return 'киров' in words\ndef readcab(cab):\n db=dbnew();token=os.environ['WB_TOKEN_'+{'ip':'2','ooo':'1','china':'3'}[cab]]\n\
+        \ opener=urllib.request.build_opener(NoRedirect);previous=db.get(ROOT+cab+':source:v1')\
+        \ or {}\n if previous.get('status')=='complete':return {'cabinet':cab,'status':'complete'}\n\
+        \ out=previous or {'cabinet':cab,'started_at':m.now(),'reports':{},'address_candidates':{},'page_keys':[]}\n\
+        \ next_at=0\n if previous.get('http')==429:\n  rh={k.lower():v for k,v in\
+        \ previous.get('rate_headers',{}).items()};retry=max(float(rh.get('x-ratelimit-retry',0)),float(rh.get('x-ratelimit-reset',0)))\n\
+        \  next_at=m.stamp(previous['at']).timestamp()+retry+5\n out.update(status='reading',run_id=os.environ.get('GITHUB_RUN_ID'))\n\
+        \ def save():db.put(ROOT+cab+':source:v1',out)\n def progress(stage,**extra):db.put(ROOT+cab+':progress:v1',{'at':m.now(),'stage':stage,**extra,'run_id':os.environ.get('GITHUB_RUN_ID')})\n\
+        \ save()\n try:\n  for typ in cfg['statuses']:\n   if out.get('reports',{}).get(typ,{}).get('complete'):continue\n\
+        \   offset=0;total=None;matches=[];byaddress=collections.Counter();page_number=0\n\
+        \   while True:\n    delay=next_at-time.time()\n    if delay>0:\n     progress('respecting_api_limit',seconds_remaining=int(delay)+1,report=typ,offset=offset)\n\
+        \     while next_at>time.time():time.sleep(min(20,next_at-time.time()))\n\
+        \    progress('reading_'+typ,offset=offset,total=total)\n    params={'dateFrom':cfg['read_from'],'dateTo':cfg['read_to'],'status':typ,'limit':1000,'offset':offset}\n\
+        \    url='https://seller-analytics-api.wildberries.ru/api/analytics/v1/item-returns?'+urllib.parse.urlencode(params)\n\
+        \    req=urllib.request.Request(url,headers={'Authorization':token,'Accept':'application/json','Accept-Encoding':'gzip'})\n\
+        \    try:\n     with opener.open(req,timeout=90) as response:\n      raw=response.read();http=response.status;headers={k.lower():v\
+        \ for k,v in response.headers.items() if k.lower().startswith(('x-ratelimit','retry-after'))}\n\
+        \      if response.headers.get('Content-Encoding')=='gzip':raw=gzip.decompress(raw)\n\
+        \      data=json.loads(raw) if raw else {'count':0,'report':[]}\n    except\
+        \ urllib.error.HTTPError as error:\n     out.update(status='source_error',http=error.code,failed_status=typ,failed_offset=offset,at=m.now(),rate_headers={k:v\
+        \ for k,v in error.headers.items() if k.lower().startswith(('x-ratelimit','retry-after'))});save();progress('source_error',http=error.code,report=typ,offset=offset);return\
+        \ {'cabinet':cab,'status':'source_error'}\n    assert http in (200,204) and\
+        \ isinstance(data.get('report'),list) and isinstance(data.get('count'),int),'Unexpected\
+        \ report schema'\n    page=data['report'];count=data['count']\n    if total\
+        \ is None:total=count\n    assert count==total,'Report changed during pagination;\
+        \ refresh required'\n    selected=[r for r in page if candidate(r.get('dstOfficeAddress'))]\n\
+        \    for r in selected:byaddress[r.get('dstOfficeAddress','')]+=1\n    matches+=selected;key=ROOT+cab+':'+typ+':page:'+str(page_number)\n\
+        \    db.put(key,{'at':m.now(),'request':params,'http':http,'count':count,'page_rows':len(page),'matching_rows':selected,'rate_headers':headers})\n\
+        \    out['page_keys'].append(key);offset+=len(page);page_number+=1;out['reports'][typ]={'count':total,'fetched':offset,'matching_count':len(matches),'complete':offset==total,'pages':page_number,'status_counts':dict(collections.Counter(str(r.get('returnStatus'))\
+        \ for r in matches)),'rate_headers':headers};save()\n    remaining=float(headers.get('x-ratelimit-remaining','0')\
+        \ or 0)\n    reset=float(headers.get('x-ratelimit-reset','60') or 60)\n  \
+        \  if reset>time.time()-86400:reset=max(0,reset-time.time())\n    interval=1805\
+        \ if cab in ('ip','ooo') and headers.get('x-ratelimit-limit')=='1' else max(reset,1)+1\n\
+        \    next_at=time.time()+(1 if remaining>0 else interval)\n    if offset==total:break\n\
+        \    assert page and offset<total and page_number<300,'Incomplete or oversized\
+        \ report'\n   out['address_candidates'][typ]=dict(byaddress)\n  out.update(status='complete',completed_at=m.now());save();progress('complete');return\
+        \ {'cabinet':cab,'status':'complete'}\n except Exception as e:\n  out.update(status='error',error_type=type(e).__name__,error=str(e),at=m.now());save();progress('error',error_type=type(e).__name__);return\
+        \ {'cabinet':cab,'status':'error'}\nwith concurrent.futures.ThreadPoolExecutor(max_workers=3)\
+        \ as pool:\n results=list(pool.map(readcab,cfg['cabinets']))\ndbnew().put(ROOT+'read_result:v1',{'at':m.now(),'results':results,'status':'complete'\
+        \ if all(x['status']=='complete' for x in results) else 'incomplete'})\nprint('Requested\
+        \ return report read finished; private source records retained.')\n\n"
