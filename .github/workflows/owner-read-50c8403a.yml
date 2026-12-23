@@ -1,0 +1,100 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c8403a.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Delete only owner confirmed unfunded China draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - run: pip install requests==2.32.5
+      - name: Verify and delete exact unfunded draft only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c8403a'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          ad=43059968
+          assert s.get('owner')=='23Dec09:30:30' and s.get('draft')==ad and s.get('confirmed_permanent_delete') is True
+          ids=[ad,42068228,41332083,41155909,41298169,41270309,40933588,41055480,42964803]
+          p=pair(ids)
+          b=call('/api/advert/v2/budget',doc={'advertIds':[ad]})
+          def put(label,x):
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':ts()},'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          put('pre',{'cfg':p,'budget':b,'wb_writes':0})
+          q=p.get('v2',{}).get(ad,{});w=p.get('v3',{}).get(ad,{})
+          assert q and w and q['status']==w['status']==4 and q['currency']==w['currency']=='CNY' and q['settings']['name']=='Китай · Поиск · 422 Andrea + 545 Gazel · 23.12' and not q['t'].get('started') and not w['t'].get('started')
+          assert set(q['members'])==set(w['members'])=={1473242569,1473243452}
+          assert b.get('status')==200 and b['body']['adverts']==[{'advertId':ad,'currency':'CNY','total':0}]
+          for v in ('v2','v3'):
+              for i,n in ((42068228,1473242569),(41332083,1473243452)):
+                  assert p[v][i]['status']==9 and p[v][i]['members'][n]['search']==28
+          reply=call('/adv/v0/delete',q={'id':ad},method='GET')
+          put('delete',{'reply':reply,'ad':ad,'wb_delete_calls':1})
+          time.sleep(3)
+          count=call('/adv/v1/promotion/count')
+          post=pair(ids)
+          if not all(i in post.get('v2',{}) and i in post.get('v3',{}) for i in ids[1:]): post=pair(ids[1:])
+          def locate(r):return [{'status':h['status'],'changeTime':x.get('changeTime')} for h in (r.get('body') or {}).get('adverts',[]) for x in h.get('advert_list',[]) if x.get('advertId')==ad]
+          found=locate(count)
+          put('result',{'ad':ad,'reply':reply,'cfg':post,'registry':found,'registry_http':count.get('status'),'unchanged_active':{v:{i:p[v][i]==post.get(v,{}).get(i) for i in ids[1:]} for v in ('v2','v3')},'wb_delete_calls':1})
+          if reply.get('status')==200:
+              time.sleep(190)
+              count=call('/adv/v1/promotion/count')
+              final=pair([ad,42068228,41332083])
+              put('delayed',{'ad':ad,'registry':locate(count),'registry_http':count.get('status'),'cfg':final,'wb_delete_calls_total':1})
+          PY
