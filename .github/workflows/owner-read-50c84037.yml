@@ -1,0 +1,86 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84037.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Check six China recommendation placements without writes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - run: pip install requests==2.32.5
+      - name: Read exact placement registry and minimum
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84037'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          targets=[2245828178,2361542914,2361543016,2128990207,2245828150,2245828190]
+          rr=call('/adv/v1/promotion/count')
+          ads=[]
+          if rr.get('status')==200:
+              ads=list({x['advertId'] for a in rr['body']['adverts'] if a['status'] in (4,9,11) for x in a['advert_list']})
+          allscope=pair(ads) if ads and len(ads)<=50 else {}
+          quote=call('/api/advert/v1/bids/min',doc={'advert_id':42964803,'nm_ids':targets,'payment_type':'cpc','placement_types':['recommendation']})
+          eligibility=call('/adv/v2/supplier/nms',doc=[50])
+          def extract(x):
+              if isinstance(x,list):return sum((extract(v) for v in x),[])
+              if not isinstance(x,dict):return []
+              own=[{k:x[k] for k in ('nm','nmID','nmId','nm_id','vendorCode','title') if k in x}] if any(x.get(k) in targets for k in ('nm','nmID','nmId','nm_id')) else []
+              return own+sum((extract(y) for y in x.values()),[])
+          data={'quote':quote,'rec41055480':{v:c.get(41055480,{}) for v,c in allscope.items()},'eligibility_status':eligibility.get('status'),'eligibility_match':extract(eligibility.get('body')),'current_rec':{v:{'status':c.get(42964803,{}).get('status'),'roster':len(c.get(42964803,{}).get('members',{}))} for v,c in allscope.items()},'registry_status':rr.get('status'),'registry_count':len(ads),'registry_read':{v:len(c) for v,c in allscope.items()},'matches':{v:{k:{'status':a.get('status'),'members':{n:y for n,y in a.get('members',{}).items() if n in targets}} for k,a in c.items() if isinstance(a,dict) and any(n in a.get('members',{}) for n in targets)} for v,c in allscope.items()},'observed_at':ts(),'wb_writes':0}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':result','payload':data,'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          PY
