@@ -4,9 +4,9 @@ import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
 DAY="all"
-TARGET_ID="WB-GI-337860566"
+TARGET_ID="WB-GI-333147818"
 CABINET=os.environ["TARGET_CABINET"]
-if CABINET != "ooo":raise SystemExit("Unexpected cabinet")
+if CABINET != "china":raise SystemExit("Unexpected cabinet")
 NUMBER={"ooo":"1","ip":"2","china":"3"}[CABINET]
 os.environ["WB_TOKEN_3"]=os.environ["WB_TOKEN_"+NUMBER]
 TZ=dt.timezone(dt.timedelta(hours=3))
@@ -24,7 +24,7 @@ if not config:raise m.Stop("Cabinet config missing; cannot establish document co
 w=m.Worker(t,db,config)
 supplies=w.supplies()
 selected=[s for s in supplies if s.get("id")==TARGET_ID]
-print(json.dumps({"phase":"census","cabinet":CABINET,"day":DAY,"total_listed":len(supplies),"closed_day":len(selected),"ids":[s["id"] for s in selected]},ensure_ascii=False),flush=True)
+print(json.dumps({"phase":"census","cabinet":CABINET,"day":DAY,"total_listed":len(supplies),"matched":len(selected),"supplies":selected},ensure_ascii=False),flush=True)
 
 # Collect unique WB orders for every selected supply, including orders later cancelled.
 ids_by={}
