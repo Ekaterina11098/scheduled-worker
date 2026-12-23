@@ -1,0 +1,98 @@
+name: Private evening FBS read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84057.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read earliest Guangzhou FBS history and statuses'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84057'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          assert s.get('scope')=='GUA-2373413-EARLY202611' and s.get('warehouse')==2373413
+          due=dt.datetime(2026,11,16,tzinfo=tz)
+          st=dt.datetime(2026,11,1,tzinfo=tz)
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def put(label,x):
+              mid=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':mid.isoformat()},'updated_at':mid.isoformat(),'expires_at':(mid+dt.timedelta(days=7)).isoformat()})
+          out.update({'start':st.isoformat(),'cutoff':due.isoformat(),'chunks':[],'history_complete':False,'statuses_complete':False,'warehouse_id':2373413})
+          wh=req('https://marketplace-api.wildberries.cn/api/v3/warehouses',hdr)
+          wh=[{'id':w['id'],'name':w.get('name'),'officeId':w.get('officeId')} for w in wh if w.get('id')==2373413]
+          out['warehouse']=wh
+          if len(wh)!=1:put('result',out);raise SystemExit(0)
+          orders={};p=st
+          try:
+              while p<due:
+                  e=min(p+dt.timedelta(days=4),due);cur=0;seen=set();np=0;n=0;gg=set()
+                  while True:
+                      a=req(endpoint,hdr,q={'dateFrom':int(p.timestamp()),'dateTo':int(e.timestamp())+1,'limit':1000,'next':cur})
+                      batch=a['orders'];np+=1;n+=len(batch)
+                      if p<=dt.datetime(2026,11,12,tzinfo=tz)<e:
+                          for x in batch:
+                              if x.get('id')==6261921958:out['known_reference_warehouse']=x.get('warehouseId')
+                      for x in batch:
+                          if x.get('warehouseId')!=2373413:continue
+                          t=dt.datetime.fromisoformat(x['createdAt'].replace('Z','+00:00'))
+                          if not p<=t<e:continue
+                          i=x['id'];gg.add(i)
+                          orders[i]=[i,x['createdAt'],x.get('nmId'),x.get('article'),x.get('rid'),x.get('srid'),x.get('price'),x.get('currencyCode'),x.get('convertedPrice'),x.get('convertedCurrencyCode'),bool(x.get('isZeroOrder')),x.get('supplyId')]
+                      if not batch:break
+                      nx=a.get('next')
+                      if len(batch)<1000 and (nx is None or nx==cur):break
+                      if nx is None or nx==cur or nx in seen:raise ValueError('incomplete_cursor')
+                      seen.add(cur);cur=nx
+                  out['chunks'].append({'from':p.isoformat(),'to':e.isoformat(),'pages':np,'source_rows':n,'matched_gua_unique':len(gg)});p=e
+              out['history_complete']=True
+          except ue.HTTPError as ex:out['history_http']=ex.code;out['history_retry_after']=ex.headers.get('Retry-After')
+          except Exception as ex:out['history_error']=type(ex).__name__
+          out['count']=len(orders)
+          put('orders',{'columns':['id','createdAt','nmId','article','rid','srid','priceMinor','currencyCode','convertedPriceMinor','convertedCurrencyCode','isZeroOrder','supplyId'],'rows':sorted(orders.values(),key=lambda z:z[1]),'wb_writes':0})
+          ids=sorted(orders);stats={};out['status_chunks']=[]
+          startstatus=ts()
+          try:
+              for i in range(0,len(ids),500):
+                  batch=ids[i:i+500];response=req(endpoint+'/status',hdr,doc={'orders':batch})
+                  for x in response['orders']:
+                      if x.get('id') in batch:stats[x['id']]=[x.get(k) for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt')]
+                  out['status_chunks'].append([len(batch),sum(x in stats for x in batch)])
+              out['statuses_complete']=len(stats)==len(ids)
+          except ue.HTTPError as ex:out['statuses_http']=ex.code;out['statuses_retry_after']=ex.headers.get('Retry-After')
+          except Exception as ex:out['statuses_error']=type(ex).__name__
+          out['status_count']=len(stats);out['status_read_start']=startstatus;out['status_read_end']=ts()
+          put('statuses',{'columns':['id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt'],'rows':list(stats.values()),'missing_ids':[i for i in ids if i not in stats],'wb_writes':0})
+          put('result',out)
+          PY
