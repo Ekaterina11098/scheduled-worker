@@ -1,0 +1,120 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84049.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply only approved Freya recommendation pause'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Apply only two approved placements
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84049'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          approved='23Dec10:22:12'
+          assert s.get('owner')==approved and s.get('photo_clear') is True
+          def put(label,x):
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':ts()},'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          results={}
+          rr=call('/adv/v1/promotion/count')
+          assert rr.get('status')==200
+          ads=[x['advertId'] for a in rr['body']['adverts'] if a['status'] in (4,9,11) for x in a['advert_list']]
+          p=pair(ads)
+          assert set(p.get('v2',{}))==set(p.get('v3',{}))==set(ads)
+          rec_search=[(api,i) for api in ('v2','v3') for i,a in p[api].items() if a.get('members',{}).get(1473242577,{}).get('search',0)>0]
+
+          for ad,nm,side,old,new,guard in [(42964803,1473242577,41298169,28,None,{2128990207:28,2245828150:28,2245828178:28,2245828190:28,2361542914:28,2361543016:28,2361542982:28,2361543285:28})]:
+              d={'ad':ad,'nm':nm}
+              def done():
+                  results[nm]=d;put(str(nm),d)
+              pre=pair([ad,side]);v=pre.get('v2',{}).get(ad,{});w=pre.get('v3',{}).get(ad,{})
+              d['pre_t']=v.get('t')
+              if not v or not w or v['status']!=9 or w['status']!=9 or v['currency']!='CNY' or w['currency']!='CNY' or v['settings'].get('payment_type')!='cpc' or v['settings'].get('placements')!={'search':False,'recommendations':True} or set(v['members'])!=set(w['members']):
+                  d['state']='cfg_guard';done();continue
+              d['peer_check']={n:[(a['members'].get(n,{}).get('recommendations') or 0) for a in (v,w)] for n in guard}
+              if not all(d['peer_check'][n]==[val,val] for n,val in guard.items()):
+                  d['state']='pending_prior_peer_propagation';done();continue
+              if nm not in v['members'] and new is None:
+                  d['state']='already_absent';done();continue
+              d['old_values']=[a['members'].get(nm,{}).get('recommendations') for a in (v,w)]
+              if d['old_values']==[new,new] and new is not None:
+                  d['state']='already_target';done();continue
+              side_bids=[pre.get(x,{}).get(side,{}).get('members',{}).get(nm,{}).get('search') for x in ('v2','v3')]
+              d['unchanged_search']=rec_search
+              if d['old_values']!=[old,old] or rec_search!=[]:
+                  d['state']='target_scope_guard';done();continue
+              auth=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+              if len(auth)!=1 or auth[0]['payload'].get('owner')!=approved or auth[0]['payload'].get('photo_clear') is not True or dt.datetime.fromisoformat(auth[0]['expires_at'])<=dt.datetime.now(dt.timezone.utc):
+                  d['state']='approval_revoked';done();continue
+              d['request_at']=ts()
+              if new is None:
+                  rr=call('/adv/v0/auction/nms',doc={'nms':[{'advert_id':ad,'nms':{'add':[],'delete':[nm]}}]},method='PATCH')
+              else:
+                  rr=call('/api/advert/v1/bids',doc={'bids':[{'advert_id':ad,'nm_bids':[{'nm_id':nm,'bid_kopecks':new,'placement':'recommendations'}]}]},method='PATCH')
+              d['reply']=rr;d['receipt_at']=ts()
+              if rr.get('status')==429:
+                  d['state']='rate_limited';done();continue
+              post=pair([ad,side])
+              def ok(x):
+                  return all(ad in x.get(z,{}) and (nm not in x[z][ad]['members'] if new is None else x[z][ad]['members'].get(nm,{}).get('recommendations')==new) for z in ('v2','v3'))
+              if rr.get('status')==200 and not ok(post):
+                  time.sleep(3);post=pair([ad,side])
+              same=all(ad in post.get(z,{}) and side in post.get(z,{}) and {k:a for k,a in post[z][ad]['members'].items() if k!=nm}=={k:a for k,a in pre[z][ad]['members'].items() if k!=nm} and post[z][side]==pre[z][side] and post[z][ad]['status']==9 for z in ('v2','v3')) and post.get('v2',{}).get(ad,{}).get('settings')==v['settings']
+              d['roster_before']=len(v['members'])
+              d['after']={i:{'t':a.get('t'),'count':len(a.get('members',{})),'status':a.get('status'),'member':a.get('members',{}).get(nm)} for i in ('v2','v3') for a in [post.get(i,{}).get(ad,{})]}
+              d['state']='verified' if rr.get('status')==200 and ok(post) and same else 'unverified_do_not_repeat'
+              d['peers_same']=same
+              done()
+          put('result',{'results':results})
+          PY
+          PY
