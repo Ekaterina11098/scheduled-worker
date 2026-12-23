@@ -1,0 +1,100 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84043.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read closed China daily typed campaign statistics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84043'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          assert s.get('scope')=='2026-12-16:2026-12-22'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          rr=call('/adv/v1/promotion/count')
+          if rr.get('status')!=200:
+              put('result',{'state':'no_current_campaign_scope','list_http':rr.get('status'),'wb_writes':0});raise SystemExit(0)
+          status={x['advertId']:a['status'] for a in rr['body']['adverts'] for x in a['advert_list']}
+          exact=s['ids']
+          ids=sorted({a for a,b in status.items() if b in (7,9,11)})
+          if not ids or len(ids)>50:
+              put('result',{'state':'outside_single_call_scope','count':len(ids),'scope':ids,'wb_writes':0});raise SystemExit(0)
+          excluded={i:status.get(i) for i in exact if i not in ids}
+          def fetch(begin,end):return call('/api/advert/v4/fullstats',{'advertIds':','.join(map(str,ids)),'beginDate':begin,'endDate':end})
+          win=['2026-12-16','2026-12-22']
+          raw=fetch(*win)
+          if raw.get('status') in (400,500,502,503,504) or raw.get('transport')=='TimeoutError':
+              time.sleep(20.1)
+              win=['2026-12-22','2026-12-22'];raw=fetch(*win)
+          meta={'status':raw.get('status'),'scope':ids,'previous_catalog_excluded':excluded,'new_supported_ids':[i for i in ids if i not in exact],'window':win,'wb_writes':0}
+          if raw.get('status')!=200:
+              put('result',{**meta,'state':'WB_not_returned','retry_after':raw.get('retry_after'),'detail':raw.get('detail')});raise SystemExit(0)
+          body=raw['body']
+          if not isinstance(body,dict) or not isinstance(body.get('rows'),list):
+              put('result',{**meta,'state':'unrecognised_response_shape'});raise SystemExit(0)
+          scan=body['rows']
+          fields=['advertId','nmId','placement','conversionType','currency','views','clicks','atbs','sum','orders','canceled','sumPrice','shks','avgPos']
+          day=[]
+          for date in [str(dt.date(2026,12,22)-dt.timedelta(days=i)) for i in range(7)]:
+              grouped=[r for r in scan if str(r.get('date','')).startswith(date)]
+              known={r.get('advertId') for r in grouped}
+              projected=[[r.get(k) for k in fields] for r in grouped]
+              for num,start in enumerate(range(0,len(projected),1000)):
+                  put(date+':'+str(num),{**meta,'date':date,'fields':fields,'rows':projected[start:start+1000]})
+              day.append({'date':date,'rows':len(grouped),'covered':sorted(known),'omitted':[i for i in ids if i not in known],'chunks':(len(projected)+999)//1000,'currencies':sorted({str(r.get('currency')) for r in grouped}),'types':sorted({str(r.get('conversionType')) for r in grouped})})
+          put('result',{**meta,'state':'data_returned','total_rows':len(scan),'days':day,'fields':fields})
+          PY
