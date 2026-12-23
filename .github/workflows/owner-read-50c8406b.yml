@@ -1,0 +1,68 @@
+name: Private evening FBS read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c8406b.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Noel same clock FBS checkpoint'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - name: Fetch WB read-only statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c8406b'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          assert s.get('scope')=='WB-CN-FBS-046-24h'
+          st=dt.datetime(2026,12,21,15,14,31,496282,tzinfo=tz); cut=st+dt.timedelta(days=1); due=cut+dt.timedelta(days=1)
+          out.update({'start':st.isoformat(),'cut':cut.isoformat(),'due':due.isoformat(),'complete':False})
+          try:
+              by={};cur=0;seen=set()
+              while True:
+                  a=req(endpoint,hdr,{'dateFrom':int(st.timestamp()),'dateTo':int(due.timestamp())+1,'limit':1000,'next':cur})
+                  for x in a['orders']:
+                      if x.get('nmId')!=1473243896 or x.get('isZeroOrder'):continue
+                      t=dt.datetime.fromisoformat(x['createdAt'].replace('Z','+00:00'))
+                      if st<=t<due:by[x['id']]=[x['id'],x['createdAt'],x.get('warehouseId'),1 if t>=cut else 0]
+                  if not a['orders']:break
+                  nx=a.get('next')
+                  if len(a['orders'])<1000 and (nx is None or nx==cur):break
+                  if nx is None or nx==cur or nx in seen:raise ValueError('incomplete_cursor')
+                  seen.add(cur);cur=nx
+              out['complete']=True;out['rows']=sorted(by.values(),key=lambda x:x[1])
+              if by:out['statuses']={x['id']:[x.get('supplierStatus'),x.get('wbStatus')] for x in req(endpoint+'/status',hdr,doc={'orders':sorted(by)})['orders']}
+          except ue.HTTPError as ex:out['error']=ex.code
+          except Exception as ex:out['error']=type(ex).__name__
+          mid=dt.datetime.now(dt.timezone.utc)
+          doc={'cache_key':cfg+':fbs','payload':{**out,'observed_at':mid.isoformat()},'updated_at':mid.isoformat(),'expires_at':(mid+dt.timedelta(days=7)).isoformat()}
+          req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},doc)
+          PY
