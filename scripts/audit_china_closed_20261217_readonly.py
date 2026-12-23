@@ -3,9 +3,9 @@ import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
-DAY="2026-12-21"
+DAY="2026-12-22"
 CABINET=os.environ["TARGET_CABINET"]
-if CABINET not in ("ip","ooo","china"):raise SystemExit("Unexpected cabinet")
+if CABINET not in ("ooo","china"):raise SystemExit("Unexpected cabinet")
 NUMBER={"ooo":"1","ip":"2","china":"3"}[CABINET]
 os.environ["WB_TOKEN_3"]=os.environ["WB_TOKEN_"+NUMBER]
 TZ=dt.timezone(dt.timedelta(hours=3))
