@@ -1,0 +1,154 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c8404c.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply approved single Regina search placement'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - run: pip install requests==2.32.5
+      - name: Apply scoped additions and verify exact bids
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c8404c'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          from china_moysklad_read import Reader
+          from moysklad_warehouses import select_store
+          fmt={41967612:('search',{1473245506})}
+          stp=[(int(a),set(n)) for a,n in s['steps']]
+          assert s['owner']=='23Dec10:26:09' and s['photo_clear'] is True and stp and all(k in fmt and ns and ns<=fmt[k][1] for k,ns in stp)
+          assert len({k for k,_ in stp})==len(stp)
+          def put(label,x):
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':ts()},'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          ms=Reader()
+          st=select_store(ms.pages('/entity/store',{}),'msk')
+          stock={'585':r.get('quantity',0) for r in ms.pages('/report/stock/all',{'filter':'store='+st['meta']['href']+';stockMode=all;quantityMode=all'}) if str(r.get('article','')).casefold()=='585-reginabag-coffee'}
+          stockkeys={1473245506:'585'}
+          sides={1473245506:41055480}
+          rr=call('/adv/v1/promotion/count')
+          ads=[]
+          if rr.get('status')==200:
+              ads=list({x['advertId'] for a in rr['body']['adverts'] if a['status'] in (4,9,11) for x in a['advert_list']})
+          assert len(ads)>0 and len(ads)<=50
+          full=pair(ads)
+          assert set(full)=={'v2','v3'} and set(full['v2'])>=set(ads) and set(full['v3'])>=set(ads)
+          checks={}
+          def approval():
+              a=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+              return len(a)==1 and a[0]['payload'].get('owner')=='23Dec10:26:09' and a[0]['payload'].get('photo_clear') is True and a[0]['payload'].get('steps')==[[41967612,[1473245506]]] and dt.datetime.fromisoformat(a[0]['expires_at'])>dt.datetime.now(dt.timezone.utc)
+          def eligible(x):
+              if isinstance(x,list):return any(eligible(z) for z in x)
+              if isinstance(x,dict):return any(x.get(k)==1473245506 for k in ('nm','nmID','nmId','nm_id')) or any(eligible(z) for z in x.values())
+              return False
+          e=call('/adv/v2/supplier/nms',doc=[50])
+          if e.get('status')!=200 or not eligible(e.get('body')):
+              put('result',{'state':'eligibility_unconfirmed','http':e.get('status'),'wb_writes':0});raise SystemExit(0)
+          for ad,want in stp:
+              zone=fmt[ad][0]
+              peers=sorted({sides[n] for n in want if n in sides})
+              ids=[ad]+peers
+              d={'ad':ad,'zone':zone,'want':sorted(want),'stock':stock}
+              def finish():
+                  checks[ad]=d;put(str(ad),d)
+              def valid(t):
+                  a=t.get('v2',{}).get(ad,{});b=t.get('v3',{}).get(ad,{})
+                  pl={'search':zone=='search','recommendations':zone=='recommendations'}
+                  return bool(a and b and a['status']==b['status']==9 and a['currency']==b['currency']=='CNY' and a['settings'].get('placements')==pl and a['settings'].get('payment_type')=='cpc' and set(a['members'])==set(b['members']))
+              pre=pair(ids)
+              if not valid(pre) or len(pre['v2'][ad]['members'])>=50:
+                  d['state']='cfg_guard';finish();continue
+              st_before=pre['v2'][ad]['members'];st_before3=pre['v3'][ad]['members']
+              poss={n for n in want if n not in st_before and not any(i!=ad and a['status'] in (4,9,11) and a['members'].get(n,{}).get(zone,0)>0 for api in ('v2','v3') for i,a in full[api].items()) and (stock.get(stockkeys[n],0)>0 if n in stockkeys else n in s.get('gua_confirmed',[]))}
+              if any(n in sides and not (pre['v2'].get(sides[n],{}).get('members',{}).get(n,{}).get('recommendations')==pre['v3'].get(sides[n],{}).get('members',{}).get(n,{}).get('recommendations')==28) for n in poss):
+                  d['state']='preserved_REC_guard';finish();continue
+              d['skipped']=sorted(want-poss)
+              if not poss:
+                  d['state']='nothing_to_add';finish();continue
+              d['attempt']=sorted(poss);d['before_count']=len(st_before);d['before_stamp']=pre['v2'][ad].get('t')
+              if not approval():
+                  d['state']='approval_revoked';finish();continue
+              r=call('/adv/v0/auction/nms',doc={'nms':[{'advert_id':ad,'nms':{'add':sorted(poss),'delete':[]}}]},method='PATCH')
+              d['add']=r;d['added_at']=ts()
+              if r.get('status')!=200:
+                  d['after_uncertain']=pair(ids);d['state']='non200_no_retry';finish();continue
+              ack={n for x in (r.get('body') or {}).get('nms',[]) if x.get('advert_id')==ad for n in x.get('nms',{}).get('added',[])}&poss
+              if not ack:
+                  rp=pair(ids);ack={n for n in poss if n in rp.get('v2',{}).get(ad,{}).get('members',{}) and n in rp.get('v3',{}).get(ad,{}).get('members',{})}
+              if not ack:
+                  d['state']='no_ack_do_not_retry';finish();continue
+              live_approval=approval()
+              patch=call('/api/advert/v1/bids',doc={'bids':[{'advert_id':ad,'nm_bids':[{'nm_id':n,'bid_kopecks':28,'placement':zone} for n in sorted(ack)]}]},method='PATCH') if live_approval else {'state':'approval_revoked'}
+              d['bid']=patch;d['bid_at']=ts()
+              post=pair(ids)
+              def correct(x,n):return all(x.get(v,{}).get(ad,{}).get('members',{}).get(n,{}).get(zone)==28 for v in ('v2','v3'))
+              if patch.get('status')==200 and not all(correct(post,n) for n in ack):
+                  time.sleep(3);post=pair(ids)
+              bad={n for n in ack if not live_approval or not correct(post,n)}
+              d['transient_observed']={n:{v:post.get(v,{}).get(ad,{}).get('members',{}).get(n,{}).get(zone) for v in ('v2','v3')} for n in ack}
+              if bad:
+                  d['rollback']=call('/adv/v0/auction/nms',doc={'nms':[{'advert_id':ad,'nms':{'add':[],'delete':sorted(bad)}}]},method='PATCH')
+                  d['rollback_at']=ts();time.sleep(2);post=pair(ids)
+              d['ok']=sorted(n for n in ack-bad if correct(post,n))
+              d['rollback_confirmed']=sorted(n for n in bad if all(ad in post.get(v,{}) and n not in post[v][ad]['members'] for v in ('v2','v3')))
+              d['after']={v:{'status':a.get('status'),'t':a.get('t'),'members':{n:z for n,z in a.get('members',{}).items() if n in want},'count':len(a.get('members',{}))} for v in ('v2','v3') for a in [post.get(v,{}).get(ad,{})]}
+              d['peers_same']=valid(post) and all({n:z for n,z in post[v][ad]['members'].items() if n not in poss}==pre[v][ad]['members'] for v in ('v2','v3')) and all(post.get(v,{}).get(p)==pre[v].get(p) for v in ('v2','v3') for p in peers)
+              d['state']='verified' if set(d['ok'])==want and d['peers_same'] else 'partial_or_rollback'
+              finish()
+          put('result',{'results':checks})
+          PY
