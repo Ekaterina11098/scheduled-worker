@@ -3,9 +3,10 @@ import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
-DAY="2026-12-22"
+DAY="all"
+TARGET_ID="WB-GI-337860566"
 CABINET=os.environ["TARGET_CABINET"]
-if CABINET not in ("ooo","china"):raise SystemExit("Unexpected cabinet")
+if CABINET != "ooo":raise SystemExit("Unexpected cabinet")
 NUMBER={"ooo":"1","ip":"2","china":"3"}[CABINET]
 os.environ["WB_TOKEN_3"]=os.environ["WB_TOKEN_"+NUMBER]
 TZ=dt.timezone(dt.timedelta(hours=3))
@@ -22,7 +23,7 @@ config=db.get("fbs_document_chain:"+CABINET+":config:v1")
 if not config:raise m.Stop("Cabinet config missing; cannot establish document conventions")
 w=m.Worker(t,db,config)
 supplies=w.supplies()
-selected=[s for s in supplies if s.get("closedAt") and m.stamp(s["closedAt"]).astimezone(TZ).date().isoformat()==DAY]
+selected=[s for s in supplies if s.get("id")==TARGET_ID]
 print(json.dumps({"phase":"census","cabinet":CABINET,"day":DAY,"total_listed":len(supplies),"closed_day":len(selected),"ids":[s["id"] for s in selected]},ensure_ascii=False),flush=True)
 
 # Collect unique WB orders for every selected supply, including orders later cancelled.
@@ -105,9 +106,9 @@ for s in selected:
  if s.get("done") is not True:issues.append("WB_supply_not_done")
  warehouse_ids=sorted(set(str(found[i].get("warehouseId")) for i in included))
  if len(warehouse_ids)!=1:issues.append("WB_multiple_source_warehouses")
- result={"supply_id":sid,"supply_name":s.get("name"),"closed_at":s.get("closedAt"),"wb_done":s.get("done"),"warehouse_ids":warehouse_ids,"wb_raw":len(ids),"wb_expected":len(included),"expected_articles":dict(expected),"journal_status":(state or {}).get("status"),"documents":docs,"issues":issues,"status":"verified" if not issues else "requires_review"}
+ result={"supply_id":sid,"supply_name":s.get("name"),"closed_at":s.get("closedAt"),"created_at":s.get("createdAt"),"wb_done":s.get("done"),"warehouse_ids":warehouse_ids,"wb_raw":len(ids),"wb_expected":len(included),"expected_articles":dict(expected),"journal_status":(state or {}).get("status"),"documents":docs,"issues":issues,"status":"verified" if not issues else "requires_review"}
  results.append(result)
  print(json.dumps({"phase":"supply","result":result},ensure_ascii=False),flush=True)
 summary={"date_msk":DAY,"cabinet":CABINET,"checked":len(results),"verified":sum(x["status"]=="verified" for x in results),"requires_review":sum(x["status"]!="verified" for x in results),"total_expected_units":sum(x["wb_expected"] for x in results),"audit_at_utc":m.now(),"all_verified":all(x["status"]=="verified" for x in results)}
 print(json.dumps({"phase":"summary","result":summary},ensure_ascii=False),flush=True)
-if not selected:print(json.dumps({"phase":"no_closed_supplies","cabinet":CABINET,"day":DAY,"status":"complete_empty_scope"},ensure_ascii=False),flush=True)
+if not selected:print(json.dumps({"phase":"not_found","cabinet":CABINET,"id":TARGET_ID},ensure_ascii=False),flush=True)
