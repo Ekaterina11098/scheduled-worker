@@ -1,0 +1,124 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84035.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Prepare owner approved China search draft only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - run: pip install requests==2.32.5
+      - name: Prepare unfunded unstarted draft only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84035'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          from china_moysklad_read import Reader
+          from moysklad_warehouses import select_store
+          name='Китай · Поиск · 422 Andrea + 545 Gazel · 23.12'
+          nms=[1473242569,1473243452]
+          w40=1473242758
+          def put(label,x):
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':ts()},'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          assert s.get('owner')=='23Dec09:21' and s.get('name')==name and s.get('nm')==nms and s.get('create_only') is True and s.get('photo_clear') is True
+          rr=call('/adv/v1/promotion/count')
+          assert rr.get('status')==200
+          ids=sorted({x['advertId'] for a in rr['body']['adverts'] if a['status'] in (4,9,11) for x in a['advert_list']})
+          assert ids and len(ids)<=50
+          p=pair(ids)
+          assert set(p)=={'v2','v3'} and set(p['v2'])==set(p['v3'])==set(ids),(len(ids),len(p.get('v2',{})),len(p.get('v3',{})))
+          search_sources={str(n):[k for k,a in p['v2'].items() if a['status'] in (4,9,11) and a['members'].get(n,{}).get('search',0)>0] for n in nms+[w40]}
+          same=[a for a,r in p['v2'].items() if r['settings'].get('name')==name]
+          check40=call('/api/advert/v1/bids/min',doc={'advert_id':42068228,'nm_ids':[w40],'payment_type':'cpc','placement_types':['search']})
+          put('pre',{'same':same,'search_sources':search_sources,'40_quote':check40,'40_present':p['v2'].get(42068228,{}).get('members',{}).get(w40),'40_rec':p['v2'].get(41055480,{}).get('members',{}).get(w40),'wb_writes':0})
+          ms=Reader()
+          st=select_store(ms.pages('/entity/store',{}),'msk')
+          stock=[{k:r.get(k) for k in ('stock','reserve','quantity','article')} for r in ms.pages('/report/stock/all',{'filter':'store='+st['meta']['href']+';stockMode=all;quantityMode=all'}) if str(r.get('article','')).split('-')[0] in ('422','545')]
+          if len(stock)!=2 or not all(a.get('quantity',0)>0 for a in stock):
+              put('result',{'state':'stock_gate','stock':stock,'wb_writes':0});raise SystemExit(0)
+          if same or any(search_sources[str(n)] for n in nms):
+              put('result',{'state':'duplicate_or_existing','same':same,'search_sources':search_sources,'stock':stock,'wb_writes':0});raise SystemExit(0)
+          for n,ad in ((1473242569,41055480),(1473243452,42964803)):
+              assert p['v2'][ad]['status']==p['v3'][ad]['status']==9 and p['v2'][ad]['members'][n]['recommendations']==p['v3'][ad]['members'][n]['recommendations']==28
+          reply=call('/adv/v2/seacat/save-ad',doc={'name':name,'nms':nms,'bid_type':'manual','payment_type':'cpc','placement_types':['search']})
+          put('create',{'name':name,'wire_status':reply.get('status'),'reply':reply,'stock':stock,'wb_calls_write':1})
+          ad=reply.get('body')
+          if reply.get('status')!=200 or not isinstance(ad,int):
+              put('result',{'state':'creation_not_confirmed_do_not_repeat','reply':reply,'wb_calls_write':1});raise SystemExit(0)
+          def shaped(raw):
+              a=raw.get('v2',{}).get(ad,{});b=raw.get('v3',{}).get(ad,{})
+              return bool(a and b and a['status']==b['status']==4 and a['currency']==b['currency']=='CNY' and a['settings'].get('name')==name and a['settings'].get('payment_type')=='cpc' and a['settings'].get('placements')=={'search':True,'recommendations':False} and set(a['members'])==set(b['members'])==set(nms) and all(a['members'][n].get('search',0)==b['members'][n].get('search',0) and a['members'][n].get('search',0)>0 and not a['members'][n].get('recommendations') and not b['members'][n].get('recommendations') for n in nms))
+          time.sleep(3)
+          raw=pair([ad])
+          if not shaped(raw):
+              time.sleep(9);raw=pair([ad])
+          if not shaped(raw):
+              put('result',{'state':'draft_guard_unconfirmed','ad':ad,'cfg':raw,'wb_calls_write':1});raise SystemExit(0)
+          w=1
+          old={n:raw['v2'][ad]['members'][n]['search'] for n in nms}
+          if any(v!=28 for v in old.values()):
+              r=call('/api/advert/v1/bids',doc={'bids':[{'advert_id':ad,'nm_bids':[{'nm_id':n,'bid_kopecks':28,'placement':'search'} for n,v in old.items() if v!=28]}]},method='PATCH')
+              w+=1;put('bid',{'ad':ad,'before':old,'reply':r});time.sleep(4)
+          after=pair([ad,41055480,42964803])
+          budget=call('/api/advert/v2/budget',doc={'advertIds':[ad]})
+          ok=shaped(after) and all(after['v2'][ad]['members'][n]['search']==28 for n in nms)
+          if not ok:
+              time.sleep(10);after=pair([ad,41055480,42964803]);ok=shaped(after) and all(after['v2'][ad]['members'][n]['search']==28 for n in nms)
+          sides=all(after.get(v,{}).get(i)==p[v].get(i) for v in ('v2','v3') for i in (41055480,42964803))
+          put('result',{'state':'draft_exact' if ok else 'draft_bid_unconfirmed','ad':ad,'cfg':{v:after.get(v,{}).get(ad) for v in ('v2','v3')},'sides_same':sides,'budget':budget,'wb_calls_write':w,'started':False,'funded':False})
+          PY
