@@ -1,0 +1,65 @@
+name: Owner low bags origin documents read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-low-bags-docs-20261224.yml']
+permissions: {}
+concurrency:
+  group: owner-low-bags-docs-20261224
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,time,re,datetime,urllib.request,urllib.parse,gzip
+          E=os.environ; now=lambda:datetime.datetime.now(datetime.timezone.utc).isoformat()
+          SB=E['SUPABASE_URL'].rstrip('/'); KEY='owner_low_bags:20261224:v1'
+          SH={'apikey':E['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+E['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          MH={'Authorization':'Bearer '+E['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
+          def call(url,h,body=None):
+           for attempt in range(4):
+            try:
+             req=urllib.request.Request(url,headers=h,data=None if body is None else json.dumps(body).encode())
+             with urllib.request.urlopen(req,timeout=60) as r:
+              raw=r.read();return json.loads(gzip.decompress(raw) if r.headers.get('Content-Encoding')=='gzip' else raw)
+            except Exception:
+             if attempt==3:raise
+             time.sleep(3+attempt*5)
+          def get(path,q=None):
+           assert path.startswith(('report/stock/','entity/'))
+           time.sleep(.35)
+           return call('https://api.moysklad.ru/api/remap/1.2/'+path+('?' + urllib.parse.urlencode(q) if q else ''),MH)
+          def pages(path,q=None):
+           q=dict(q or {}); rows=[]
+           for off in range(0,20000,1000):
+            j=get(path,dict(q,limit=1000,offset=off));rows+=j['rows']
+            if len(rows)>=j['meta']['size']:return rows
+           raise RuntimeError('pagination')
+          KEY='owner_low_bags:20261224:documents:v1'
+          out={'started':now(),'documents':[],'stores':{},'errors':{},'business_writes':0}
+          origin=call(SB+'/rest/v1/telegram_api_cache?cache_key=eq.owner_low_bags:20261224:provenance:v1&select=payload',SH)[0]['payload']
+          assert origin.get('finished')
+          refs=sorted({r['operation']['meta']['href'] for x in origin['items'] for r in x.get('stock',[]) if r.get('store',{}).get('meta',{}).get('href','').endswith('3c67619d-f25d-11ee-0a80-0c6f000a027a')})
+          for href in refs:
+           try:
+            path=href.split('/1.2/')[1];d=get(path)
+            item={k:d.get(k) for k in ['id','name','moment','applicable','description','sourceStore','targetStore','store','inventory']}
+            item['type']=path.split('/')[1];item['href']=href
+            for k in ['sourceStore','targetStore','store']:
+             sh=(d.get(k) or {}).get('meta',{}).get('href')
+             if sh and sh not in out['stores']:
+              sd=get(sh.split('/1.2/')[1]);out['stores'][sh]=sd.get('name')
+            out['documents'].append(item)
+           except Exception as ex:out['errors'][href]=type(ex).__name__
+          out['finished']=now()
+          call(SB+'/rest/v1/telegram_api_cache?on_conflict=cache_key',dict(SH,Prefer='resolution=merge-duplicates,return=representation'),{'cache_key':KEY,'payload':out,'updated_at':now(),'expires_at':'2027-01-24T00:00:00Z'})
+          print('Source documents read; no business writes.')
+          
