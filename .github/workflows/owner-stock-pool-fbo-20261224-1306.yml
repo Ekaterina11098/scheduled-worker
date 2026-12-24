@@ -1,0 +1,83 @@
+name: Two cabinet FBO report read only exact three products
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-stock-pool-fbo-20261224-1306.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read grouped FBO for exact three Moscow products only 2026-12-24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read existing official grouped FBO report transport
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import requests,os,time,datetime as dt,concurrent.futures as cf,uuid
+          from china_cloud_cost_control import Cache
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,10,30,tzinfo=dt.timezone.utc): raise SystemExit('Expired')
+          k='china_agent:owner_stock_pool_read:2026-12-24:1301:v1'
+          c=Cache()
+          if c.get(k+':fbo_grouped') is not None: raise SystemExit('Already read')
+          scope=c.get(k+':result')
+          assert scope and scope.get('wb_writes')==0 and set(scope['scope'])=={'38-GretaBag-green','024-SilviaBag-gray','523-AngelaBag-black'}
+          prev={x['cabinet']:x for x in scope['cabinets']}
+          url='https://seller-analytics-api.wildberries.ru/api/v1/warehouse_remains'
+          def cabinet(i):
+            out={'cabinet':i,'started_at':ts(),'rows':{},'method':'warehouse_remains grouped nmId','calls':0}
+            exact={int(h['nm']):article for article,hits in prev[i]['cards'].items() for h in hits if h['barcode_match']}
+            assert len(exact)==3
+            def rd(u,q=None):
+              out['calls']+=1
+              r=requests.get(u,headers={'Authorization':os.environ['WB_TOKEN_'+i]},params=q,timeout=(8,38),allow_redirects=False)
+              if not r.ok:raise RuntimeError('HTTP '+str(r.status_code))
+              return r.json()
+            try:
+              created=rd(url,{'locale':'ru','groupBySa':'true','groupByNm':'true','groupByBarcode':'false','groupBySize':'false','filterPics':0,'filterVolume':0})
+              task=str(uuid.UUID(created['data']['taskId']))
+              out['task_id']=task
+              time.sleep(20)
+              st=rd(url+'/tasks/'+task+'/status')['data']['status']
+              out['status']=st
+              if st!='done':
+                out['pending']=True;return out
+              rows=rd(url+'/tasks/'+task+'/download')
+              assert isinstance(rows,list)
+              seen=set()
+              for r in rows:
+                nm=r.get('nmId')
+                if not isinstance(nm,int) or nm<=0 or nm in seen:raise RuntimeError('Incomplete grouped result')
+                seen.add(nm)
+                if nm not in exact:continue
+                wh=r.get('warehouses')
+                assert isinstance(wh,list)
+                quantities={}
+                for w in wh:
+                  name=w['warehouseName'];v=w['quantity']
+                  assert name not in quantities and isinstance(v,(int,float)) and 0<=v==int(v)
+                  quantities[name]=int(v)
+                physical=quantities.get('Всего находится на складах',sum(v for n,v in quantities.items() if not n.startswith('В пути') and not n.startswith('Всего') and n!='Маркетплейс'))
+                out['rows'][exact[nm]]={'nm':nm,'physical_fbo':physical,'warehouses':quantities}
+              for nm,a in exact.items():
+                if a not in out['rows']:out['rows'][a]={'nm':nm,'physical_fbo':0,'absent_in_complete_report':True}
+              out['complete']=True
+            except Exception as e:out['error']=str(e)
+            out['finished_at']=ts()
+            return out
+          with cf.ThreadPoolExecutor(max_workers=2) as ex: result=list(ex.map(cabinet,['1','2']))
+          c.put(k+':fbo_grouped',{'started_at':now.isoformat(),'finished_at':ts(),'cabinets':result,'wb_writes':0,'ms_writes':0,'telegram_calls':0})
+          PY
