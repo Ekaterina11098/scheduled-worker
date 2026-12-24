@@ -1,0 +1,128 @@
+name: Private one-time exact placement pauses
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c8411e.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply only authorised 680 and 516 search pauses'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/
+      - run: pip install requests==2.32.5
+      - name: Guarded exact independent placement pauses
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c8411e'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=23) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          from china_cloud_cost_control import Cache, WB, validate_identity
+          cc=Cache(); validate_identity(cc,WB())
+          approvals={'680':'Sentinel_119f9b4908d08191a0d90879c89c76c7','516':'Sentinel_497e69347b6881918b424515074e7f18'}
+          pairs=[(41298169,1473243090,'680'),(41967612,1473244995,'516')]
+          allowed=[40933588,41055480,41270309,41298169,41332083,41967612,42068228,42497529,42964803]
+          assert s.get('owner_approvals')==approvals and s.get('photo_clear') is True and s.get('targets')==[[ad,nm] for ad,nm,_ in pairs]
+          if not cc.create(cfg+':claim',{'at':ts(),'owner_approvals':approvals}): raise SystemExit('One-time scope already claimed')
+          def put(label,x):
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':ts()},'updated_at':ts(),'expires_at':(now+dt.timedelta(days=7)).isoformat()})
+          results={}; attempted=0
+          for ad,nm,sku in pairs:
+              d={'ad':ad,'nm':nm,'sku':sku,'owner_approval':approvals[sku],'no_auto_return':True,'checkpoint_hours':24}
+              def done():
+                  results[str(nm)]=d
+                  put(str(nm),d)
+              pre=pair(allowed);v=pre.get('v2',{}).get(ad,{});w=pre.get('v3',{}).get(ad,{})
+              if not v or not w or any(not pre.get(z) or set(pre[z])!=set(allowed) for z in ('v2','v3')) or v['status']!=9 or w['status']!=9 or v['currency']!='CNY' or w['currency']!='CNY' or v['settings'].get('payment_type')!='cpc' or v['settings'].get('placements')!={'search':True,'recommendations':False} or set(v['members'])!=set(w['members']):
+                  d['state']='cfg_guard';done();break
+              other={z:[i for i in allowed if i!=ad and nm in pre[z][i]['members']] for z in ('v2','v3')}
+              d['old_values']=[a['members'].get(nm,{}).get('search') for a in (v,w)]
+              d['other_placements']=other
+              d['roster_before']={z:len(pre[z][ad]['members']) for z in ('v2','v3')}
+              if nm not in v['members'] and nm not in w['members'] and not any(other.values()):
+                  d['state']='already_absent';done();continue
+              if d['old_values']!=[28,28] or any(other.values()):
+                  d['state']='target_scope_guard';done();break
+              auth=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+              if len(auth)!=1 or auth[0]['payload']!=s or dt.datetime.fromisoformat(auth[0]['expires_at'])<=dt.datetime.now(dt.timezone.utc):
+                  d['state']='approval_revoked';done();break
+              d['request_at']=ts()
+              attempted+=1
+              rr=call('/adv/v0/auction/nms',doc={'nms':[{'advert_id':ad,'nms':{'add':[],'delete':[nm]}}]},method='PATCH')
+              d['reply']=rr;d['receipt_at']=ts()
+              post=pair(allowed)
+              def absent(x):
+                  return all(ad in x.get(z,{}) and nm not in x[z][ad]['members'] for z in ('v2','v3'))
+              if rr.get('status')==200 and not absent(post):
+                  time.sleep(3);post=pair(allowed)
+              def same_peers(x):
+                  if any(not x.get(z) or set(x[z])!=set(allowed) for z in ('v2','v3')): return False
+                  for z in ('v2','v3'):
+                      if x[z][ad]['status']!=pre[z][ad]['status']:return False
+                      if x[z][ad]['members']!={k:a for k,a in pre[z][ad]['members'].items() if k!=nm}:return False
+                      for i in allowed:
+                          if i==ad:continue
+                          if x[z][i]['members']!=pre[z][i]['members'] or x[z][i]['status']!=pre[z][i]['status']:return False
+                  return x['v2'][ad]['settings']==v['settings']
+              same=same_peers(post)
+              d['after']={i:{'t':a.get('t'),'count':len(a.get('members',{})),'status':a.get('status'),'member':a.get('members',{}).get(nm)} for i in ('v2','v3') for a in [post.get(i,{}).get(ad,{})]}
+              d['state']='verified' if rr.get('status')==200 and absent(post) and same else 'unverified_do_not_repeat'
+              d['peers_same']=same;d['checked_at']=ts()
+              done()
+              if d['state']!='verified':break
+          put('result',{'results':results,'wb_write_attempts':attempted,'verified_count':sum(x['state']=='verified' for x in results.values())})
+          PY
