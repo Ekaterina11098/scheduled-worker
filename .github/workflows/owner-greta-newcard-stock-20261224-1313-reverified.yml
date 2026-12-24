@@ -1,0 +1,288 @@
+name: Owner exact Greta stock safe recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-greta-newcard-stock-20261224-1313-reverified.yml']
+permissions:
+  contents: read
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply owner-approved exact 38 Greta stale journal recovery and 42 China stock after full catalog proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            stock_deploy_support.py
+            scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography --quiet
+      - name: Exact one article recovery, standard lease and journal
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}:${{ github.workspace }}/scripts
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          AUTO_STOCK_FAIL_FAST: '1'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,time,datetime as dt,json,uuid
+          import tg_agent_new as g
+          from stock_deploy_support import runtime_db
+          from stock_operation_store import Store,Stopped,canonical,digest,POLICY
+          from stock_execution_fence import cloud_writer,require_cloud_lease,require_plan_policy
+          from stock_storage_health import verify_runtime_storage
+          from stock_shared_requests import SharedRequests
+          from stock_cloud_execution import seller_scope
+          from stock_group_execution import execute_groups
+          from stock_ozon_execution import validate_binding
+          from stock_ozon_scope import load_scope
+          from stock_ozon_source import read as ozread,warehouse_rows,mapping
+          from china_cloud_cost_control import Cache
+          from china_moysklad_read import Reader
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          ART='38-gretabag-green';A='38-GretaBag-green';BAR='2042442624749'
+          OLD='cloud:48a5218a-ee44-46ce-bb0b-4ac92f3f16d4'; OLDNM=1473244989; OLDCH=2205271352
+          NEWNM=2521302418;NEWCH=4467237002;WH=2126188;TARGET=42
+          AUTH='Sentinel_44850234850881918d1a3b25707f6fe6 + Sentinel_86d52a9f74988191b6626b146af185fc'
+          ROOT='technical:owner-greta-42:2026-12-24:1313:reverified'
+          K='china_agent:owner_greta_stock_42:20261224:1313:v2'
+          POOL='china_agent:owner_stock_pool_read:2026-12-24:1301:v1'
+          def guard(b,reason):
+            if not b:raise Stopped(reason)
+          def current_time():return dt.datetime.now(dt.timezone.utc)
+          guard(current_time()<dt.datetime(2026,12,24,10,35,tzinfo=dt.timezone.utc),'Owner immediate window expired')
+          c=Cache();guard(c.get(K+':result') is None and c.get(K+':started') is None,'One-time operation already started')
+          recorded={'owner_auth':AUTH,'article':A,'old_run':OLD,'new_nm':NEWNM,'old_nm':OLDNM,'target':42,'started_at':ts(),'status':'preflight','journal_invalidated':False,'new_run':None,'wb_put_attempted':False,'other_writes':0}
+          try:
+            with runtime_db() as lease:
+              with cloud_writer(lease):
+                with runtime_db() as db:
+                  s=Store(db,postgres=True)
+                  with s.transaction():
+                    guard(s.sql('SELECT id FROM stock_runs WHERE id=?',(ROOT,)).fetchone() is None,'Existing technical root; no replay')
+                    s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?)',(ROOT,canonical({'approval':AUTH,'article':ART,'status':'preflight'}),'{}',digest({}),'technical-no-executor',time.time()))
+                  def root_read():return json.loads(s.sql('SELECT snapshot FROM stock_runs WHERE id=?',(ROOT,)).fetchone()[0])
+                  def root_add(**fields):
+                    with s.transaction():
+                      payload=root_read();payload.update(fields);s.sql('UPDATE stock_runs SET snapshot=? WHERE id=?',(canonical(payload),ROOT))
+                  os.environ['STOCK_STORAGE_PROOF_FILE']=os.path.join(os.environ['RUNNER_TEMP'],'greta-42-health.json')
+                  os.environ['STOCK_STORAGE_PROOF_SCOPE']=ROOT
+                  def hw(v):root_add(storage_probe=v)
+                  def hr():
+                    d=root_read();db.commit();return d['storage_probe']
+                  probe=dict(scope=ROOT,nonce=os.urandom(16).hex());verify_runtime_storage(hw,hr,probe);last=[time.monotonic()]
+                  def budget():
+                    guard(current_time()<dt.datetime(2026,12,24,10,38,tzinfo=dt.timezone.utc),'Owner immediate window expired')
+                    if time.monotonic()-last[0]>=90:
+                      verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
+                  g.check_run_budget=budget
+                  shared=SharedRequests(s,budget=budget)
+                  g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
+                  old_snap,old_plan,old_digest,origin,old_created=s.run(OLD)
+                  scope=seller_scope(g)
+                  guard(origin=='cloud' and old_snap['article']==ART and old_snap['seller_scope']==scope,'Old seller/article binding changed')
+                  oldop={'before':19,'target':20,'cabinet':2,'location':{'chrtId':NEWCH,'warehouse':WH}}
+                  guard(old_plan['operations']==[oldop] and s.operations(OLD)==[(0,oldop,'uncertain','prepared')],'Old exact uncertain operation changed')
+                  events=s.sql("SELECT state,detail FROM stock_events WHERE run=? AND seq=? ORDER BY at",(OLD,0)).fetchall()
+                  guard(any(a=='dispatch_claimed' for a,b in events) and any(a=='uncertain' and json.loads(b).get('actual')==19 and json.loads(b).get('no_resend') is True for a,b in events),'Original dispatch proof missing')
+                  def lock_check():
+                    guard(s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(ART,)).fetchone()==(OLD,),'Exact old lock absent or changed')
+                    active=s.sql("SELECT r.id,o.seq,o.state FROM stock_operations o JOIN stock_runs r ON r.id=o.run WHERE r.origin='cloud' AND r.snapshot::jsonb->>'article'=? AND o.state IN ('prepared','sent','uncertain','replan_required')",(ART,)).fetchall()
+                    guard(active==[(OLD,0,'uncertain')],'Another active old/new intent exists')
+                    db.commit()
+                  lock_check()
+                  tokens=g.cabinet_tokens()
+                  nms=[863256263,310037933,NEWNM]
+                  chrts=[1299880503,469281223,NEWCH]
+                  whs=[1863255,854652,WH]
+                  def card(idx,nm,kind):
+                    host='https://content-api.wildberries.ru/content/v2/get/cards/'+kind
+                    j=g.api('POST',host,tokens[idx],json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+                    guard(j.get('cursor',{}).get('total',0)<100,'Incomplete exact card lookup')
+                    return [x for x in j.get('cards',[]) if x.get('nmID')==nm]
+                  cards=[]
+                  for i,nm in enumerate(nms):
+                    v=card(i,nm,'list');guard(len(v)==1,'Exact active card missing')
+                    p=v[0];guard(str(p.get('vendorCode','')).casefold()==ART,'Article drift')
+                    sizes=p.get('sizes',[]);guard(len(sizes)==1 and sizes[0].get('chrtID')==chrts[i] and BAR in sizes[0].get('skus',[]),'Size/barcode drift')
+                    guard(bool(p.get('photos')),'Main photo unavailable')
+                    cards.append([{'vendorCode':A,'nmID':nm,'sizes':[{'chrtID':chrts[i],'skus':[BAR]}],'_no_photo':False}])
+                  guard(not card(2,OLDNM,'list'),'Old China card unexpectedly active')
+                  original='china_agent:owner_greta_stock_42:20261224:1313:v1'
+                  prior=c.get(original+':result')
+                  guard(prior and prior.get('journal_invalidated') is False and prior.get('wb_put_attempted') is False and prior.get('new_run') is None and c.get(original+':started') is None,'Original attempt may have performed a write')
+                  evidence=c.get(original+':old_read')
+                  guard(evidence and evidence['complete'] and evidence['wb_writes']==0 and 0<=(current_time()-dt.datetime.fromisoformat(evidence['finished_at'])).total_seconds()<=480,'Complete old-card evidence stale or unavailable')
+                  cats=evidence['catalogues'];guard(cats['list']['complete'] and cats['trash']['complete'] and cats['list']['total']>=1,'Full catalogue proof incomplete')
+                  expected_hit={'nm':NEWNM,'vendor':A,'sizes':[{'sku':[BAR],'chrt':NEWCH}],'trashedAt':None}
+                  guard(cats['list']['hits']==[expected_hit] and not cats['trash']['hits'] and not card(2,OLDNM,'trash'),'Old China nonactive identity changed')
+                  guard({r['warehouse'] for r in evidence['stocks']}=={2126188,2373413,2308581,2393088},'Old warehouse coverage changed')
+                  guard(all(x.get('chrtId')!=OLDCH for r in evidence['stocks'] for x in r['rows']),'Old size publication record exists')
+                  # Old chrt is absent, not a numeric zero; independently protected against positive publication.
+                  recorded['old_nonactive_evidence_at']=evidence['finished_at']
+                  recorded['old_stock_numeric']=None
+                  recorded['old_publication_record']='absent from complete active catalogue, exact trash lookup and all seller warehouses'
+                  from stock_china_trash_policy import ACTIVE_SIZE_IDS
+                  guard(OLDCH in ACTIVE_SIZE_IDS and NEWCH not in ACTIVE_SIZE_IDS,'Old/new stock policy changed')
+                  old_grouped=c.get(POOL+':fbo_grouped')
+                  guard(old_grouped is not None,'Missing exact other-cabinet FBO proof')
+                  for n,row in enumerate(old_grouped['cabinets']):
+                    age=(current_time()-dt.datetime.fromisoformat(row['finished_at'])).total_seconds()
+                    guard(row['cabinet']==str(n+1) and row['complete'] and 0<=age<1800,'Other-cabinet FBO proof stale')
+                    f=row['rows'][A];guard(f['nm']==nms[n],'FBO binding drift')
+                    cards[n][0]['_fbo_quantity']=f['physical_fbo'];cards[n][0]['_fbo_observed_at']=dt.datetime.fromisoformat(row['finished_at']).timestamp()
+                  j=g.api('POST','https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses',tokens[2],json={'nmIds':[NEWNM],'chrtIds':[NEWCH],'limit':1000,'offset':0})
+                  rows=j.get('data',{}).get('items',[]) if j else []
+                  guard(len(rows)<1000 and all(r['nmId']==NEWNM and r['chrtId']==NEWCH for r in rows),'China FBO scope invalid')
+                  china_fbo=sum(int(r['quantity']) for r in rows);guard(china_fbo==0,'China FBO changed; 42 target needs recalculation')
+                  cards[2][0]['_fbo_quantity']=china_fbo;cards[2][0]['_fbo_observed_at']=time.time()
+                  hist=c.get(POOL+':result');guard(hist and hist['cabinets'][2]['orders']['complete'],'Closed14 FBS proof missing')
+                  daily=hist['cabinets'][2]['orders']['daily'][A]
+                  guard(len(daily)==14 and max(q[0] for q in daily.values())==6 and max(q[1] for q in daily.values())==6,'Demand changed')
+                  morning=s.sql("SELECT snapshot::jsonb->'source'->'unposted_orders'->'pending'->>? FROM stock_runs WHERE id=?",(ART,'technical:stock-daily:2026-12-24:0700')).fetchone()
+                  guard(morning and morning[0]=='2','Unexpected morning pending baseline');db.commit()
+                  posted=c.get('fbs_document_chain:china:supply:v1:WB-GI-338174832')
+                  guard(posted and posted['status']=='complete' and 6576344713 in posted['order_ids'],'Morning linked debit not confirmed')
+                  def fbs_pool():
+                    totals=[];old_explicit=None;stock_details=[]
+                    for i in range(3):
+                      token=tokens[i]
+                      allwh=g.api('GET',g.WB_MARKET+'/api/v3/warehouses',token)
+                      active=[w for w in allwh if not w.get('isDeleting') and not w.get('isDeleted')]
+                      guard(any(w['id']==whs[i] for w in active),'Owner approved warehouse missing')
+                      expected=[chrts[i]]+([OLDCH] if i==2 else [])
+                      qty=0;managed=None
+                      for w in active:
+                        r=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(w['id']),token,json={'chrtIds':expected})['stocks']
+                        guard(all(x.get('chrtId') in expected for x in r),'Stock response escaped exact size scope')
+                        for x in r:
+                          amt=x.get('amount');guard(type(amt) is int and amt>=0,'Unknown stock')
+                          if x['chrtId']==chrts[i]:
+                            qty+=amt
+                            if w['id']==whs[i]:managed=amt
+                          elif x['chrtId']==OLDCH:
+                            guard(amt==0,'Old card has positive stock')
+                            if w['id']==WH:old_explicit=amt
+                      guard(managed is not None,'Managed warehouse missing exact stock row')
+                      stock_details.append({'cabinet':i,'managed':managed,'total':qty})
+                      totals.append(qty)
+                    guard(old_explicit in (None,0),'Old size has nonzero stock')
+                    guard(not card(2,OLDNM,'list') and not card(2,OLDNM,'trash'),'Old card reappeared during stock checks')
+                    guard(totals==[20,0,0],'Current WB FBS changed; no publication')
+                    return totals,stock_details,old_explicit
+                  def oz_pool():
+                    js=ozread(g,'/v3/product/info/list',{'offer_id':[A]})
+                    items=js.get('items',[])
+                    guard(len(items)==1 and items[0].get('offer_id')==A and items[0].get('id')==1162945318 and items[0].get('sku')==1673661072,'Ozon exact identity changed')
+                    raw=items[0]['stocks']['stocks']
+                    fbs=[r for r in raw if r.get('source')=='fbs'];fbo=[r for r in raw if r.get('source')=='fbo']
+                    guard(len(fbs)==1 and fbs[0]['present']==0 and fbs[0]['reserved']==0,'Ozon FBS changed')
+                    live=[r for r in warehouse_rows(g,[A]) if r.get('offer_id')==A and r.get('warehouse_id')==1020001178143000]
+                    guard(len(live)==1 and live[0].get('product_id')==1162945318 and live[0].get('sku')==1673661072 and live[0]['free_stock']==0,'Exact Ozon MSK FBS changed')
+                    return int(fbo[0]['present']) if len(fbo)==1 else 0
+                  def pending_today():
+                    z=dt.timezone(dt.timedelta(hours=3));b=current_time().astimezone(z).replace(hour=0,minute=0,second=0,microsecond=0);e=current_time()
+                    result=[]
+                    for i in range(3):
+                      token=tokens[i];cursor=0
+                      for page in range(12):
+                        j=g.api('GET',g.WB_MARKET+'/api/v3/orders',token,params={'dateFrom':int(b.timestamp()),'dateTo':int(e.timestamp()),'limit':1000,'next':cursor})
+                        for o in j['orders']:
+                          if o.get('nmId')==nms[i] and not o.get('isZeroOrder',False):
+                            result.append({'cabinet':i,'id':o['id'],'nm':o['nmId'],'warehouse':o.get('warehouseId')})
+                        if len(j['orders'])<1000:break
+                        nxt=j.get('next');guard(nxt is not None and nxt!=cursor,'Incomplete today order cursor');cursor=nxt
+                      else:raise Stopped('Too many today pages')
+                    guard({6587811726,6588394586}.issubset({o['id'] for o in result if o['cabinet']==2}),'Previously accepted today orders missing')
+                    # Ozon today FBS order units only, all are conservatively reserved.
+                    oz=[];cursor='';seen=set()
+                    for page in range(12):
+                      j=ozread(g,'/v4/posting/fbs/list',{'dir':'ASC','filter':{'since':b.astimezone(dt.timezone.utc).isoformat(),'to':e.isoformat()},'limit':100,'cursor':cursor,'with':{'analytics_data':False,'financial_data':False}})
+                      for row in j.get('postings',[]):
+                        p=row.get('posting_number')
+                        if p in seen:raise Stopped('Duplicate Ozon order')
+                        seen.add(p)
+                        n=sum(int(x['quantity']) for x in row.get('products',[]) if x.get('offer_id')==A)
+                        if n:oz.append({'posting':p,'qty':n})
+                      if j.get('has_next') is False:break
+                      nx=j.get('cursor');guard(nx and nx!=cursor,'Incomplete Ozon order cursor');cursor=nx
+                    else:raise Stopped('Too many Ozon today pages')
+                    return result,oz
+                  def live():
+                    began=time.time()
+                    budget();totals,detail,oldzero=fbs_pool()
+                    ozfbo=oz_pool()
+                    today,ozorders=pending_today()
+                    m=Reader().stock([A],'msk');guard(m['coverage_complete'] and len(m['rows'])==1 and m['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a','Exact MSK stock unavailable')
+                    row=m['rows'][0];guard(row['article']==A and row.get('reserve')==0,'MSK reserve or identity changed')
+                    raw=int(row['stock']);guard(raw==row['stock'] and raw>=0,'MSK stock unknown')
+                    pending=len(today)+sum(o['qty'] for o in ozorders)
+                    cap=max(0,raw-pending);guard(cap>=sum(totals)+42,'Shared free Moscow pool insufficient')
+                    guard(time.time()-began<=120,'Fresh evidence exceeds 120 seconds')
+                    out={'observed_at':time.time(),'started':began,'MSK_stock':raw,'MSK_native_reserve':0,'pending_conservative':pending,'available_MSK':cap,'WB_FBS':totals,'old_stock':oldzero,'Ozon_FBS':0,'Ozon_FBO':ozfbo,'today_ids':today,'today_ozon':ozorders,'stock_details':detail}
+                    return out
+                  proof=live()
+                  recorded.update(preflight=proof,old_active_absent=True,old_trash_absent_exact=True,old_dispatch_preserved=True)
+                  root_add(preflight=proof,status='ready_to_retire')
+                  guard(c.create(K+':started',{'at':ts(),'old_run':OLD,'article':A,'authorization':AUTH}), 'One-time claim already exists')
+                  # The owner-recovery precedent supersedes the stale uncertain intent,
+                  # never claims it failed or succeeded; preserve dispatch evidence.
+                  require_cloud_lease();lock_check()
+                  with s.transaction():
+                    guard(s.sql("UPDATE stock_operations SET state='invalidated' WHERE run=? AND seq=? AND state='uncertain' AND source_state='prepared'",(OLD,0)).rowcount==1,'Old uncertain state changed')
+                    s.event(OLD,0,'invalidated',{'reason':'explicit_owner_supersedes_old_intent_before_fresh_replan','authorization':AUTH,'previous_state':'uncertain','actual':0,'readback_at':proof['observed_at'],'original_dispatch_claim_preserved':True,'no_assertion_of_non_execution':True,'new_root':ROOT})
+                    guard(s.sql('DELETE FROM stock_sku_locks WHERE article=? AND owner_run=?',(ART,OLD)).rowcount==1,'Old lock changed')
+                  recorded['journal_invalidated']=True;recorded['old_invalidated_at']=ts()
+                  root_add(status='old_invalidated',old_run=OLD,old_actual=0)
+                  loc={'platform':'ozon','warehouse':1020001178143000,'offer_id':A,'product_id':1162945318,'sku':1673661072}
+                  cards.append([{'vendorCode':ART,'_no_photo':False,'_fbo_quantity':proof['Ozon_FBO'],'_fbo_observed_at':proof['observed_at']}])
+                  member={'article':ART,'before':[20,0,0,0],'target':[20,0,42,0],'locations':[{'warehouse':whs[i],'chrtId':chrts[i]} for i in range(3)]+[loc],'operations':[{'before':0,'target':42,'cabinet':2}]}
+                  plan={'article':ART,'policy':POLICY,'before':member['before'],'target':member['target'],'operations':[{'before':0,'target':42,'cabinet':2,'location':{'warehouse':WH,'chrtId':NEWCH}}]}
+                  snapshot={'article':ART,'complete':True,'observed_at':proof['observed_at'],'moscow_known':True,'moscow_source_stock':proof['MSK_stock'],'moscow_available_stock':proof['available_MSK'],'unposted_orders':{'complete':True,'pending':proof['pending_conservative'],'digest':digest(proof),'observed_at':proof['started']},'cabinet_states':['present']*4,'cards':cards,'catalog_evidence':[{'complete':True,'with_photo':-1,'observed_at':proof['observed_at'],'restricted_article':ART} for i in range(4)],'seller_scope':scope,'entry':ROOT,'execution_mode':'saved-batch-v1','batch_member_digest':digest(member),'batch_scope':ROOT,'ozon_location':loc,'ozon_scope_digest':digest(load_scope()),'ozon_mapping_digest':digest(mapping()),'owner_authorization':AUTH}
+                  require_plan_policy(snapshot,plan);validate_binding(snapshot,plan)
+                  run=s.prepare_fresh(snapshot,plan,digest(plan));recorded['new_run']=run
+                  root_add(status='fresh_plan_prepared',new_run=run)
+                  def capacity_before_dispatch(store,items):
+                    guard(len(items)==1 and items[0][0]==run and items[0][2]==plan['operations'][0],'Fresh plan escaped scope')
+                    p=live()
+                    guard(p['MSK_stock']==snapshot['moscow_source_stock'] and p['available_MSK']>=sum(plan['target']),'Fresh capacity changed')
+                    recorded['dispatch_preflight']=p
+                    root_add(status='dispatch_ready',dispatch_preflight=p)
+                  g.STOCK_CAPACITY_BEFORE_DISPATCH=capacity_before_dispatch
+                  # Standard dispatcher commits one sent intent, uses guarded PUT once,
+                  # then only readback. Its uncertain state is never retried.
+                  blocked=execute_groups(s,g,{ART:run},{ART:member})
+                  state=s.operations(run)[0][2]
+                  recorded['operation_state']=state;recorded['wb_put_attempted']=state in ('sent','uncertain','confirmed')
+                  guard(not blocked and state=='confirmed','New WB write ambiguous; do not retry')
+                  final=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(WH),tokens[2],json={'chrtIds':[NEWCH,OLDCH]})['stocks']
+                  found={v['chrtId']:v['amount'] for v in final}
+                  recorded['final_stock']={str(i):found.get(i) for i in (NEWCH,OLDCH)}
+                  recorded['old_publication_row_present']=OLDCH in found
+                  guard(found.get(NEWCH)==42 and found.get(OLDCH) in (None,0) and not card(2,OLDNM,'list') and not card(2,OLDNM,'trash'),'Post-check changed; no retry')
+                  recorded['status']='verified';recorded['verified_at']=ts()
+                  root_add(status='verified',final_stock=recorded['final_stock'],verified_at=recorded['verified_at'])
+          except Exception as e:
+            recorded['status']='stopped';recorded['error_type']=type(e).__name__;recorded['error']=str(e)[:450]
+          recorded['finished_at']=ts()
+          c.put(K+':result',recorded)
+          PY
