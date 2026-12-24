@@ -1,0 +1,43 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-644-peer-check.yml']
+permissions: {contents: read}
+concurrency: {group: owner-read-24-644-peer-check, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read only 644 Rose peer rates after confirmed removal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_readonly:v1:24-644-peer-check'
+          if c.get(root+':result') is not None:raise SystemExit
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'started_at':stamp()}
+          for v,key in [('v2','ids'),('v3','advertIds')]:
+           try:
+            r=requests.get('https://advert-api.wildberries.cn/api/advert/'+v+'/adverts',headers=hdr,params={key:'41055480'},timeout=(8,28),allow_redirects=False)
+            out[v+'_http']=r.status_code
+            if r.ok:
+             j=r.json()['adverts'][0]
+             out[v]={'members':{y['nm_id']:y['bids_kopecks'] for y in j['nm_settings']} if v=='v2' else {y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in j['nms']},'settings':j.get('settings'),'status':j.get('status'),'currency':j.get('currency'),'t':j.get('timestamps')}
+           except requests.RequestException:out[v+'_http']=0
+           time.sleep(2)
+          out['observed_at']=stamp()
+          c.put(root+':result',out)
+          PY
