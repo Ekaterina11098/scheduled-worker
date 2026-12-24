@@ -1,0 +1,65 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-594-status-20261224-1615.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 594 current pending links December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:594-status-20261224-1615'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          assert s.get('scope')=='WB-CN-594-PENDING-20261224-1615'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          wanted=[6580879629,6581297207,6581374914,6581493999,6581535168,6581975269,6582298847,6582908359,6583213922,6584710590,6584855934,6585049423,6585084471,6585334351,6586582856,6587056138,6587447054]
+          try:
+              b=dt.datetime(2026,12,24,0,0,tzinfo=tz);t=dt.datetime.now(dt.timezone.utc)
+              p=req(endpoint,hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(t.timestamp()),'limit':1000,'next':0})
+              if len(p['orders'])>=1000:raise ValueError('incomplete page')
+              by={o['id']:o for o in p['orders'] if o.get('nmId')==1473243904 and not o.get('isZeroOrder',False)}
+              lookup=wanted+list(by)
+              st=req(endpoint+'/status',hdr,doc={'orders':lookup})['orders']
+              if {x['id'] for x in st}!=set(lookup):raise ValueError('incomplete status')
+              stock=req('https://marketplace-api.wildberries.cn/api/v3/stocks/2126188',hdr,doc={'chrtIds':[2205269911]})
+              out={'cutoff':t.isoformat(),'status':[{'id':x['id'],'supplier':x.get('supplierStatus'),'wb':x.get('wbStatus')} for x in st],'today':[{'id':o['id'],'createdAt':o.get('createdAt'),'nm':o.get('nmId'),'warehouse':o.get('warehouseId'),'supply':o.get('supplyId')} for o in by.values()],'stock':stock.get('stocks'),'complete':True,'wb_writes':0}
+              put('result',out)
+          except ue.HTTPError as ex:put('result',{'http':ex.code,'wb_writes':0})
+          except Exception as ex:put('result',{'error':type(ex).__name__,'complete':False,'wb_writes':0})
+          PY
