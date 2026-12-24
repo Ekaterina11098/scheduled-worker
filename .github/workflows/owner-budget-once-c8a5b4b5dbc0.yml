@@ -1,0 +1,101 @@
+name: Scoped owner-approved China campaign funding
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-budget-once-c8a5b4b5dbc0.yml']
+permissions: {contents: read}
+concurrency: {group: owner-budget-c8a5b4b5dbc0, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute exact owner-approved China campaign budget package c8a5b4b5dbc0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, time, requests, datetime, decimal
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_budget_once:c8a5b4b5dbc0'
+          approval={'owner_message':'Sentinel_c8a5b4b5dbc081919f31e47a059e8eb4','authorized_at':'2026-12-24T05:14:32+00:00','expires_at':'2026-12-24T05:55:00+00:00','items':[[40933588,920,1427],[41270309,1780,934],[41967612,1000,187]],'total':3700,'source':1,'currency':'CNY','purpose':'One exact approved package, no automation or repeat'}
+          a=approval; ids=[x[0] for x in a['items']]
+          def allowed_now():
+           return datetime.datetime.fromisoformat(a['authorized_at'])<=datetime.datetime.now(datetime.timezone.utc)<datetime.datetime.fromisoformat(a['expires_at'])
+          if not allowed_now() or c.get(k+':started') or c.get(k+':result'): raise SystemExit
+          if not c.create(k,a) and c.get(k)!=a: raise RuntimeError('Conflicting approved scope')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          res={'opened':stamp(),'status':'checking','writes':0,'items':[],'approval':a['owner_message']}
+          def save(): c.put(k+':result',res)
+          def req(method,path,params=None,body=None):
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.ru'+path,headers=hdr,params=params,json=body,timeout=(8,28),allow_redirects=False)
+            try: j=r.json()
+            except ValueError: j=None
+            return r.status_code,j
+           except requests.RequestException: return 0,None
+          def balances():
+           h,j=req('POST','/api/advert/v2/budget',body={'advertIds':ids})
+           return h,{x['advertId']:x for x in (j or {}).get('adverts',[]) if isinstance(x,dict) and 'advertId' in x}
+          def status():
+           h,j=req('GET','/api/advert/v3/adverts',params={'advertIds':','.join(map(str,ids))})
+           return h,{x['advertId']:x for x in (j or {}).get('adverts',[]) if isinstance(x,dict) and 'advertId' in x}
+          def wallet_reduced(w):
+           return {f:w.get(f) for f in ('net','balance','currency')} if isinstance(w,dict) else None
+          def fail(reason,**extra):
+           res.update(status='preflight blocked, no payment',reason=reason,**extra);save();raise SystemExit
+          # The account top-up history is not a campaign-deposit ledger. Combine it with
+          # the approved morning campaign-balance ceilings and exact scope idempotence.
+          hc,conf=req('GET','/api/advert/v1/config')
+          time.sleep(1.1)
+          hh,hist=req('GET','/adv/v1/payments',params={'from':'2026-12-23','to':'2026-12-24'})
+          time.sleep(1.1)
+          h,w=req('GET','/adv/v1/balance')
+          time.sleep(1.1)
+          b,bs=balances()
+          time.sleep(1.1)
+          h2,ad=status()
+          res.update(wallet_before=wallet_reduced(w),campaign_before=bs,checks={'config':hc,'history':hh,'wallet':h,'budgets':b,'campaigns':h2},history_count=len(hist) if isinstance(hist,list) else (0 if hh==204 else None),history_rows=[{f:row.get(f) for f in ('id','date','sum','type','statusId','currency','advertId')} for row in (hist or []) if isinstance(row,dict)] if isinstance(hist,list) else [])
+          save()
+          if hc!=200 or not isinstance(conf,dict) or conf.get('currency')!='CNY' or conf.get('currencyCode')!=156 or not isinstance(conf.get('minTopUp'),int) or not all(amt*100>=conf['minTopUp'] for _,amt,_ in a['items']): fail('Currency or minimum not verified')
+          if hh not in (200,204) or (hh==200 and not isinstance(hist,list)): fail('Account top-up history unavailable')
+          if h!=200 or b!=200 or h2!=200 or not isinstance(w,dict) or w.get('currency')!='CNY' or not isinstance(w.get('net'),(int,float)) or w['net']<a['total']: fail('Wallet or campaign balance not verified')
+          for aid,amt,last in a['items']:
+           car=ad.get(aid,{})
+           cur=bs.get(aid,{})
+           if car.get('status')!=9 or car.get('currency')!='CNY' or car.get('settings',{}).get('paymentType')!='cpc' or cur.get('currency')!='CNY' or not isinstance(cur.get('total'),(int,float)) or not 0<=cur['total']<=last: fail('Campaign changed, not active CPC or increased balance since approved snapshot',blocked=aid)
+           if any(row.get('advertId')==aid and row.get('sum')==amt and str(row.get('date','')).startswith('2026-12-24') for row in res['history_rows']): fail('Possible duplicate matching new campaign transfer',blocked=aid)
+          if not allowed_now() or not c.create(k+':started',{'at':stamp(),'approval':a['owner_message'],'total':3700}):fail('Authorization expired or already started')
+          for aid,amt,last in a['items']:
+           if not allowed_now(): break
+           it={'id':aid,'amount':amt,'at':stamp(),'status':'sending'}
+           res['items'].append(it);res['status']='in_progress';save()
+           code,j=req('POST','/adv/v1/budget/deposit',params={'id':aid},body={'sum':amt,'type':a['source'],'return':True})
+           it.update(http=code,receipt=j,status='accepted' if code==200 else 'requires reconciliation')
+           res['writes']+=1;save()
+           if code!=200 or not isinstance(j,dict) or not isinstance(j.get('total'),(int,float)): break
+           time.sleep(1.2)
+          time.sleep(3)
+          hw,fw=req('GET','/adv/v1/balance')
+          time.sleep(1.1)
+          hb,fb=balances()
+          time.sleep(1.1)
+          hs,cc=status()
+          statuses={cid:car.get('status') for cid,car in cc.items()}
+          posted=sum(i['amount'] for i in res['items'] if i.get('http')==200)
+          funded=[i for i in res['items'] if i.get('http')==200 and isinstance(i.get('receipt'),dict)]
+          delta=w['net']-fw.get('net',-1) if isinstance(fw,dict) and isinstance(fw.get('net'),(int,float)) else None
+          # Require independent post-read and positive movement; ordinary consumption
+          # may lower balances immediately, so allow up to 25 CNY from the receipt.
+          readback=all(fb.get(i['id'],{}).get('currency')=='CNY' and statuses.get(i['id'])==9 and isinstance(fb.get(i['id'],{}).get('total'),(int,float)) and isinstance(i['receipt'].get('total'),(int,float)) and i['receipt']['total']>=i['amount']+bs[i['id']]['total']-25 and fb[i['id']]['total']>=i['receipt']['total']-25 for i in funded)
+          res.update(status='verified' if posted==a['total'] and len(funded)==3 and delta==posted and hw==200 and hb==200 and hs==200 and readback and fw.get('currency')=='CNY' else 'requires reconciliation',wallet_after=wallet_reduced(fw),campaign_after=fb,ad_status_after=statuses,posted=posted,delta=delta,checked_at=stamp(),post_checks=[hw,hb,hs]);save()
+          print('Funding run ended; verify private receipts.')
+          PY
