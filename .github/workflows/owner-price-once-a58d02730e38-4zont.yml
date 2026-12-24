@@ -1,0 +1,119 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-price-once-a58d02730e38-4zont.yml']
+permissions: {contents: read}
+concurrency: {group: owner-price-a58d02730e38-4zont, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Set only four approved ordinary umbrella prices a58d02730e38-4zont'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_price_once:a58d02730e38-4zont'
+          auth={'owner':'Sentinel_a58d02730e38819185434d13d62b66df','at':'2026-12-24T17:44:05+00:00','expiry':'2026-12-24T18:15:00+00:00','only':[[1556488202,105.5,103],[1556488183,112,109],[1556488138,116,113],[1556488136,116,113]],'min_guard_untouched':True,'hold_hours':168,'only_ordinary_manual_price':True}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Existing or expired')
+          if not c.create(root,auth):raise SystemExit('Existing scope')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'status':'checking','approval':auth['owner'],'started_at':stamp()}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def fail(reason):
+           out.update(status='stopped; no repetition',reason=reason,checked_at=stamp());save();raise SystemExit
+          def req(method,path,q=None,doc=None,host='discounts-prices-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          items=[(1556488202,'92-Zont-red',105.5,103,105),(1556488183,'91-Zont-yellow',112,109,112),(1556488138,'103-Zont-blue',116,113,116),(1556488136,'101-Zont-pink',116,113,116)]
+          def price(nm):
+           h,j=req('GET','/api/v2/list/goods/filter',{'filterNmID':nm,'limit':100,'offset':0})
+           return {'http':h,'exact':[x for x in (j or {}).get('data',{}).get('listGoods',[]) if x.get('nmID')==nm],'at':stamp()}
+          def valid(p,vendor,base,discount,discounted):
+           xs=p.get('exact',[])
+           return p.get('http')==200 and len(xs)==1 and xs[0].get('vendorCode','').casefold()==vendor.casefold() and xs[0].get('currencyIsoCode4217')=='CNY' and xs[0].get('discount')==discount and xs[0].get('clubDiscount')==0 and xs[0].get('editableSizePrice') is False and len(xs[0].get('sizes',[]))==1 and xs[0]['sizes'][0].get('price')==base and xs[0]['sizes'][0].get('discountedPrice')==discounted and xs[0]['sizes'][0].get('clubDiscountedPrice')==discounted
+          allids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def ads():
+           h,j=req('GET','/api/advert/v2/adverts',{'ids':','.join(map(str,allids))},host='advert-api')
+           rows=(j or {}).get('adverts',[])
+           return {'http':h,'coverage':len(rows),'matches':[{'id':x['id'],'nm':y['nm_id']} for x in rows if x.get('status')==9 for y in x.get('nm_settings',[]) if y.get('nm_id') in [i[0] for i in items]],'at':stamp()}
+          def available(nm,vendor):
+           h,j=req('POST','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},host='content-api')
+           xs=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm and str(x.get('vendorCode','')).casefold()==vendor.casefold()]
+           if h!=200 or len(xs)!=1 or (j or {}).get('cursor',{}).get('total',0)>=100:return {'complete':False,'http':h}
+           ch=[x['chrtID'] for x in xs[0]['sizes']]
+           hw,w=req('GET','/api/v3/warehouses',host='marketplace-api')
+           if hw!=200 or not any(x.get('id')==2126188 and not x.get('isDeleted') and not x.get('isDeleting') for x in w or []):return {'complete':False,'http':hw}
+           hs,r=req('POST','/api/v3/stocks/2126188',doc={'chrtIds':ch},host='marketplace-api')
+           rows=(r or {}).get('stocks',[])
+           if hs!=200 or {x.get('chrtId') for x in rows}!=set(ch) or not all(type(x.get('amount')) is int and x['amount']>=0 for x in rows):return {'complete':False,'http':hs}
+           return {'complete':True,'warehouse':2126188,'qty':sum(x['amount'] for x in rows),'observed_at':stamp()}
+          out['items']=[];ad=ads();out['ads_before']=ad;save()
+          if ad['http']!=200 or ad['coverage']!=len(allids) or ad['matches']:fail('No-ad guard not satisfied')
+          if not allowed() or not c.create(root+':started',{'at':stamp(),'approval':auth['owner']}) or c.get(root)!=auth:fail('No claim')
+          ready=[]
+          for nm,vendor,oldp,newp,guard in items:
+           d={'nm':nm,'vendor':vendor,'new_price':newp,'min_guard_untouched':guard,'before':price(nm)}
+           out['items'].append(d)
+           xs=d['before']['exact']
+           if len(xs)!=1 or len(xs[0].get('sizes',[]))!=1:d['status']='blocked identity';save();continue
+           oldbase=xs[0]['sizes'][0].get('price');olddisc=xs[0].get('discount')
+           if valid(d['before'],vendor,oldbase,olddisc,newp):d['status']='already target';save();continue
+           if not valid(d['before'],vendor,oldbase,olddisc,oldp) or type(oldbase)!=int or type(olddisc)!=int:d['status']='blocked exact prior price';save();continue
+           # Normal integer base / seller discount representation, preserve discount when exact; otherwise minimal necessary delta without increasing crossed price.
+           options=[(abs(i-olddisc),-b,i,b) for i in range(0,100) if (newp*100)%(100-i)==0 for b in [newp*100//(100-i)] if b<=oldbase]
+           if not options:d['status']='blocked exact normal representation';save();continue
+           delta,_,disc,newbase=min(options);d['representation']={'old_base':oldbase,'old_discount':olddisc,'new_base':newbase,'new_discount':disc};save()
+           d['available']=available(nm,vendor)
+           if not d['available'].get('complete') or d['available'].get('qty',0)<=0:d['status']='blocked stock';save();continue
+           d['status']='ready';ready.append((nm,vendor,newbase,disc,newp,d));save()
+          if not ready:fail('No eligible price targets')
+          if not allowed() or c.get(root)!=auth:fail('No current authorization')
+          out.update(status='sending',request_at=stamp());save()
+          h,j=req('POST','/api/v2/upload/task',doc={'data':[{'nmID':nm,'price':base,'discount':disc} for nm,vendor,base,disc,np,d in ready]})
+          out.update(upload_http=h,upload_receipt=j,receipt_at=stamp(),wb_writes=1,status='submitted; reconcile');save()
+          if h!=200 or not isinstance(j,dict) or j.get('error') or not isinstance(j.get('data',{}).get('id'),int) or j.get('data',{}).get('alreadyExists'):fail('Upload not uniquely acknowledged; no retry')
+          uid=j['data']['id'];out['upload_id']=uid;save()
+          for _ in range(35):
+           time.sleep(6)
+           h,j=req('GET','/api/v2/history/tasks',{'uploadID':uid})
+           out.update(history_http=h,history=j,observed_at=stamp())
+           for nm,vendor,base,disc,np,d in ready:
+            d['after']=price(nm);d['status']='price_readback_verified' if valid(d['after'],vendor,base,disc,np) else 'not verified'
+           save()
+           if h==200 and isinstance(j,dict) and j.get('data',{}).get('status') in (3,4,5,6):
+            h2,k=req('GET','/api/v2/history/goods/task',{'uploadID':uid,'limit':100,'offset':0})
+            out.update(details_http=h2,details=k,history_observed_at=stamp());save()
+            if j.get('data',{}).get('status')!=3:fail('WB task rejection/partial; no retry')
+            if all(d['status']=='price_readback_verified' for nm,vendor,base,disc,np,d in ready):break
+          else:fail('Readback or processing not confirmed; no retry')
+          afterad=ads();out['ads_after']=afterad
+          out.update(status='verified' if afterad.get('http')==200 and afterad.get('matches')==ad.get('matches') else 'price verified; ad reconciliation',verified_at=stamp(),min_guard_write=False,promo_write=False,photo_write=False);save()
+          PY
