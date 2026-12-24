@@ -1,0 +1,59 @@
+name: Owner-approved one supply WB-GI-338174832
+on:
+  push:
+    branches: [owner/execute-china-338174832-20261224]
+    paths: [.github/workflows/owner-execute-338174832.yml]
+permissions:
+  contents: read
+jobs:
+  execute-one:
+    concurrency:
+      group: fbs-document-chain-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run existing guarded FBS document chain for exactly one owner-approved supply
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          FBS_EXECUTION_KIND: manual
+          FBS_OWNER_APPROVAL_ID: owner-approved-338174832-20261224-01
+        run: |
+          python - <<'PY'
+          import sys,os,json
+          sys.path.insert(0,'scripts')
+          import fbs_document_chain as m
+          sid='WB-GI-338174832'
+          t=m.Transport();db=m.Cache(t);config=db.get(m.CONFIG)
+          if not config or config.get('cabinet')!='token_3' or config.get('writes_enabled') is not True or config.get('status')!='active':
+              raise m.Stop('China FBS configuration not active')
+          state=db.get(m.PREFIX+sid)
+          if not state or state.get('supply',{}).get('id')!=sid or state.get('status')=='complete' or state.get('inflight'):
+              raise m.Stop('Supply state changed or already completed; no writes')
+          worker=m.Worker(t,db,config)
+          ext=config.get('document_prefix','fbs-china')+':'+sid
+          for typ in m.TYPES:
+              docs=worker.ms_rows('entity/'+typ,{'filter':'externalCode='+ext+':'+typ})
+              if docs:raise m.Stop('Existing document chain requires reconciliation before write')
+          if worker.ms_rows('entity/customerorder',{'filter':'name='+sid}):
+              raise m.Stop('Existing manual customer order; no write')
+          # Original Worker validates live WB identities, warehouse, every stock row and available quantity.
+          outcome=worker.run('run')
+          final=db.get(m.PREFIX+sid)
+          if outcome.get('status')!='done' or outcome.get('completed')!=1 or not final or final.get('status')!='complete':
+              raise m.Stop('Execution did not verify as exactly one completed supply')
+          print(json.dumps({'status':'complete','supply':sid,'quantity':sum(x['quantity'] for x in final['positions']),
+                            'documents':{kind:final['documents'][kind]['name'] for kind in m.TYPES},
+                            'source_store':final.get('warehouse_routing',{}).get('source_store'),
+                            'return_store':final.get('warehouse_routing',{}).get('return_store')},ensure_ascii=False))
+          PY
