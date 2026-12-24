@@ -1,0 +1,238 @@
+name: Audit all positive MSK stock against WB
+on:
+  push:
+    paths: ['.github/workflows/owner-all-msk-zero-wb-20261224.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: owner-all-msk-zero-wb-20261224
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        shell: python
+        run: |
+          import os,json,time,re,datetime,urllib.request,urllib.parse,gzip,traceback
+          E=os.environ;now=lambda:datetime.datetime.now(datetime.timezone.utc).isoformat()
+          SB=E['SUPABASE_URL'].rstrip('/');KEY='owner_all_msk_zero_wb:20261224:v1'
+          SH={'apikey':E['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+E['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          MH={'Authorization':'Bearer '+E['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
+          out={'started':now(),'business_writes':0,'errors':{},'phase':'physical','cards':{},'physical':[],'products':[],'ozon':{}}
+          def save():
+           call(SB+'/rest/v1/telegram_api_cache?on_conflict=cache_key',dict(SH,Prefer='resolution=merge-duplicates,return=representation'),{'cache_key':KEY,'payload':out,'updated_at':now(),'expires_at':'2027-01-24T00:00:00Z'})
+          def call(url,h,body=None):
+           for attempt in range(4):
+            try:
+             req=urllib.request.Request(url,headers=h,data=None if body is None else json.dumps(body).encode())
+             with urllib.request.urlopen(req,timeout=60) as r:
+              raw=r.read();return json.loads(gzip.decompress(raw) if r.headers.get('Content-Encoding')=='gzip' else raw)
+            except Exception:
+             if attempt==3:raise
+             time.sleep(3+attempt*5)
+          def norm(v):return re.sub(r'[-\s]+$','',str(v or '').strip().lower())
+          def get(path,q=None):
+           assert path.startswith(('report/stock/','entity/'))
+           time.sleep(.3)
+           return call('https://api.moysklad.ru/api/remap/1.2/'+path+('?' + urllib.parse.urlencode(q) if q else ''),MH)
+          def pages(path,q=None):
+           q=dict(q or {});rows=[]
+           for off in range(0,30000,1000):
+            j=get(path,dict(q,limit=1000,offset=off));rows+=j['rows']
+            if len(rows)>=j['meta']['size']:return rows
+           raise RuntimeError('MS pagination incomplete')
+          def bars(values):
+           result=set()
+           for b in values:
+            if isinstance(b,dict):
+             for v in b.values():
+              if isinstance(v,(str,int)):result.add(str(v).strip())
+            elif isinstance(b,(str,int)):result.add(str(b).strip())
+           return sorted(result-{''})
+          def bn(b):
+           b=str(b).strip()
+           return b.zfill(14) if b.isdigit() and len(b) in (8,12,13,14) else b
+          storehref='https://api.moysklad.ru/api/remap/1.2/entity/store/3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          stock=pages('report/stock/all',{'filter':'store='+storehref+';stockMode=all;quantityMode=all','groupBy':'variant'})
+          out['stock_report_rows']=len(stock);out['physical']=[r for r in stock if float(r.get('stock',0))>0];out['physical_observed_at']=now();save()
+          for cab,wh in [('1',1863255),('2',854652),('3',2126188)]:
+           out['phase']='wb_catalog_'+cab;rec={'active':[],'trash':[],'warehouse':wh};out['cards'][cab]=rec
+           for state in ['active','trash']:
+            cur={'limit':100};seen=set();total=0
+            for i in range(100):
+             time.sleep(.8)
+             j=call('https://content-api.wildberries.ru/content/v2/get/cards/'+('list' if state=='active' else 'trash'),{'Authorization':E['WB_TOKEN_'+cab],'Content-Type':'application/json'},{'settings':{'cursor':cur,'filter':{'withPhoto':-1}}})
+             for c in j.get('cards') or []:
+              total+=1
+              rec[state].append({k:c.get(k) for k in ['nmID','vendorCode','title','sizes','createdAt','trashedAt']}|{'has_photo':bool(c.get('photos')),'bars':bars([b for s in c.get('sizes',[]) for b in s.get('skus',[])])})
+             cu=j['cursor']
+             if cu['total']<100:rec[state+'_complete']=True;break
+             marker=(cu.get('nmID'),cu.get('updatedAt'),cu.get('trashedAt'))
+             if marker in seen:raise RuntimeError('WB pagination repeated')
+             seen.add(marker);f='updatedAt' if state=='active' else 'trashedAt';cur={'limit':100,'nmID':cu['nmID'],f:cu[f]}
+            if not rec.get(state+'_complete'):raise RuntimeError('WB incomplete')
+            rec[state+'_scanned']=total;save()
+           out['phase']='wb_stock_'+cab
+           ids=sorted({s['chrtID'] for c in rec['active']+rec['trash'] for s in c.get('sizes',[])})
+           vals={}
+           for off in range(0,len(ids),1000):
+            time.sleep(.4)
+            j=call('https://marketplace-api.wildberries.ru/api/v3/stocks/'+str(wh),{'Authorization':E['WB_TOKEN_'+cab],'Content-Type':'application/json'},{'chrtIds':ids[off:off+1000]})
+            vals.update({str(x['chrtId']):x['amount'] for x in j['stocks']})
+           rec['fbs']=vals;rec['missing_ids']=[i for i in ids if str(i) not in vals];rec['stock_observed_at']=now();save()
+          def oz(path,body):
+           j=call(SB+'/functions/v1/stock-ozon-read',{'x-stock-backend-key':E['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'},{'path':path,'body':body})
+           if j.get('upstream_status')!=200:raise RuntimeError('Ozon '+str(j.get('upstream_status')))
+           return j['data']
+          out['phase']='ozon_catalog';ids=set();out['ozon']['lists']={}
+          for vis in ['ALL','ARCHIVED']:
+           last='';seen=set();n=0
+           for i in range(100):
+            j=oz('/v3/product/list',{'filter':{'visibility':vis},'last_id':last,'limit':1000})
+            r=j.get('result',j);items=r.get('items',[]);n+=len(items);ids.update(x['product_id'] for x in items)
+            if not items or len(items)<1000 or n>=r.get('total',10**9):out['ozon']['lists'][vis]={'scanned':n,'complete':True};break
+            new=r.get('last_id')
+            if not new or new in seen:raise RuntimeError('Ozon pagination')
+            seen.add(new);last=new
+          out['ozon']['products']=[];ids=sorted(ids)
+          for off in range(0,len(ids),1000):
+           j=oz('/v3/product/info/list',{'product_id':ids[off:off+1000]})
+           for c in j.get('items',j.get('result',{}).get('items',[])):
+            out['ozon']['products'].append({k:c.get(k) for k in ['id','offer_id','name','sku','barcodes','is_archived','is_autoarchived','statuses','stocks']})
+          out['ozon']['complete']=len(out['ozon']['products'])==len(ids);out['ozon']['observed_at']=now();save()
+          def evaluate():
+           result=[]
+           for r in out['physical']:
+            article=r.get('article','');a=norm(article);bb=set()
+            for cab,rec in out['cards'].items():
+             for c in rec['active']+rec['trash']:
+              if a and norm(c.get('vendorCode'))==a:bb.update(bn(b) for b in c['bars'])
+            for c in out['ozon']['products']:
+             if a and norm(c.get('offer_id'))==a:bb.update(bn(b) for b in c.get('barcodes',[]))
+            for p in out['products']:
+             if p['href']==r['meta']['href']:bb.update(bn(b) for b in p['bars'])
+            item={'article':article,'name':r.get('name'),'href':r['meta']['href'],'physical':r['stock'],'native_reserve':r.get('reserve',0),'wb':{},'ozon':[]}
+            for cab,rec in out['cards'].items():
+             selected=[]
+             for state in ['active','trash']:
+              for c in rec[state]:
+               exact=bool(a and norm(c.get('vendorCode'))==a);bmatch=sorted(bb & {bn(b) for b in c['bars']})
+               if not exact and not bmatch:continue
+               ids=[s['chrtID'] for s in c.get('sizes',[])];qq=[rec['fbs'].get(str(i)) for i in ids]
+               q=sum(qq) if ids and all(type(x)is int for x in qq) else None
+               selected.append({'article':c['vendorCode'],'nmID':c['nmID'],'state':state,'fbs':q,'match':'article' if exact else 'barcode','matched_barcodes':bmatch,'has_photo':c['has_photo']})
+             total=sum(c['fbs'] for c in selected) if selected and all(c['fbs'] is not None for c in selected) else (0 if not selected else None)
+             item['wb'][cab]={'fbs':total,'cards':selected,'active_cards':sum(c['state']=='active' for c in selected)}
+            for c in out['ozon']['products']:
+             exact=bool(a and norm(c.get('offer_id'))==a);bmatch=sorted(bb & {bn(b) for b in c.get('barcodes',[])})
+             if not exact and not bmatch:continue
+             stocks=c.get('stocks',{}).get('stocks',[]);fbs=[s for s in stocks if s.get('source')=='fbs']
+             item['ozon'].append({'article':c['offer_id'],'product_id':c['id'],'sku':c.get('sku'),'archived':c.get('is_archived'),'fbs':sum(s.get('present',0) for s in fbs),'reserved':sum(s.get('reserved',0) for s in fbs),'barcodes':c.get('barcodes',[]),'status':c.get('statuses',{}).get('status_name'),'match':'article' if exact else 'barcode'})
+            item['zero_wb']=all(item['wb'][c]['fbs']==0 for c in ['1','3'])
+            item['unknown_wb']=any(item['wb'][c]['fbs'] is None for c in ['1','3'])
+            result.append(item)
+           return result
+          out['rows']=evaluate()
+          # Enrich only zero/unknown WB rows with MS barcode identity.
+          out['phase']='ms_barcode_match';seen=set()
+          for r in out['rows']:
+           if not (r['zero_wb'] or r['unknown_wb']) or r['href'] in seen:continue
+           seen.add(r['href'])
+           try:
+            p=get(r['href'].split('/1.2/')[1].split('?')[0])
+            out['products'].append({'href':r['href'],'article':p.get('article'),'code':p.get('code'),'bars':bars(p.get('barcodes',[]))})
+           except Exception as ex:out['errors']['product:'+r['article']]=str(ex)
+          out['rows']=evaluate();out['catalog_finished']=now();out['phase']='fresh_orders';save()
+          A={norm(r['article']) for r in out['rows'] if (r['zero_wb'] or r['unknown_wb']) and norm(r['article'])}
+          out['candidate_articles']=sorted(A)
+          if A:
+           import tg_agent_new as g
+           import stock_regular_service as service
+           from stock_deploy_support import runtime_db
+           from stock_operation_store import Store
+           from stock_shared_requests import SharedRequests
+           from stock_execution_fence import cloud_writer
+           from stock_storage_health import verify_runtime_storage
+           E['STOCK_STORAGE_PROOF_FILE']=os.path.join(E['RUNNER_TEMP'],'owner-all-msk-zero-wb-proof.json')
+           E['STOCK_STORAGE_PROOF_SCOPE']='technical:owner-all-msk-zero-wb:20261224'
+           def hw(v):out['storage_probe']=v;save()
+           def hr():return call(SB+'/rest/v1/telegram_api_cache?cache_key=eq.'+KEY+'&select=payload',SH)[0]['payload']['storage_probe']
+           with runtime_db() as lease:
+            with cloud_writer(lease):
+             with runtime_db() as db:
+              s=Store(db,postgres=True);probe={'scope':E['STOCK_STORAGE_PROOF_SCOPE'],'nonce':os.urandom(16).hex()}
+              verify_runtime_storage(hw,hr,probe);last=[time.monotonic()]
+              def budget():
+               if time.monotonic()-last[0]>=60:verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
+              shared=SharedRequests(s,budget=budget);g.check_run_budget=budget
+              g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
+              g.load_cabinet_fbo=lambda token,cards:None
+              g.cached_wb_warehouse_ids=lambda token:[[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
+              g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
+              old=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-24:0700',)).fetchone()
+              try:
+               source=service.capture(g,A,json.loads(old[0])['source']['sales'])
+               from stock_owner_accessory_capacity import scoped_capacity
+               p=scoped_capacity(g,source,{a:{} for a in A})
+               out['capacity']={k:p.get(k) for k in ['complete','blocked','observed_at','physical_observed_at','units','proof','ms_document_period']}
+               for k in ['physical_moscow','available_moscow','pending']:
+                out['capacity'][k]={a:p.get(k,{}).get(a,0) for a in A}
+               out['capacity']['native']=p.get('owner_native',{}).get('values',{})
+               out['fresh_wb_fbs']=[{a:v for a,v in cabinet.items() if a in A} for cabinet in source['fbs']]
+               out['eligible']=[sorted(g.eligible_articles(c)&A) for c in service.restored_cards(source)]
+               out['daily_manual']=[r for r in json.loads(old[0]).get('full_plan',{}).get('manual',[]) if norm(r.get('article')) in A]
+               out['daily_blocked']=json.loads(old[0]).get('full_plan',{}).get('blocked')
+              except Exception as ex:out['errors']['capacity']=str(ex);out['capacity_traceback']=traceback.format_exc()
+          out['finished']=now();out['phase']='complete';save();print('Complete MSK positive stock vs WB audit saved privately; no business writes.')
+          
