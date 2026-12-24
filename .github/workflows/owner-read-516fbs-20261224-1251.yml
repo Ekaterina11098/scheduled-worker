@@ -1,0 +1,85 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-516fbs-20261224-1251.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read China Eleanora 516 FBS launch December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:516fbs-20261224-1251'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          assert s.get('scope')=='WB-CN-ELEANORA516-20261224-1251'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          try:
+              b=dt.datetime(2026,12,11,0,0,tzinfo=tz);t=dt.datetime.now(dt.timezone.utc)
+              targets={1473244995};by={};complete=True;pages=0
+              while b<t:
+                  end=min(b+dt.timedelta(days=1),t)
+                  cursor=0;seen=set()
+                  while True:
+                      p=req(endpoint,hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':cursor})
+                      pages+=1
+                      by.update({o['id']:o for o in p['orders'] if not o.get('isZeroOrder',False) and o.get('nmId') in targets})
+                      if len(p['orders'])<1000:break
+                      nxt=p.get('next')
+                      if nxt is None or nxt in seen:complete=False;break
+                      seen.add(nxt);cursor=nxt
+                      time.sleep(.65)
+                  b=end;time.sleep(.65)
+              sts={}
+              for j in range(0,len(by),500):
+                  for o in req(endpoint+'/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+              per={};tot={}
+              for k,o in by.items():
+                  try: stamp=dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00')).astimezone(tz);day=stamp.date().isoformat()
+                  except Exception:continue
+                  accepted=bool(sts.get(k)) and not any(w in sts[k].lower() for w in ('cancel','declin'))
+                  v=o.get('convertedPrice',0)/100 if o.get('convertedCurrencyCode')==156 else 0
+                  a=tot.setdefault(day,[0,0,0,0]);a[0]+=1;a[2]+=v
+                  if accepted:a[1]+=1;a[3]+=v
+                  if o.get('nmId') not in targets:continue
+                  x=per.setdefault(str(o.get('nmId')),{'days':{},'time':[]})
+                  a=x['days'].setdefault(day,[0,0,0,0]);a[0]+=1;a[2]+=v
+                  if accepted:a[1]+=1;a[3]+=v
+                  x['time'].append([stamp.isoformat(),1 if accepted else 0,v])
+              put('per_nm',{'rows':per,'totals':tot,'cutoff':t.isoformat(),'complete':complete and len(sts)==len(by),'pages':pages,'status_covered':len(sts),'wb_writes':0})
+          except ue.HTTPError as ex:put('per_nm',{'http':ex.code,'wb_writes':0})
+          PY
