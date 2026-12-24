@@ -1,0 +1,107 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-044-delivery.yml']
+permissions: {contents: read}
+concurrency: {group: owner-read-24-044-delivery, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read only Noel FBS handling and supply scan times'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from collections import Counter,defaultdict
+          from statistics import median,mean
+          import math
+          c=Cache(); root='china_agent:owner_readonly:v1:24-044-delivery'
+          if c.get(root+':result') is not None:raise SystemExit
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'started_at':stamp(),'coverage':[]}
+          tz=dt.timezone(dt.timedelta(hours=3));start=dt.datetime(2026,12,17,tzinfo=tz);end=dt.datetime.now(dt.timezone.utc)
+          def req(method,path,q=None,doc=None):
+           try:
+            r=requests.request(method,'https://marketplace-api.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          h,w=req('GET','/api/v3/warehouses')
+          out['warehouses']={'http':h,'msk':[{'id':x.get('id'),'name':x.get('name'),'officeId':x.get('officeId'),'isDeleted':x.get('isDeleted'),'isDeleting':x.get('isDeleting'),'keys':sorted(x.keys())} for x in w or [] if x.get('id')==2126188]}
+          data={};nxt=0
+          for _ in range(10):
+           h,j=req('GET','/api/v3/orders',{'dateFrom':int(start.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':nxt})
+           if h!=200 or not isinstance(j,dict):out['coverage'].append({'page':_,'http':h});break
+           rows=j.get('orders',[]);out['coverage'].append({'page':_,'http':h,'count':len(rows),'next':j.get('next')})
+           for o in rows:
+            if o.get('warehouseId')==2126188 and not o.get('isZeroOrder',False) and 'noelbag' in str(o.get('article','')).casefold() and o.get('id') is not None:
+             data[o['id']]={k:o.get(k) for k in ('id','nmId','article','createdAt','supplyId','crossBorderType','deliveryType','officeId')}
+           nxt2=j.get('next')
+           if not rows or len(rows)<1000 or not nxt2 or nxt2==nxt:break
+           nxt=nxt2;time.sleep(.8)
+          st={};ids=list(data)
+          for i in range(0,len(ids),1000):
+           h,j=req('POST','/api/v3/orders/status',doc={'orders':ids[i:i+1000]})
+           if h==200:st.update({x['id']:{'supplierStatus':x.get('supplierStatus'),'wbStatus':x.get('wbStatus')} for x in (j or {}).get('orders',[])})
+           else:out.setdefault('status_errors',[]).append(h)
+           time.sleep(.8)
+          supply_ids=sorted({x['supplyId'] for x in data.values() if x.get('supplyId')})
+          supplies={}
+          for sid in supply_ids:
+           h,j=req('GET','/api/v3/supplies/'+sid)
+           if h==200 and isinstance(j,dict) and j.get('id')==sid:
+            supplies[sid]={k:j.get(k) for k in ('id','name','createdAt','closedAt','scanDt','done','destinationOfficeId','recommendedWhId','shippingDt','shippingPointId','shippingType','crossBorderType','isPickupPointShipmentAllowed')}
+           else:out.setdefault('supply_errors',[]).append({'id':sid,'http':h})
+           time.sleep(.6)
+          def parse(s):
+           try:return dt.datetime.fromisoformat(s.replace('Z','+00:00')) if s else None
+           except (ValueError,TypeError):return None
+          def delta(a,b):
+           a,b=parse(a),parse(b)
+           if not a or not b or b<a:return None
+           return (b-a).total_seconds()/3600
+          def desc(a):
+           a=sorted(x for x in a if x is not None)
+           return {'n':len(a),'median_h':round(median(a),2) if a else None,'mean_h':round(mean(a),2) if a else None,'p90_h':round(a[math.ceil(.9*len(a))-1],2) if a else None,'max_h':round(max(a),2) if a else None,'over24':sum(x>24 for x in a),'over48':sum(x>48 for x in a)}
+          def aggregate(rows):
+           ages=[];cs=[];ss=[];lag=[];status=Counter();assigned=0;sup=Counter();daily=Counter();cross=Counter();pending_age=[]
+           for o in rows:
+            t=st.get(o['id'],{});wb=t.get('wbStatus') or 'unknown';seller=t.get('supplierStatus') or 'unknown';status[wb+' / '+seller]+=1
+            date=parse(o['createdAt']);daily[date.astimezone(tz).date().isoformat() if date else 'unknown']+=1;cross[str(o.get('crossBorderType'))]+=1
+            s=supplies.get(o.get('supplyId'),{});sup[o.get('supplyId') or 'unassigned']+=1
+            if o.get('supplyId'):assigned+=1
+            if wb not in ('canceled','declined_by_client','canceled_by_client','defect','canceled_by_carrier') and seller not in ('cancel','cancel_carrier'):
+             v=delta(o.get('createdAt'),s.get('closedAt'));cs.append(v)
+             if wb in ('waiting','unknown') and not s.get('scanDt') and date:pending_age.append((end-date).total_seconds()/3600)
+             # QR scan for supply, not per-order handoff confirmation.
+             ss.append(delta(o.get('createdAt'),s.get('scanDt')))
+             lag.append(delta(s.get('closedAt'),s.get('scanDt')))
+           return {'gross':len(rows),'status':dict(status),'assigned':assigned,'supply_count':len([k for k in sup if k!='unassigned']),'creation_to_close_accepted_now':desc(cs),'creation_to_supply_scan_accepted_now':desc(ss),'close_to_supply_scan_accepted_now':desc(lag),'unscanned_waiting_age':desc(pending_age),'by_creation_day':dict(daily),'crossBorderType':dict(cross)}
+          pre=[o for o in data.values() if parse(o['createdAt']) and parse(o['createdAt']).astimezone(tz).date()<dt.date(2026,12,24)]
+          today=[o for o in data.values() if parse(o['createdAt']) and parse(o['createdAt']).astimezone(tz).date()==dt.date(2026,12,24)]
+          out.update(order_count=len(data),status_covered=len(st),supply_count=len(supply_ids),supply_covered=len(supplies),period={'start':start.isoformat(),'end':end.isoformat()},closed={},today={})
+          for label,rows in [('closed',pre),('today',today)]:
+           subsets=defaultdict(list)
+           for o in rows:
+            prefixes=str(o['article']).split('-')[0]
+            key=prefixes if prefixes in ('044','046','61','061','527','0','67','067') else 'other_Noel'
+            subsets[key].append(o)
+           out[label]={k:aggregate(v) for k,v in sorted(subsets.items())}
+           out[label]['all_other_than_044']=aggregate([o for o in rows if o['nmId']!=1473243894])
+           out[label]['exact_044']=aggregate([o for o in rows if o['nmId']==1473243894])
+          out['supplies_msk_relevant']=[{**s,'close_hour_msk':parse(s['closedAt']).astimezone(tz).strftime('%d.%m %H:%M') if parse(s['closedAt']) else None,'scan_hour_msk':parse(s['scanDt']).astimezone(tz).strftime('%d.%m %H:%M') if parse(s['scanDt']) else None,'044_count':sum(x['nmId']==1473243894 and x.get('supplyId')==sid for x in data.values()),'noel_count':sum(x.get('supplyId')==sid for x in data.values())} for sid,s in sorted(supplies.items())]
+          out['finished_at']=stamp();c.put(root+':result',out)
+          PY
