@@ -1,0 +1,66 @@
+name: Old Greta identity read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-greta-old-read-20261224-1321.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read complete China card catalogue proof and exact old Greta stock'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import requests,os,time,datetime as dt
+          from china_cloud_cost_control import Cache
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          c=Cache();k='china_agent:owner_greta_stock_42:20261224:1313:v1:old_read'
+          if c.get(k) is not None:raise SystemExit('Already read')
+          out={'started_at':ts(),'wb_writes':0,'catalogues':{},'stocks':[]}
+          token=os.environ['WB_TOKEN_3'];root='https://marketplace-api.wildberries.cn/api/v3/'
+          def read(url,body=None):
+            time.sleep(.8)
+            r=requests.request('GET' if body is None else 'POST',url,headers={'Authorization':token},json=body,timeout=(8,30),allow_redirects=False)
+            if not r.ok:raise RuntimeError('HTTP '+str(r.status_code))
+            return r.json()
+          try:
+            for kind in ['list','trash']:
+              cur={'limit':100};seen=set();ids=set();hits=[]
+              for n in range(20):
+                j=read('https://content-api.wildberries.cn/content/v2/get/cards/'+kind,{'settings':{'sort':{'ascending':True},'cursor':cur,'filter':{'withPhoto':-1}}})
+                for p in j.get('cards',[]):
+                  nm=p['nmID']
+                  if nm in ids:raise RuntimeError('Repeated catalog card')
+                  ids.add(nm)
+                  if nm in (1473244989,2521302418):
+                    hits.append({'nm':nm,'vendor':p.get('vendorCode'),'trashedAt':p.get('trashedAt'),'sizes':[{'chrt':x.get('chrtID'),'sku':x.get('skus',[])} for x in p.get('sizes',[])]})
+                cu=j['cursor']
+                if cu.get('total',0)<100:
+                  out['catalogues'][kind]={'total':len(ids),'complete':True,'hits':hits};break
+                key='trashedAt' if kind=='trash' else 'updatedAt'
+                cursor=(cu[key],cu['nmID'])
+                if cursor in seen:raise RuntimeError('Repeated catalog cursor')
+                seen.add(cursor);cur={'limit':100,key:cursor[0],'nmID':cursor[1]}
+              else:raise RuntimeError('Catalogue incomplete')
+            wh=read(root+'warehouses')
+            for w in wh:
+              if w.get('isDeleting') or w.get('isDeleted'):continue
+              st=read(root+'stocks/'+str(w['id']),{'chrtIds':[2205271352,4467237002]})
+              out['stocks'].append({'warehouse':w['id'],'name':w.get('name'),'rows':st['stocks']})
+            out['complete']=True
+          except Exception as e:out['error']=str(e)
+          out['finished_at']=ts()
+          c.put(k,out)
+          PY
