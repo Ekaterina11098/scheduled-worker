@@ -1,0 +1,78 @@
+name: Owner low quantity bags read-only audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-low-bags-read-20261224.yml']
+permissions: {}
+concurrency:
+  group: owner-low-bags-read-20261224
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,json,time,re,datetime,urllib.request,urllib.parse,gzip
+          E=os.environ; now=lambda:datetime.datetime.now(datetime.timezone.utc).isoformat()
+          SB=E['SUPABASE_URL'].rstrip('/'); KEY='owner_low_bags:20261224:v1'
+          SH={'apikey':E['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+E['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          MH={'Authorization':'Bearer '+E['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
+          def call(url,h,body=None):
+           for attempt in range(4):
+            try:
+             req=urllib.request.Request(url,headers=h,data=None if body is None else json.dumps(body).encode())
+             with urllib.request.urlopen(req,timeout=60) as r:
+              raw=r.read();return json.loads(gzip.decompress(raw) if r.headers.get('Content-Encoding')=='gzip' else raw)
+            except Exception:
+             if attempt==3:raise
+             time.sleep(3+attempt*5)
+          def get(path,q=None):
+           assert path.startswith(('report/stock/','entity/'))
+           time.sleep(.35)
+           return call('https://api.moysklad.ru/api/remap/1.2/'+path+('?' + urllib.parse.urlencode(q) if q else ''),MH)
+          def pages(path,q=None):
+           q=dict(q or {}); rows=[]
+           for off in range(0,20000,1000):
+            j=get(path,dict(q,limit=1000,offset=off));rows+=j['rows']
+            if len(rows)>=j['meta']['size']:return rows
+           raise RuntimeError('pagination')
+          out={'started':now(),'errors':{},'business_writes':0,'run_id':E['GITHUB_RUN_ID']}
+          def save():
+           call(SB+'/rest/v1/telegram_api_cache?on_conflict=cache_key',dict(SH,Prefer='resolution=merge-duplicates,return=representation'),{'cache_key':KEY,'payload':out,'updated_at':now(),'expires_at':'2027-01-24T00:00:00Z'})
+          store='https://api.moysklad.ru/api/remap/1.2/entity/store/3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          rows=pages('report/stock/all',{'filter':'store='+store+';stockMode=all;quantityMode=all','groupBy':'variant'})
+          hits=[r for r in rows if 1<=float(r.get('stock',0))<=3 and ('bag' in str(r.get('article','')).lower() or 'сумк' in str(r.get('name','')).lower())]
+          out['stock']={'observed_at':now(),'rows_total':len(rows),'rows':hits}
+          out['items']=[];save()
+          for r in hits:
+           href=r['meta']['href']; uid=re.search(r'(?:product|variant)/([0-9a-f-]{36})',href)
+           if not uid:
+            out['errors'][r.get('article',r.get('name'))]='no product id';continue
+           pid=uid.group(1);kind='variant' if '/variant/' in href else 'product'
+           item={'article':r.get('article'),'id':pid,'stock':r,'documents':{}}
+           try:
+            p=get('entity/'+kind+'/'+pid)
+            item['product']={k:p.get(k) for k in ('id','name','article','code','archived','description','attributes')}
+            pref='https://api.moysklad.ru/api/remap/1.2/entity/'+kind+'/'+pid
+            for typ in ['supply','salesreturn','enter','move','loss']:
+             try:
+              docs=pages('entity/'+typ,{'filter':'assortment='+pref,'order':'moment,desc','expand':'positions'})
+              item['documents'][typ]=[]
+              for d in docs:
+               positions=d.get('positions',{}); ps=positions.get('rows',[])
+               if positions.get('meta',{}).get('size',0)>len(ps):ps=pages('entity/'+typ+'/'+d['id']+'/positions')
+               relevant=[x for x in ps if x.get('assortment',{}).get('meta',{}).get('href')==pref]
+               item['documents'][typ].append({k:d.get(k) for k in ('id','name','moment','applicable','description','store','sourceStore','targetStore','demand','purchaseOrder','customerOrder')}|{'positions':relevant})
+             except Exception as ex:item['documents'][typ]={'error':type(ex).__name__}
+           except Exception as ex:item['error']=type(ex).__name__
+           out['items'].append(item);save()
+          out['finished']=now();save()
+          print('Private read-only audit saved; no business writes.')
+          
