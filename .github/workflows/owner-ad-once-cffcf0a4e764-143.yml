@@ -1,0 +1,131 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-cffcf0a4e764-143.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-cffcf0a4e764-143, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Add only approved 143 Regina REC 0.28 cffcf0a4e764-143'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_ad_once:cffcf0a4e764-143';nm=1473245494;ad=42964803;side=41298169
+          auth={'owner':'Sentinel_cffcf0a4e76481918b01572068eb6918','at':'2026-12-24T17:06:17+00:00','expiry':'2026-12-24T17:40:00+00:00','only_nm':nm,'new_campaign':ad,'rec_rate':28,'preserve_search':side,'search_rate':28,'seller_price':420,'photo_guard':'no active protection conflicts per owner fresh approved','commercial':'combined price+ad explicitly approved; 24h; extra7 without return early finish conditional, no auto increase','hold_hours':24}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired/existing')
+          if not c.create(root,auth):raise SystemExit('Existing scope')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('No authorization readback')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'approval':auth['owner'],'opened':stamp(),'wb_writes':0,'status':'checking','writes':[]}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def fail(reason):
+           out.update(status='stopped; reconcile if any write',reason=reason,checked_at=stamp());save();raise SystemExit
+          def req(method,path,q=None,doc=None,host='advert-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def write(label,path,doc):
+           if not allowed() or c.get(root)!=auth:fail('Authorization expired')
+           it={'step':label,'at':stamp(),'status':'sending'};out['writes'].append(it);save()
+           h,j=req('PATCH',path,doc=doc)
+           it.update(http=h,receipt=j,receipt_at=stamp(),status='returned');out['wb_writes']+=1;save()
+           return h,j
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def pair(cids):
+           s=','.join(map(str,cids));data={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            code,j=req('GET','/api/advert/'+v+'/adverts',{key:s})
+            if code!=200 or not isinstance(j,dict):return None
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'subjects':{str(y.get('subject',{}).get('id')) for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings']} for x in j['adverts']}
+            else:data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency']} for x in j['adverts']}
+            time.sleep(1.2)
+           return data
+          def well(p,cid,z):
+           if not p:return False
+           a=p['v2'].get(cid,{});b=p['v3'].get(cid,{})
+           return bool(a and b and a['status']==b['status']==9 and a['currency']==b['currency']=='CNY' and a['settings'].get('payment_type')=='cpc' and a['settings'].get('placements')=={'search':z=='search','recommendations':z=='recommendations'} and set(a['members'])==set(b['members']))
+          def bid(p,cid,z):
+           return [p[v][cid]['members'].get(nm,{}).get(z) for v in ('v2','v3')]
+          def sideok(p):return well(p,side,'search') and bid(p,side,'search')==[28,28]
+          def activezones(p):
+           return {v:[cid for cid,x in p[v].items() if nm in x['members'] and x['status']==9] for v in ('v2','v3')}
+          p=pair(ids)
+          if not p or set(p['v2'])!=set(ids) or set(p['v3'])!=set(ids) or not well(p,ad,'recommendations') or not sideok(p) or activezones(p)!={'v2':[side],'v3':[side]} or len(p['v2'][ad]['members'])>=50:fail('No complete roster/no-duplicate/side guard')
+          out['before_count']=len(p['v2'][ad]['members']);out['side_before']=bid(p,side,'search')
+          hp,jp=req('GET','/api/v2/list/goods/filter',{'filterNmID':nm,'limit':100,'offset':0},host='discounts-prices-api')
+          rows=[x for x in (jp or {}).get('data',{}).get('listGoods',[]) if x.get('nmID')==nm]
+          if hp!=200 or len(rows)!=1 or rows[0].get('vendorCode')!='143-ReginaBag-black' or rows[0].get('currencyIsoCode4217')!='CNY' or len(rows[0].get('sizes',[]))!=1 or rows[0]['sizes'][0].get('discountedPrice')!=420:fail('Seller price guard')
+          out['price']=420
+          h,j=req('POST','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},host='content-api')
+          card=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm and x.get('vendorCode')=='143-ReginaBag-black']
+          if h!=200 or len(card)!=1 or (j or {}).get('cursor',{}).get('total',0)>=100 or card[0].get('subjectID')!=50:fail('Exact card/subject guard')
+          ch=[x['chrtID'] for x in card[0]['sizes']]
+          h,w=req('GET','/api/v3/warehouses',host='marketplace-api')
+          if h!=200 or not any(x.get('id')==2373413 and not x.get('isDeleted') and not x.get('isDeleting') for x in w or []):fail('Guangzhou warehouse guard')
+          h,j=req('POST','/api/v3/stocks/2373413',doc={'chrtIds':ch},host='marketplace-api')
+          rows=(j or {}).get('stocks',[])
+          if h!=200 or {x.get('chrtId') for x in rows}!=set(ch) or not all(type(x.get('amount')) is int and x['amount']>=0 for x in rows) or sum(x['amount'] for x in rows)<=0:fail('Positive published stock guard')
+          out['published_qty']=sum(x['amount'] for x in rows);out['stock_at']=stamp()
+          try:out['preflight_min']=WB().minimums(side,[nm],'recommendations')[nm]
+          except Exception as e:out['preflight_min_unavailable']=str(e)
+          if out.get('preflight_min',28)>28:fail('WB quoted REC min above approved')
+          save()
+          if not allowed() or not c.create(root+':started',{'at':stamp(),'approval':auth['owner']}) or c.get(root)!=auth:fail('No claim')
+          h,j=write('add','/adv/v0/auction/nms',{'nms':[{'advert_id':ad,'nms':{'add':[nm],'delete':[]}}]})
+          if h!=200:fail('Add did not return 200; no repeat')
+          # Established immediate bid protocol. New target only; no peers touched.
+          h2,j2=write('set approved bid','/api/advert/v1/bids',{'bids':[{'advert_id':ad,'nm_bids':[{'nm_id':nm,'bid_kopecks':28,'placement':'recommendations'}]}]})
+          def fresh():
+           return pair([ad,side])
+          def peers(q):
+           if not q:return False
+           return all({k:x for k,x in q[v][ad]['members'].items() if k!=nm}==p[v][ad]['members'] and q[v][side]['members']==p[v][side]['members'] for v in ('v2','v3')) and q['v2'][ad]['settings']==p['v2'][ad]['settings'] and q['v2'][side]['settings']==p['v2'][side]['settings']
+          def goal(q):return well(q,ad,'recommendations') and sideok(q) and bid(q,ad,'recommendations')==[28,28] and peers(q)
+          q=None
+          for _ in range(8):
+           time.sleep(3);q=fresh()
+           if h2==200 and goal(q):break
+          if h2==200 and goal(q):
+           try:out['exact_new_min']=WB().minimums(ad,[nm],'recommendations')[nm]
+           except Exception as e:out['new_min_unavailable']=str(e)
+           if out.get('exact_new_min',28)<=28:
+            out.update(status='verified',after=bid(q,ad,'recommendations'),side_after=bid(q,side,'search'),after_count=len(q['v2'][ad]['members']),peers_same=peers(q),verified_at=stamp());save();raise SystemExit
+          # User-authorized rollback: only newly added target. Never roll back peers or blindly repeat prior requests.
+          if not q or not well(q,ad,'recommendations') or not sideok(q):fail('Uncertain membership after bid; cannot safely prove target')
+          if all(nm not in q[v][ad]['members'] for v in ('v2','v3')):fail('New target absent; no rollback needed')
+          if not all(nm in q[v][ad]['members'] for v in ('v2','v3')):fail('New membership inconsistent; no blind rollback')
+          hr,jr=write('rollback only new target','/adv/v0/auction/nms',{'nms':[{'advert_id':ad,'nms':{'add':[],'delete':[nm]}}]})
+          for _ in range(8):
+           time.sleep(3);q=fresh()
+           if q and well(q,ad,'recommendations') and sideok(q) and all(nm not in q[v][ad]['members'] for v in ('v2','v3')):break
+          out.update(status='rolled back verified' if hr==200 and q and well(q,ad,'recommendations') and sideok(q) and all(nm not in q[v][ad]['members'] for v in ('v2','v3')) else 'rollback uncertain do not repeat',verified_at=stamp());save()
+          PY
