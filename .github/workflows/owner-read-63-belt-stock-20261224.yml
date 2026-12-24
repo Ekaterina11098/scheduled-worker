@@ -1,0 +1,48 @@
+name: Scoped 63 belt stock read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-63-belt-stock-20261224.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 63 belt current stock no writes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import Reader
+          c=Cache(); k='china_agent:owner_readonly:v1:24-63-belt-stock:result';nm=1560230897
+          if c.get(k) is not None or dt.datetime.now(dt.timezone.utc)>dt.datetime(2026,12,24,16,30,tzinfo=dt.timezone.utc):raise SystemExit('Existing or expired')
+          w=WB();validate_identity(c,w);hdr={'Authorization':w.token}
+          out={'started_at':stamp(),'nm':nm,'wb_writes':0,'ms_writes':0}
+          def req(host,path,par=None,doc=None):
+           r=requests.request('GET' if doc is None else 'POST','https://'+host+'.wildberries.cn'+path,headers=hdr,params=par,json=doc,timeout=(8,28),allow_redirects=False)
+           time.sleep(.8)
+           if r.status_code==204:return r.status_code,None
+           return r.status_code,r.json() if r.ok else None
+          try:
+           h,j=req('content-api','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+           xs=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm and x.get('subjectID')==51 and str(x.get('vendorCode','')).casefold().startswith('63-')]
+           if h!=200 or len(xs)!=1 or j.get('cursor',{}).get('total',0)>=100:raise RuntimeError('Exact belt card not identified')
+           x=xs[0];ch=[a['chrtID'] for a in x['sizes']];a=x['vendorCode']
+           out['card']={'vendor':a,'nm':nm,'subject':51,'sizes':ch,'photo_count':len(x.get('photos',[]))}
+           h,j=req('marketplace-api','/api/v3/stocks/2126188',doc={'chrtIds':ch})
+           out['wb_msk']={'http':h,'rows':(j or {}).get('stocks'),'observed_at':stamp()}
+           m=Reader().stock([a],'msk');out['ms']={k:m.get(k) for k in ('coverage_complete','warehouse_id','rows','observed_at')}
+          except Exception as e:out['error']=str(e)
+          out['finished_at']=stamp();c.put(k,out)
+          PY
