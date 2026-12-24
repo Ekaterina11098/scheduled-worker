@@ -1,0 +1,95 @@
+name: Owner disjoint WB warehouse SRID lower bound
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-fbw-srid-lower-bound.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read disjoint typed WB warehouse SRID lower bound for December 10 through 23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read exact model typed statistics and native FBS ID union
+        env:
+          WB1: ${{ secrets.WB_TOKEN_1 }}
+          WB2: ${{ secrets.WB_TOKEN_2 }}
+          WB3: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt,json,os,time,urllib.error as ue,urllib.parse as up,urllib.request as ur
+          from collections import Counter
+          cfg='china_agent:owner_readonly:v1:24-fbw-srid-lower-bound'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY');tks=[os.environ.get('WB'+str(i)) for i in range(1,4)]
+          tz=dt.timezone(dt.timedelta(hours=3)); now=lambda:dt.datetime.now(dt.timezone.utc)
+          if now()>=dt.datetime(2026,12,24,16,30,tzinfo=dt.timezone.utc) or up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or any(not t for t in tks) or len(set(tks))!=3:raise SystemExit('Exact owner audit scope not available')
+          root=base+'/rest/v1/telegram_api_cache';dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q:url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc is not None else 'GET',headers=h,data=json.dumps(doc).encode() if doc is not None else None),timeout=65) as rr:
+                  raw=rr.read();return json.loads(raw) if raw else None
+          def put(label,x):
+              t=now()
+              req(root,{**dbh,'Prefer':'return=minimal'},None,{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          if req(root,dbh,{'cache_key':'eq.'+cfg+':started','select':'cache_key'}):raise SystemExit('One-time read already started')
+          put('started',{'approval':'Sentinel_8f4d382bd16c819188efab9ba7860712','wb_writes':0})
+          first=dt.datetime(2026,12,10,0,0,tzinfo=tz);end=dt.datetime(2026,12,24,0,0,tzinfo=tz)
+          def dtm(s):
+              d=dt.datetime.fromisoformat(str(s).replace('Z','+00:00'))
+              return d.replace(tzinfo=tz) if d.tzinfo is None else d.astimezone(tz)
+          def norm(s):return str(s or '').strip().casefold()
+          for cab,tk,wh,domain,expected in zip(['ooo','ip','china'],tks,[1863255,854652,2126188],['ru','ru','cn'],[21,0,4494]):
+            hdr={'Authorization':tk,'Content-Type':'application/json'};mp='https://marketplace-api.wildberries.'+domain+'/api/v3/'
+            out={'cabinet':cab,'period_from':'2026-12-10','period_to':'2026-12-23','wb_writes':0,'started_at':now().isoformat(),'complete':False,'basis':'supplier/orders warehouseType exact Склад WB, preliminary lower bound only, exact RID disjoint from native FBS'}
+            try:
+              ws=req(mp+'warehouses',hdr)
+              if not isinstance(ws,list) or wh not in {w.get('id') for w in ws}:raise ValueError('Cabinet warehouse binding failed')
+              by={};cursor=0;seen=set();pages=0
+              while True:
+                p=req(mp+'orders',hdr,{'dateFrom':int(first.timestamp()),'dateTo':int(end.timestamp())-1,'limit':1000,'next':cursor});pages+=1
+                for x in p['orders']:
+                  if x.get('isZeroOrder',False) or not first<=dtm(x.get('createdAt'))<end:continue
+                  rid=str(x.get('rid') or '')
+                  if not rid or (rid in by and by[rid]!=x.get('id')):raise ValueError('Native RID missing or ambiguous')
+                  by[rid]=x.get('id')
+                if len(p['orders'])<1000:break
+                nx=p.get('next')
+                if nx is None or nx in seen:raise ValueError('Incomplete native cursor')
+                seen.add(nx);cursor=nx;time.sleep(.65)
+              if len(by)!=expected:raise ValueError('Native count disagrees with exact FBS status audit')
+              stats=req('https://statistics-api.wildberries.ru/api/v1/supplier/orders',hdr,{'dateFrom':'2026-12-10','flag':0})
+              if not isinstance(stats,list) or len(stats)>=80000:raise ValueError('Incomplete statistical report')
+              seenstats={};duplicates=0;unknownid=0;conf=0
+              for x in stats:
+                if not first<=dtm(x.get('date'))<end:continue
+                k=str(x.get('srid') or '')
+                if not k:unknownid+=1;continue
+                v={'nmId':x.get('nmId'),'article':norm(x.get('supplierArticle')),'warehouseType':x.get('warehouseType'),'day':dtm(x.get('date')).date().isoformat(),'cancel':x.get('isCancel')}
+                if k in seenstats:
+                  duplicates+=1
+                  if seenstats[k]!=v:conf+=1
+                else:seenstats[k]=v
+              bins={};overlap=0;unknownmodel=0;unknowntyped=0;types=Counter();fbw=0;cancel=0;unknowncancel=0
+              for rid,v in seenstats.items():
+                t=v['warehouseType'];types[t or 'unknown']+=1
+                if t not in ('Склад WB','Склад продавца'):
+                  unknownmodel+=1;continue
+                if t!='Склад WB':continue
+                if rid in by:overlap+=1;continue
+                if not v.get('nmId') or not v.get('article'):unknowntyped+=1;continue
+                if type(v['cancel']) is not bool:unknowncancel+=1
+                fbw+=1;cancel+=int(v['cancel'] is True)
+                a=bins.setdefault(v['day'],{}).setdefault(str(v['nmId']),[v['article'],0,0,0])
+                if a[0]!=v['article']:raise ValueError('Article identity conflict')
+                a[1]+=1;a[2]+=int(v['cancel'] is True);a[3]+=int(type(v['cancel']) is not bool)
+              out.update(complete=not(unknownid or conf or unknownmodel or unknowntyped or overlap),native_total=len(by),native_pages=pages,stats_response_rows=len(stats),stats_unique_closed=len(seenstats),stats_duplicates=duplicates,stats_conflict=conf,stats_unknown_id=unknownid,stats_unknown_model=unknownmodel,fbw_unknown_identity=unknowntyped,fbw_overlap_native=overlap,fbw_disjoint_gross=fbw,fbw_cancel=cancel,fbw_unknown_cancel=unknowncancel,stats_types=dict(types),rows=bins)
+            except ue.HTTPError as ex:out['http']=ex.code
+            except Exception as ex:out['error']=type(ex).__name__+': '+str(ex)[:180]
+            put(cab,out)
+          PY
