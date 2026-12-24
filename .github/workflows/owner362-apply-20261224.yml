@@ -1,0 +1,134 @@
+name: Owner confirmed 362 one unit China MSK
+on:
+  push:
+    paths: ['.github/workflows/owner362-apply-20261224.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        shell: python
+        run: |
+          import os,time,json,types
+          import tg_agent_new as g
+          m=types.ModuleType('owner362_approved')
+          exec("\"\"\"Owner-confirmed physical one unit of 362 in MSK, exact China FBS only.\"\"\"\nimport os,json,time,math,urllib.request\nfrom stock_operation_store import Stopped,canonical,digest\nfrom stock_execution_fence import require_cloud_lease,require_article_allowed\nfrom stock_storage_health import require_ready\nROOT='technical:owner362:2026-12-24'\nART='362-celineabag-black';NM=2245828239;ID=4006214704;WH=2126188;SKU='2061791020835'\nAPPROVAL=dict(date='2026-12-24',action='owner_confirmed_physical_one_msk_publish_china',article=ART,nmID=NM,chrtId=ID,warehouse=WH,target=1,owner_confirmed_physical_msk=1,owner_command='Да, 1 штука фактически есть на МСК. Выставляй 362 в Китае.',ms_physical_writes=0,ip_writes=0)\ndef saved(s):\n r=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',(ROOT,)).fetchone()\n return json.loads(r[0]) if r else None\ndef save(s,d):\n s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(ROOT,canonical(d),canonical(APPROVAL),digest(APPROVAL),'owner362',d['started']))\ndef read(g):\n r=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(WH),g.cabinet_tokens()[2],json={'chrtIds':[ID]},retry_read_network=True)\n values={v['chrtId']:v['amount'] for v in r['stocks']}\n if set(values)-{ID} or any(type(q)is not int or q<0 for q in values.values()):raise Stopped('Exact WB quantity invalid')\n return {ID:values.get(ID)}\ndef verify_card(g):\n token=g.cabinet_tokens()[2]\n j=g.api('POST','https://content-api.wildberries.ru/content/v2/get/cards/list',token,json={'settings':{'cursor':{'limit':100},'filter':{'withPhoto':-1,'textSearch':'362-CelineaBag-black'}}})\n cards=[c for c in j.get('cards',[]) if c.get('nmID')==NM and g.norm(c.get('vendorCode'))==ART]\n if len(cards)!=1:raise Stopped('Exact active-content China card unavailable')\n c=cards[0];sizes=c.get('sizes',[])\n if len(sizes)!=1 or sizes[0].get('chrtID')!=ID or SKU not in sizes[0].get('skus',[]) or not c.get('photos'):raise Stopped('Exact card size/barcode/photo proof failed')\n prices=g.api('GET','https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',token,params={'limit':1000,'filterNmID':NM})\n goods=[v for v in prices.get('data',{}).get('listGoods',[]) if v.get('nmID')==NM]\n if len(goods)!=1 or g.norm(goods[0].get('vendorCode'))!=ART:raise Stopped('Exact price-card identity unavailable')\n ps=goods[0].get('sizes',[]);positive=[]\n for x in ps:\n  value=x.get('discountedPrice',x.get('price'))\n  if type(value) in (int,float) and value>0:positive.append(value)\n if not positive or len(positive)!=len(ps):raise Stopped('Positive selling price required before activation')\n return dict(nmID=NM,chrtId=ID,barcode=SKU,has_photo=True,positive_prices=positive,observed_at=time.time())\ndef ozon_zero():\n key=os.environ['SUPABASE_SECRET_KEY']\n def oz(path,body):\n  req=urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':key,'Content-Type':'application/json'},data=json.dumps({'path':path,'body':body}).encode())\n  with urllib.request.urlopen(req,timeout=60) as r:j=json.load(r)\n  if j.get('upstream_status')!=200:raise Stopped('Complete Ozon read unavailable')\n  return j['data']\n ids=set()\n for visibility in ['ALL','ARCHIVED']:\n  last='';seen=set();n=0;complete=False\n  for page in range(100):\n   j=oz('/v3/product/list',{'filter':{'visibility':visibility},'last_id':last,'limit':1000});r=j.get('result',j);items=r.get('items',[])\n   n+=len(items);ids.update(c['product_id'] for c in items)\n   if not items or len(items)<1000 or n>=r.get('total',10**9):complete=True;break\n   last=r.get('last_id')\n   if not last or last in seen:raise Stopped('Ozon pagination incomplete')\n   seen.add(last)\n  if not complete:raise Stopped('Ozon list incomplete')\n ids=sorted(ids);count=0;matches=[]\n for off in range(0,len(ids),1000):\n  j=oz('/v3/product/info/list',{'product_id':ids[off:off+1000]});rows=j.get('items',j.get('result',{}).get('items',[]));count+=len(rows)\n  for r in rows:\n   if str(r.get('offer_id','')).strip().lower()!=ART and SKU not in r.get('barcodes',[]) and '2000000012124' not in r.get('barcodes',[]):continue\n   stocks=[x for x in r.get('stocks',{}).get('stocks',[]) if x.get('source')=='fbs']\n   if any(type(x.get('present')) is not int or type(x.get('reserved')) is not int or x['present']!=0 or x['reserved']!=0 for x in stocks):raise Stopped('Ozon publication/reservation occupies this unit')\n   matches.append(dict(id=r['id'],offer_id=r.get('offer_id'),stocks=stocks))\n if count!=len(ids):raise Stopped('Ozon catalogue coverage incomplete')\n return dict(scanned=count,matches=matches,zero=True,observed_at=time.time())\ndef validate_intent(intent):\n require_cloud_lease();require_ready();require_article_allowed(ART)\n if intent.get('owner362_root')!=ROOT or intent.get('warehouse')!=WH:raise Stopped('Wrong owner362 scope')\n s=intent['owner362_store'];d=saved(s)\n if not d or d.get('approval')!=json.loads(canonical(APPROVAL)) or d.get('complete') or d.get('owner_stop'):raise Stopped('Owner362 not active')\n if not 0<=time.time()-d.get('capacity_at',0)<=120 or d.get('available_owner_unit')!=1:raise Stopped('Fresh one-unit reserve proof required')\n if not 0<=time.time()-d.get('card_proof',{}).get('observed_at',0)<=180:raise Stopped('Card/price proof expired')\n seq=intent['owner362_seq'];record=next((x for x in s.operations(ROOT) if x[0]==seq),None)\n if not record:raise Stopped('Missing operation')\n _,b,state,_=record\n if state!='sent' or b['article']!=ART or b['cabinet']!=2 or b['location']!={'warehouse':WH,'chrtId':ID}:raise Stopped('Exact committed operation required')\n if b['target'] not in (0,1) or (b['target']==0 and not b.get('initialization')):raise Stopped('Only exact initialization zero and approved one allowed')\n if s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(ART,)).fetchone()!=(ROOT,):raise Stopped('Missing article lock')\n if not s.sql('SELECT 1 FROM stock_events WHERE id=?',(digest([ROOT,'dispatch',seq]),)).fetchone():raise Stopped('Missing dispatch claim')\n if intent['stocks']!=[dict(chrtId=ID,amount=b['target'])]:raise Stopped('Payload drift')\ndef dispatch(g,s,d,target,initialization=False):\n before=read(g)[ID]\n if before==target:return before\n b=dict(article=ART,cabinet=2,before=before,target=target,initialization=initialization,location=dict(warehouse=WH,chrtId=ID))\n with s.transaction():\n  owner=s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(ART,)).fetchone()\n  if owner is None:s.sql('INSERT INTO stock_sku_locks VALUES(?,?)',(ART,ROOT))\n  elif owner!=(ROOT,):raise Stopped('Article owned by another operation')\n  seq=len(s.operations(ROOT))\n  s.sql('INSERT INTO stock_operations VALUES(?,?,?,?,?)',(ROOT,seq,canonical(b),'prepared','prepared'));s.event(ROOT,seq,'prepared',dict(owner_confirmed_physical=True))\n  s.sql(\"UPDATE stock_operations SET state='sent' WHERE run=? AND seq=? AND state='prepared'\",(ROOT,seq))\n  s.sql('INSERT INTO stock_events VALUES(?,?,?,?,?,?)',(digest([ROOT,'dispatch',seq]),ROOT,seq,'dispatch_claimed',time.time(),'{}'))\n payload=[dict(chrtId=ID,amount=target)]\n from stock_cloud_execution import _INTENT\n intent=dict(owner362_root=ROOT,owner362_store=s,owner362_seq=seq,token=g.cabinet_tokens()[2],warehouse=WH,stocks=payload,used=False)\n marker=_INTENT.set(intent)\n try:\n  validate_intent(intent);g.api('PUT',g.WB_MARKET+'/api/v3/stocks/'+str(WH),g.cabinet_tokens()[2],json={'stocks':payload})\n finally:_INTENT.reset(marker)\n final=None\n for delay in (0,5,15,30):\n  if delay:time.sleep(delay)\n  final=read(g)[ID]\n  if final==target:break\n s.transition(ROOT,seq,'sent','confirmed' if final==target else 'uncertain',dict(actual=final,no_resend=True))\n if final!=target:raise Stopped('WB write uncertain; readback only, never resend')\n d['last_readback']=final\n with s.transaction():save(s,d)\n return final\ndef execute(g,s):\n require_cloud_lease();require_ready();require_article_allowed(ART);d=saved(s)\n if d and d.get('complete'):return d\n if d is None:d=dict(approval=json.loads(canonical(APPROVAL)),started=time.time())\n if d.get('owner_stop'):raise Stopped('Owner stopped')\n current=read(g)[ID]\n for seq,b,state,_ in s.operations(ROOT):\n  if state in ('sent','uncertain'):\n   if current!=b['target']:raise Stopped('Uncertain operation; do not replay')\n   s.transition(ROOT,seq,state,'confirmed',dict(actual=current,reconciled=True))\n if any(b['target']==1 and state=='confirmed' for seq,b,state,_ in s.operations(ROOT)):\n  if current!=1:raise Stopped('Confirmed one changed afterwards; no replay')\n  with s.transaction():d.update(complete=True,status='complete',final={ID:1},ip_writes=0,ms_physical_writes=0);save(s,d);s.sql('DELETE FROM stock_sku_locks WHERE owner_run=?',(ROOT,))\n  return d\n import stock_regular_service as service\n old=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-24:0700',)).fetchone()\n if not old:raise Stopped('Reviewed order source required')\n source=service.capture(g,{ART},json.loads(old[0])['source']['sales'])\n from stock_owner_accessory_capacity import scoped_capacity\n p=scoped_capacity(g,source,{ART:{}})\n if p.get('complete') is not True or ART in p.get('blocked',{}):raise Stopped('Unresolved current order capacity')\n native=p.get('owner_native',{}).get('values',{}).get(ART)\n if native is None:raise Stopped('Native reserve coverage missing')\n pending=p.get('pending',{}).get(ART,0)\n other=0\n for cab in (0,1):\n  selected=[c for c in source['cards'][cab] if g.norm(c.get('vendorCode'))==ART]\n  if selected:\n   val=source['fbs'][cab].get(ART)\n   if type(val) not in (int,float) or val<0:raise Stopped('Other WB publication unresolved')\n   other+=val\n   if cab==1 and val!=0:raise Stopped('Unexpected IP FBS')\n oz=ozon_zero()\n card=verify_card(g)\n # Exactly one owner-confirmed physical unit replaces, rather than adds to, the recorded MS quantity.\n available=max(0,math.floor(1-native-pending-other))\n if available!=1:raise Stopped('Owner-confirmed unit is occupied by orders/reserves/publications')\n d.update(status='prepared',capacity_at=min(p['observed_at'],p['physical_observed_at'],p['owner_native']['observed_at'],oz['observed_at'],card['observed_at']),available_owner_unit=available,card_proof=card,ozon_proof=oz,details=dict(owner_confirmed_msk=1,ms_recorded=p['physical_moscow'].get(ART,0),pending=pending,native_reserved=native,other_published=other,physical_source='explicit owner confirmation',target=1),ip_writes=0,ms_physical_writes=0)\n if time.time()-d['capacity_at']>105:raise Stopped('Capacity expired before dispatch')\n with s.transaction():save(s,d)\n if read(g)[ID] is None:dispatch(g,s,d,0,initialization=True)\n dispatch(g,s,d,1)\n final=read(g)\n if final[ID]!=1:raise Stopped('Final one-unit readback missing; do not replay')\n with s.transaction():\n  d.update(complete=True,status='complete',final=final,completed_at=time.time());save(s,d);s.sql('DELETE FROM stock_sku_locks WHERE owner_run=?',(ROOT,))\n return d\n",m.__dict__)
+          
+          
+          from stock_deploy_support import runtime_db,seal,error
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          from stock_storage_health import verify_runtime_storage
+          with runtime_db() as lease:
+           with cloud_writer(lease):
+            with runtime_db() as db:
+             s=Store(db,postgres=True)
+             if m.saved(s) is None:
+              with s.transaction():m.save(s,dict(approval=m.APPROVAL,started=time.time(),status='authorized'))
+             shared=SharedRequests(s,budget=lambda:g.check_run_budget());g.check_run_budget=lambda:None
+             g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
+             os.environ['STOCK_STORAGE_PROOF_FILE']=os.path.join(os.environ['RUNNER_TEMP'],'owner362-health.json')
+             os.environ['STOCK_STORAGE_PROOF_SCOPE']=m.ROOT
+             def hw(v):
+              d=m.saved(s);d['storage_probe']=v
+              with s.transaction():m.save(s,d)
+             def hr():
+              d=m.saved(s);db.commit();return d['storage_probe']
+             probe=dict(scope=m.ROOT,nonce=os.urandom(16).hex());verify_runtime_storage(hw,hr,probe);last=[time.monotonic()]
+             def budget():
+              if time.monotonic()-last[0]>=60:verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
+             g.check_run_budget=budget
+             real_api=g.api
+             def read_retry_api(method,url,token,**kwargs):
+              readonly=method.upper()=='GET' or (method.upper()=='POST' and '/api/v3/stocks/' in url)
+              for n in range(10):
+               try:return real_api(method,url,token,**kwargs)
+               except g.RateLimited as ex:
+                if not readonly or n==9:raise
+                time.sleep(max(1,getattr(ex,'wait',30))+2);budget()
+             g.api=read_retry_api
+             # Restoration uses physical MSK and accepted orders; FBO is a separate pool.
+             g.load_cabinet_fbo=lambda token,cards:None
+             # Each publication pool is physical-store specific. GZ stocks cannot consume MSK.
+             def moscow_warehouses(token):
+              return [[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
+             g.cached_wb_warehouse_ids=moscow_warehouses
+             g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
+             try:
+              for attempt in range(6):
+               try:
+                d=m.execute(g,s);readback=m.read(g);break
+               except g.RateLimited as ex:
+                if attempt==5:raise
+                time.sleep(max(1,getattr(ex,'wait',30))+2)
+                budget()
+              d['post_complete_readback']={str(k):v for k,v in readback.items()};d['post_complete_readback_at']=time.time()
+              with s.transaction():m.save(s,d)
+              seal('owner362',d)
+              print(json.dumps({k:d.get(k) for k in ('status','complete','removed_units','before','final','ip_writes','post_complete_readback')}),flush=True)
+             except Exception as ex:
+              d=m.saved(s);d.update(status='stopped',error=str(ex),error_type=type(ex).__name__,retry_after=getattr(ex,'wait',0))
+              with s.transaction():m.save(s,d)
+              seal('owner362-error',error(ex));raise
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-362-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
