@@ -1,0 +1,28 @@
+name: Identify one missing product on China WB-GI-338174832 read-only
+on:
+  push:
+    branches: [audit/shortage-338174832-readonly]
+    paths: [.github/workflows/identify-shortage-338174832.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch product identity without writes
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,urllib.request,urllib.error,json
+          base="https://api.moysklad.ru/api/remap/1.2/"
+          product="9fbc60d4-7131-11f0-0a80-01bf00357bc6"
+          headers={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Content-Type":"application/json"}
+          req=urllib.request.Request(base+"entity/product/"+product,headers=headers,method="GET")
+          try:
+            with urllib.request.urlopen(req,timeout=25) as r:
+              data=json.load(r)
+              print(json.dumps({"result":"product","http":r.status,"id":data.get("id"),"article":data.get("article"),"name":data.get("name"),"archived":data.get("archived")},ensure_ascii=False))
+          except urllib.error.HTTPError as ex:print(json.dumps({"result":"product","http":ex.code}))
+          PY
