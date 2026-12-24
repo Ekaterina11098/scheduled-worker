@@ -1,0 +1,34 @@
+name: Audit all WB cabinets picking lists 2026-12-23 read-only
+on:
+  push:
+    branches: [audit/all-cabinets-fbs-20261223-readonly]
+    paths: [.github/workflows/audit-all-cabinets-20261223-readonly.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    strategy:
+      fail-fast: false
+      matrix:
+        cabinet: [ip, ooo, china]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only direct WB and MoySklad document reconciliation
+        env:
+          TARGET_CABINET: ${{ matrix.cabinet }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: python -u scripts/audit_china_closed_20261217_readonly.py
