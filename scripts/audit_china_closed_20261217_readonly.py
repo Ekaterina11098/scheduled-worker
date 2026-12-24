@@ -3,7 +3,7 @@ import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
-DAY="2026-12-21"
+DAY="2026-12-23"
 CABINET=os.environ["TARGET_CABINET"]
 if CABINET not in ("ip","ooo","china"):raise SystemExit("Unexpected cabinet")
 NUMBER={"ooo":"1","ip":"2","china":"3"}[CABINET]
