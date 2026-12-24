@@ -1,0 +1,51 @@
+name: Live read-only audit Ozon act 130295337
+on:
+  push:
+    branches: [audit/ozon-act130295337-live-readonly-20261224]
+    paths: [.github/workflows/ozon-130295337-live-readonly.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Live Ozon posting statuses and read-only MoySklad document check
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import json,sys
+          import fbs_document_chain as m
+          from fbs_ozon_chain import acts,snapshot
+          target=130295337
+          class ReadOnly(m.Transport):
+            def request(self,base,path,method="GET",body=None,params=None):
+              if method!="GET": raise m.Stop("Writes prohibited")
+              return super().request(base,path,method,body,params)
+          t=ReadOnly();c=m.Cache(t);cfg=c.get("fbs_document_chain:ozon:config:v1")
+          listed=acts()
+          a=next((x for x in listed if int(x.get("id",0))==target),None)
+          if not a:
+            print(json.dumps({"result":"act_not_in_current_window","listed_count":len(listed),"listed_ids":[x.get("id") for x in listed]}));sys.exit(1)
+          s=snapshot(a)
+          sid="OZON-ACT-"+str(target)
+          state=c.get("fbs_document_chain:ozon:supply:v1:"+sid)
+          worker=m.Worker(t,c,cfg)
+          docs={}
+          for typ in m.TYPES:
+            ext=cfg.get("document_prefix","fbs-ozon")+":"+sid+":"+typ
+            rows=worker.ms_rows("entity/"+typ,{"filter":"externalCode="+ext})
+            docs[typ]=[{"id":x["id"],"name":x.get("name"),"applicable":x.get("applicable")} for x in rows]
+          print(json.dumps({"result":"live","act_id":target,"departure_date":a.get("departure_date"),"status":a.get("status"),"scope":s,"ledger_status":(state or {}).get("status"),"documents":docs,"checked_at":m.now()},ensure_ascii=False))
+          PY
