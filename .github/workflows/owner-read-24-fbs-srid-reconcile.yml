@@ -1,0 +1,133 @@
+name: Owner China FBS and statistics source reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-fbs-srid-reconcile.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Reconcile December 10 through 23 China FBS source and supplier SRID'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read and aggregate native orders and supplier statistics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt,json,os,time,urllib.error as ue,urllib.parse as up,urllib.request as ur
+          from collections import Counter,defaultdict
+          cfg='china_agent:owner_readonly:v1:24-fbs-srid-reconcile'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY');tk=os.environ.get('WB')
+          tz=dt.timezone(dt.timedelta(hours=3)); now=lambda:dt.datetime.now(dt.timezone.utc)
+          if now()>=dt.datetime(2026,12,24,16,30,tzinfo=dt.timezone.utc) or up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk:raise SystemExit('Exact owner audit scope not available')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q:url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc is not None else 'GET',headers=h,data=json.dumps(doc).encode() if doc is not None else None),timeout=65) as rr:
+                  raw=rr.read();return json.loads(raw) if raw else None
+          def put(label,x):
+              t=now()
+              req(root,{**dbh,'Prefer':'return=minimal'},None,{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          prior=req(root,dbh,{'cache_key':'eq.'+cfg+':started','select':'cache_key'})
+          if prior: raise SystemExit('One-time read already started')
+          put('started',{'approval':'Sentinel_5367811dbd00819192b914ad2b7bf011','wb_writes':0})
+          mp='https://marketplace-api.wildberries.cn/api/v3/'
+          stat='https://statistics-api.wildberries.ru/api/v1/supplier/orders'
+          first=dt.date(2026,12,10);last=dt.date(2026,12,23)
+          def dated(s):
+              d=dt.datetime.fromisoformat(str(s).replace('Z','+00:00'))
+              return d.replace(tzinfo=tz) if d.tzinfo is None else d.astimezone(tz)
+          def norm(s):return str(s or '').strip().casefold()
+          def day(s):return dated(s).date().isoformat()
+          def keep(s):return first<=dated(s).date()<=last
+          def aggregate(stats, nativ, sts, match):
+              return {'stats':len(stats),'fbs':len(nativ),'stats_cancelled':sum(bool(v.get('isCancel')) for v in stats.values()),'native_status':dict(Counter(sts.get(v['id'],{}).get('wbStatus') or 'missing' for v in nativ.values()))}
+          try:
+            ws=req(mp+'warehouses',hdr)
+            if not isinstance(ws,list) or 2126188 not in {w.get('id') for w in ws}:raise ValueError('China cabinet warehouse binding failed')
+            out={'period_from':str(first),'period_to':str(last),'wb_writes':0,'started_at':now().isoformat()}
+            # Exactly deployed statistics source and its flag=0 creation-date filter.
+            readstat=req(stat,hdr,{'dateFrom':str(first),'flag':0})
+            if not isinstance(readstat,list) or len(readstat)>=80000:raise ValueError('Incomplete statistical report')
+            stats={};stat_missingid=0;dupstat=0;conflictstat=0
+            for x in readstat:
+              if not keep(x.get('date')):continue
+              srid=str(x.get('srid') or '')
+              if not srid:stat_missingid+=1;continue
+              v={'srid':srid,'day':day(x['date']),'nmId':x.get('nmId'),'article':norm(x.get('supplierArticle')),'warehouseType':x.get('warehouseType'),'warehouseName':x.get('warehouseName'),'isCancel':x.get('isCancel'),'lastChangeDate':x.get('lastChangeDate'),'date':x.get('date')}
+              if srid in stats:
+                dupstat+=1
+                if any(v[k]!=stats[srid][k] for k in ('day','nmId','article')):conflictstat+=1
+                if dated(v['lastChangeDate'])<dated(stats[srid]['lastChangeDate']):continue
+              stats[srid]=v
+            nat={};pages=0;zero=0;dupnat=0;complete=True;rid_missing=0
+            for d in range(10,24):
+              b=dt.datetime(2026,12,d,0,0,tzinfo=tz);end=b+dt.timedelta(days=1);cursor=0;seen=set()
+              while True:
+                p=req(mp+'orders',hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(end.timestamp())-1,'limit':1000,'next':cursor})
+                pages+=1
+                for x in p['orders']:
+                  if x.get('isZeroOrder',False):zero+=1;continue
+                  if not keep(x.get('createdAt')):continue
+                  v={k:x.get(k) for k in ('id','nmId','article','warehouseId','deliveryType','rid','orderUid','createdAt','supplyId')}
+                  v['day']=day(v['createdAt']);v['article']=norm(v['article'])
+                  if v['id'] in nat:
+                    dupnat+=1
+                    if v!=nat[v['id']]:raise ValueError('Conflicting native order')
+                  nat[v['id']]=v
+                if len(p['orders'])<1000:break
+                nxt=p.get('next')
+                if nxt is None or nxt in seen:complete=False;break
+                seen.add(nxt);cursor=nxt
+                time.sleep(.65)
+              time.sleep(.65)
+            sts={}
+            for j in range(0,len(nat),500):
+              for x in req(mp+'orders/status',hdr,doc={'orders':list(nat)[j:j+500]})['orders']:sts[x['id']]={'wbStatus':x.get('wbStatus'),'supplierStatus':x.get('supplierStatus')}
+              time.sleep(.65)
+            byrid=defaultdict(list)
+            for x in nat.values():
+              if x.get('rid'):byrid[str(x['rid'])].append(x)
+              else:rid_missing+=1
+            ambiguous_rid=sum(len(x) for x in byrid.values() if len(x)>1)
+            match={};mismatch_nm=0;mismatch_art=0;mismatch_day=0
+            for rid,x in byrid.items():
+              if len(x)!=1 or rid not in stats:continue
+              n=x[0];s=stats[rid]
+              if n.get('nmId')!=s.get('nmId'):mismatch_nm+=1
+              if n.get('article')!=s.get('article'):mismatch_art+=1
+              if n.get('day')!=s.get('day'):mismatch_day+=1
+              match[n['id']]=rid
+            # Exact ID comparison only; never assume a similar prefix is a join.
+            def native_bin(v):
+              s=sts.get(v['id'],{})
+              return (str(v.get('warehouseId') or 'unknown'),str(v.get('deliveryType') or 'unknown'),s.get('wbStatus') or 'missing',s.get('supplierStatus') or 'missing',bool(v.get('supplyId')))
+            def stat_bin(v):
+              return (str(v.get('warehouseType') or 'unknown'),str(v.get('warehouseName') or 'unknown'),str(v.get('isCancel')))
+            def cc(vals,fn):return [{'group':list(k),'n':v} for k,v in sorted(Counter(fn(x) for x in vals).items(),key=lambda z:(-z[1],str(z[0])))]
+            targets={1473243894:'044 Noel',1473243891:'0 Noel'}
+            matched_stats=set(match.values())
+            rows=[]
+            for scope,nm in [('cabinet',None),*[(v,k) for k,v in targets.items()]]:
+              for d in [None]+[(first+dt.timedelta(days=i)).isoformat() for i in range(14)]:
+                ss=[v for v in stats.values() if (nm is None or v.get('nmId')==nm) and (d is None or v['day']==d)]
+                nn=[v for v in nat.values() if (nm is None or v.get('nmId')==nm) and (d is None or v['day']==d)]
+                mm=[v for v in nn if v['id'] in match];un=[v for v in nn if v['id'] not in match]
+                uu=[v for v in ss if v['srid'] not in matched_stats]
+                nsts=Counter(sts.get(v['id'],{}).get('wbStatus') or 'missing' for v in nn)
+                accept=sum(k!='missing' and not any(w in k.lower() for w in ('cancel','declin')) for v in nn for k in [(sts.get(v['id'],{}).get('wbStatus') or 'missing')])
+                rows.append({'scope':scope,'day':d,'stats_gross':len(ss),'stats_cancel':sum(bool(v['isCancel']) for v in ss),'stats_type':dict(Counter(v['warehouseType'] or 'unknown' for v in ss)),'native_gross':len(nn),'native_accepted_current':accept,'native_status':dict(nsts),'native_matched':len(mm),'native_unmatched':len(un),'stats_unmatched':len(uu),'unmatched_native_status':dict(Counter(sts.get(v['id'],{}).get('wbStatus') or 'missing' for v in un)),'unmatched_stat_type':dict(Counter(v['warehouseType'] or 'unknown' for v in uu))})
+            out.update(complete=complete and len(sts)==len(nat) and not(stat_missingid or conflictstat or rid_missing or ambiguous_rid),stats_response_rows=len(readstat),stats_unique_closed=len(stats),native_unique_closed=len(nat),native_pages=pages,native_zero_excluded=zero,native_duplicate_ids=dupnat,stats_duplicate_srid=dupstat,stats_conflicting_srid=conflictstat,stats_missing_srid=stat_missingid,native_missing_rid=rid_missing,native_ambiguous_rid=ambiguous_rid,status_covered=len(sts),exact_rid_matches=len(match),matched_nm_mismatch=mismatch_nm,matched_article_mismatch=mismatch_art,matched_creation_day_mismatch=mismatch_day,exact_order_uid_matches=sum(1 for n in nat.values() if n.get('orderUid') and str(n['orderUid']) in stats),native_warehouse_status=cc(nat.values(),native_bin),matched_native_warehouse_status=cc([v for v in nat.values() if v['id'] in match],native_bin),unmatched_native_warehouse_status=cc([v for v in nat.values() if v['id'] not in match],native_bin),stats_type_cancel=cc(stats.values(),stat_bin),unmatched_stats_type_cancel=cc([v for v in stats.values() if v['srid'] not in matched_stats],stat_bin),rows=rows)
+            put('result',out)
+          except ue.HTTPError as ex:put('result',{'http':ex.code,'wb_writes':0,'complete':False})
+          except Exception as ex:put('result',{'error':type(ex).__name__+': '+str(ex)[:180],'wb_writes':0,'complete':False})
+          PY
