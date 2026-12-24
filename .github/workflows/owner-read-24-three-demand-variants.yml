@@ -1,0 +1,155 @@
+name: Owner three WB demand scenarios read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-three-demand-variants.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact FBS statuses and disjoint FBW order feed December 10 through 23'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read three cabinet orders and official WB warehouse demand
+        env:
+          WB1: ${{ secrets.WB_TOKEN_1 }}
+          WB2: ${{ secrets.WB_TOKEN_2 }}
+          WB3: ${{ secrets.WB_TOKEN_3 }}
+          FIN1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          FIN2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt,json,os,time,urllib.error as ue,urllib.parse as up,urllib.request as ur,base64
+          from collections import Counter,defaultdict
+          cfg='china_agent:owner_readonly:v1:24-three-demand-variants'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY');tks=[os.environ.get('WB'+str(i)) for i in range(1,4)]
+          tz=dt.timezone(dt.timedelta(hours=3)); now=lambda:dt.datetime.now(dt.timezone.utc)
+          if now()>=dt.datetime(2026,12,24,16,30,tzinfo=dt.timezone.utc) or up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or any(not t for t in tks) or len(set(tks))!=3:raise SystemExit('Exact owner audit scope not available')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q:url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc is not None else 'GET',headers=h,data=json.dumps(doc).encode() if doc is not None else None),timeout=65) as rr:
+                  raw=rr.read();return json.loads(raw) if raw else None
+          def put(label,x):
+              t=now()
+              req(root,{**dbh,'Prefer':'return=minimal'},None,{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          prior=req(root,dbh,{'cache_key':'eq.'+cfg+':started','select':'cache_key'})
+          if prior: raise SystemExit('One-time read already started')
+          put('started',{'approval':'Sentinel_8f4d382bd16c819188efab9ba7860712','wb_writes':0})
+          first=dt.date(2026,12,10);last=dt.date(2026,12,23)
+          def dated(s):
+              d=dt.datetime.fromisoformat(str(s).replace('Z','+00:00'))
+              return d.replace(tzinfo=tz) if d.tzinfo is None else d.astimezone(tz)
+          def norm(s):return str(s or '').strip().casefold()
+          def day(s):return dated(s).date().isoformat()
+          def keep(s):return first<=dated(s).date()<=last
+          def claims(t):
+              z=t.split('.')[1];return json.loads(base64.urlsafe_b64decode(z+'='*(-len(z)%4)))
+          for i,(cab,tk,wh,domain) in enumerate(zip(['ooo','ip','china'],tks,[1863255,854652,2126188],['ru','ru','cn'])):
+            hdr={'Authorization':tk,'Content-Type':'application/json'};mp='https://marketplace-api.wildberries.'+domain+'/api/v3/'
+            out={'cabinet':cab,'period_from':str(first),'period_to':str(last),'wb_writes':0,'started_at':now().isoformat(),'fbs_complete':False,'fbw_complete':False}
+            try:
+              ws=req(mp+'warehouses',hdr)
+              if not isinstance(ws,list) or wh not in {w.get('id') for w in ws}:raise ValueError('Cabinet warehouse binding failed')
+              by={};pages=0;complete=True;zero=0;dup=0
+              for d in range(10,24):
+                  b=dt.datetime(2026,12,d,0,0,tzinfo=tz);end=b+dt.timedelta(days=1);cursor=0;seen=set()
+                  while True:
+                      p=req(mp+'orders',hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(end.timestamp())-1,'limit':1000,'next':cursor})
+                      pages+=1
+                      for x in p['orders']:
+                          if x.get('isZeroOrder',False):zero+=1;continue
+                          if not keep(x.get('createdAt')):continue
+                          v={k:x.get(k) for k in ('id','nmId','article','warehouseId','deliveryType','rid','createdAt')}
+                          v['day']=day(v['createdAt']);v['article']=norm(v['article'])
+                          if x['id'] in by:
+                              dup+=1
+                              if v!=by[x['id']]:raise ValueError('Conflicting native order')
+                          by[x['id']]=v
+                      if len(p['orders'])<1000:break
+                      nx=p.get('next')
+                      if nx is None or nx in seen:complete=False;break
+                      seen.add(nx);cursor=nx
+                      time.sleep(.65)
+                  time.sleep(.65)
+              sts={}
+              for j in range(0,len(by),500):
+                  for x in req(mp+'orders/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[x['id']]=x.get('wbStatus')
+                  time.sleep(.65)
+              ridmap={};ridconf=0;unknown=0;bins={}
+              for n in by.values():
+                  rid=str(n.get('rid') or '')
+                  if not rid or rid in ridmap:ridconf+=1
+                  else:ridmap[rid]=n
+                  status=sts.get(n['id']) or 'unknown'
+                  cls='cancel_or_decline' if any(w in status.lower() for w in ('cancel','declin')) else ('defect' if 'defect' in status.lower() else ('unknown' if status=='unknown' else 'other_noncancel'))
+                  if cls=='unknown' or not n.get('article') or not n.get('nmId') or n.get('deliveryType')!='fbs':unknown+=1
+                  # aggregate only: day -> nm -> warehouse -> [article,gross,accepted incl defect,cancel/decline,defect,unknown,status counts]
+                  a=bins.setdefault(n['day'],{}).setdefault(str(n['nmId']),{}).setdefault(str(n.get('warehouseId') or 'unknown'),[n['article'],0,0,0,0,0,{}])
+                  if a[0]!=n['article']:raise ValueError('Article identity conflict')
+                  a[1]+=1;a[2]+=int(cls in ('defect','other_noncancel'));a[3]+=int(cls=='cancel_or_decline');a[4]+=int(cls=='defect');a[5]+=int(cls=='unknown');a[6][status]=a[6].get(status,0)+1
+              out.update(fbs_rows=bins,fbs_complete=complete and len(sts)==len(by) and not(ridconf or unknown),fbs_total=len(by),native_status_covered=len(sts),native_zero_excluded=zero,native_duplicate_ids=dup,native_rid_conflict=ridconf,native_unknown=unknown,native_pages=pages,fbs_observed_at=now().isoformat())
+            except ue.HTTPError as ex:out['fbs_http']=ex.code
+            except Exception as ex:out['fbs_error']=type(ex).__name__+': '+str(ex)[:180]
+            if not out['fbs_complete']:
+              put(cab,out);continue
+            try:
+              finance=os.environ.get('FIN'+str(i+1)) if i<2 else None
+              if finance:
+                if claims(finance).get('sid') is None or claims(finance).get('sid')!=claims(tk).get('sid'):raise ValueError('Analytics token seller binding failed')
+              token=finance or tk
+              ah={'Authorization':token,'Content-Type':'application/json'}
+              feed='https://seller-analytics-api.wildberries.ru/api/analytics/v1/order-feed'
+              start=dt.datetime(2026,12,10,0,0,tzinfo=tz).isoformat();end=now().astimezone(tz).isoformat()
+              offset=0;snap=None;seen={};pages=0;feed_complete=False;dups=0;conf=0;unknownmodel=0;modeloverlap=0;unknownid=0;outsidemodel=0
+              while pages<8:
+                pp={'offset':offset,'limit':10000}
+                if snap is not None:pp['snapshotTime']=snap
+                j=req(feed,ah,doc={'selectedPeriod':{'start':start,'end':end},'pagination':pp})
+                if not isinstance(j,dict) or not isinstance(j.get('data'),dict):raise ValueError('Unexpected Order Feed schema')
+                x=j['data'];data=x.get('orders');t=x.get('snapshotTime')
+                if not isinstance(data,list) or not t:raise ValueError('Missing Order Feed page or snapshot')
+                if snap is None:snap=t
+                elif snap!=t:raise ValueError('Order Feed snapshot changed')
+                pages+=1
+                for v in data:
+                  if not keep(v.get('createdAt')):continue
+                  rid=str(v.get('srid') or '')
+                  if not rid:unknownid+=1;continue
+                  row={k:v.get(k) for k in ('nmId','chrtId','srid','createdAt','updatedAt','status','cancelType','isMp','warehouseName')}
+                  row['day']=day(row['createdAt'])
+                  if rid in seen:
+                    dups+=1
+                    if row!=seen[rid]:conf+=1
+                  else:seen[rid]=row
+                if len(data)<10000:feed_complete=True;break
+                offset+=len(data);time.sleep(65)
+              fbo={};seller_matched=0;seller_only=0;all_seen=Counter();fbo_all_status=Counter();fbo_disjoint=0
+              for rid,v in seen.items():
+                m=v.get('isMp')
+                if type(m) is not bool:unknownmodel+=1;continue
+                all_seen['seller' if m else 'WB']+=1
+                if m:
+                  if rid in ridmap:seller_matched+=1
+                  else:seller_only+=1
+                  continue
+                if rid in ridmap:
+                  modeloverlap+=1;continue
+                if not v.get('nmId'):unknownid+=1;continue
+                fbo_disjoint+=1;st=str(v.get('status') or 'unknown');ct=str(v.get('cancelType') or '')
+                a=fbo.setdefault(v['day'],{}).setdefault(str(v['nmId']),[0,0,0,0,{},{}])
+                a[0]+=1;a[1]+=int(st=='cancel');a[2]+=int(st in ('return','returnDefective'));a[3]+=int(st=='buyout');a[4][st]=a[4].get(st,0)+1
+                if st=='cancel':a[5][ct]=a[5].get(ct,0)+1
+                fbo_all_status[st]+=1
+              out.update(fbw_complete=feed_complete and not(conf or unknownmodel or unknownid or modeloverlap),feed_pages=pages,feed_snapshot=snap,feed_period_start=start,feed_period_end=end,feed_closed_rows=len(seen),feed_duplicate_srid=dups,feed_conflicting_srid=conf,feed_unknown_model=unknownmodel,feed_unknown_id=unknownid,feed_native_model_overlap=modeloverlap,feed_seller_matched=seller_matched,feed_seller_other=seller_only,feed_models=dict(all_seen),fbw_total_disjoint=fbo_disjoint,fbw_rows=fbo,fbw_statuses=dict(fbo_all_status),fbw_observed_at=now().isoformat(),fbw_basis='Order Feed excludes first-hour pre-assembly cancels, payment-annulled and technical cancellations: lower bound')
+            except ue.HTTPError as ex:out['fbw_http']=ex.code
+            except Exception as ex:out['fbw_error']=type(ex).__name__+': '+str(ex)[:180]
+            put(cab,out)
+          PY
