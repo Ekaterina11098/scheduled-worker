@@ -1,0 +1,16 @@
+name: Stop owner362 publication
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner362-stop-20261224.yml']
+permissions: {}
+concurrency:
+  group: bot-stock
+  cancel-in-progress: true
+jobs:
+  stop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - shell: python
+        run: print('Owner362 publication stopped by explicit owner instruction; no business writes.')
