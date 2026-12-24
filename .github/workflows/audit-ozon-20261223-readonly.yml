@@ -1,0 +1,26 @@
+name: Audit Ozon FBS acts 2026-12-23 read-only
+on:
+  push:
+    branches: [audit/ozon-fbs-20261223-readonly]
+    paths: [.github/workflows/audit-ozon-20261223-readonly.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only Ozon act and MoySklad document reconciliation
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          PYTHONPATH: scripts
+        run: python -u scripts/audit_ozon_20261223_readonly.py
