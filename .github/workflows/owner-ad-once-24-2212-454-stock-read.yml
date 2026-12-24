@@ -1,0 +1,97 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-24-2212-454-stock-read.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-24-2212-454-stock-read, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read 454 exact current stock and ad settings 24-2212-454-stock-read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_readonly:v1:24-2212-454-stock-read'
+          msg='Sentinel_2b525dee530881919af23fe5ab5f3fbe'
+          auth={'owner':msg,'at':'2026-12-24T19:08:44+00:00','expiry':'2026-12-24T20:00:00+00:00','only':[[1473243816,41298169,'search',28,29,40933588,'recommendations',28]],'photo_guard':'root verified fresh no competing guard for454','commercial_guard':'native50c84139 22:07 confirmed 454 accepted5→6 q40/work profit grows and CPA within work cap; initial combined run ended without this target reaching request or receipt','no_auto_return':True,'hold_hours':48}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired or existing scope, no changes')
+          if not c.create(root,auth):raise SystemExit('Existing scope, no changes')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'approval':msg,'opened':stamp(),'wb_writes':0,'items':[],'no_auto_return':True,'status':'checking'}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def req(method,path,q=None,doc=None,host='advert-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def pair(ids):
+           ids=','.join(map(str,ids));data={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            code,j=req('GET','/api/advert/'+v+'/adverts',{key:ids})
+            if code!=200 or not isinstance(j,dict):return None
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in j['adverts']}
+            time.sleep(1.2)
+           return data
+          def well(p,ad,z):
+           if p is None:return False
+           v=p['v2'].get(ad,{});w=p['v3'].get(ad,{})
+           return bool(v and w and v['status']==9 and w['status']==9 and v['currency']=='CNY' and w['currency']=='CNY' and v['settings'].get('payment_type')=='cpc' and v['settings'].get('placements')=={'search':z=='search','recommendations':z=='recommendations'} and set(v['members'])==set(w['members']))
+          def bid(p,ad,nm,z):return [p[v][ad]['members'].get(nm,{}).get(z) for v in ('v2','v3')]
+          active_ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def other_zones(p,nm,ad):
+           if p is None:return None
+           a={}
+           for v in ('v2','v3'):
+            if set(p[v])!=set(active_ids):return None
+            a[v]={cid:x['members'][nm] for cid,x in p[v].items() if cid!=ad and nm in x['members'] and x['status']==9}
+           return a
+          vendors={1473243919:'673-NoelBag-green',1473243816:'454-NoelBag-cream',1473243828:'66-NoelBag-zcream'}
+          def available(nm):
+           h,j=req('POST','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},host='content-api')
+           xs=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm and str(x.get('vendorCode','')).casefold()==vendors[nm].casefold()]
+           if h!=200 or len(xs)!=1 or (j or {}).get('cursor',{}).get('total',0)>=100:return {'complete':False,'http':h}
+           ch=[x['chrtID'] for x in xs[0]['sizes']]
+           hw,w=req('GET','/api/v3/warehouses',host='marketplace-api')
+           if hw!=200 or not any(x.get('id')==2126188 and not x.get('isDeleted') and not x.get('isDeleting') for x in w or []):return {'complete':False,'http':hw}
+           hs,r=req('POST','/api/v3/stocks/2126188',doc={'chrtIds':ch},host='marketplace-api')
+           rows=(r or {}).get('stocks',[])
+           if hs!=200 or not ch or {x.get('chrtId') for x in rows}!=set(ch) or not all(type(x.get('amount')) is int and x['amount']>=0 for x in rows):return {'complete':False,'http':hs}
+           return {'complete':True,'warehouse':2126188,'qty':sum(x['amount'] for x in rows),'observed_at':stamp()}
+          nm=1473243816
+          p=pair([41298169,40933588])
+          if p:
+           out.update(exact_search=bid(p,41298169,nm,'search'),exact_REC=bid(p,40933588,nm,'recommendations'),well_search=well(p,41298169,'search'),well_rec=well(p,40933588,'recommendations'))
+          out['available']=available(nm)
+          out.update(status='read-only completed',observed_at=stamp());save()
+          PY
