@@ -10,7 +10,11 @@ class ReadOnly(m.Transport):
 t=ReadOnly(); db=m.Cache(t);cfg=db.get("fbs_document_chain:ozon:config:v1")
 if not cfg or cfg.get("cabinet")!="ozon":raise m.Stop("Ozon config absent/mismatch")
 all_acts=acts();selected=[a for a in all_acts if a.get("departure_date")==DAY]
-print(json.dumps({"phase":"census","day":DAY,"total_acts_returned":len(all_acts),"selected":len(selected),"ids":[a["id"] for a in selected]},ensure_ascii=False),flush=True)
+print(json.dumps({"phase":"census","day":DAY,"total_acts_returned":len(all_acts),"selected":len(selected),"ids":[a["id"] for a in selected],"all_act_dates":[{"id":a.get("id"),"date":a.get("departure_date"),"status":a.get("status")} for a in all_acts]},ensure_ascii=False),flush=True)
+if not selected:
+ worker=m.Worker(t,db,cfg)
+ dated_orders=worker.ms_rows("entity/customerorder",{"filter":"name=231226 Озон"})
+ print(json.dumps({"phase":"manual_order_name_check","date":DAY,"name":"231226 Озон","matches":[{"name":x.get("name"),"id":x.get("id"),"posted":x.get("applicable")} for x in dated_orders]},ensure_ascii=False),flush=True)
 
 def positions(worker,typ,uid):
  result=collections.Counter();n=0;bad=[]
