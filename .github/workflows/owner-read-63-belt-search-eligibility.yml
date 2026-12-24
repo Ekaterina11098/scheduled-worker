@@ -1,0 +1,73 @@
+name: Scoped 63 belt CPC eligibility read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-63-belt-search-eligibility.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read 63 belt only search eligibility and minima no writes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();k='china_agent:owner_readonly:v1:24-63-belt-search-eligibility:result';nm=1560230897
+          if c.get(k) is not None or dt.datetime.now(dt.timezone.utc)>dt.datetime(2026,12,24,16,30,tzinfo=dt.timezone.utc):raise SystemExit('Existing or expired')
+          w=WB();validate_identity(c,w);hdr={'Authorization':w.token}
+          out={'started_at':stamp(),'nm':nm,'wb_writes':0,'calls':[]}
+          def req(path,par=None,doc=None):
+           r=requests.request('GET' if doc is None else 'POST','https://advert-api.wildberries.ru'+path,headers=hdr,params=par,json=doc,timeout=(8,28),allow_redirects=False)
+           try:j=r.json()
+           except ValueError:j=None
+           out['calls'].append({'path':path,'http':r.status_code,'at':stamp()})
+           time.sleep(3.2)
+           return r.status_code,j
+          h,j=req('/adv/v1/promotion/count')
+          if h!=200 or not isinstance(j,dict):raise SystemExit('Campaign catalogue HTTP '+str(h))
+          ids=sorted({x['advertId'] for a in j.get('adverts',[]) for x in a.get('advert_list',[]) if 'advertId' in x})
+          # Deployment may return camel-case advertList, retain both public documented formats.
+          if not ids:ids=sorted({x['advertId'] for a in j.get('adverts',[]) for x in a.get('advertList',[]) if 'advertId' in x})
+          out['total_campaigns']=len(ids);out['reported_count']=j.get('all')
+          if not ids:raise SystemExit('No catalogue IDs')
+          all_rows=[]
+          for i in range(0,len(ids),50):
+           hc,js=req('/api/advert/v2/adverts',{'ids':','.join(map(str,ids[i:i+50]))})
+           if hc!=200:raise SystemExit('Campaign details HTTP '+str(hc))
+           all_rows.extend(js.get('adverts',[]))
+          out['details_covered']=len(all_rows)
+          current=[]
+          for a in all_rows:
+           st=a.get('status');settings=a.get('settings',{}); members=a.get('nm_settings',[]);subjects=sorted({x.get('subject',{}).get('id') for x in members if x.get('subject',{}).get('id') is not None})
+           current.append({'id':a['id'],'status':st,'payment':settings.get('payment_type'),'placements':settings.get('placements'),'count':len(members),'subjects':subjects,'restriction':a.get('restrictions',{}).get('can_change_nms'),'contains_nm':any(x.get('nm_id')==nm for x in members),'nm_bids':[x.get('bids_kopecks') for x in members if x.get('nm_id')==nm]})
+          out['campaigns']=current
+          hs,s=req('/adv/v1/supplier/subjects',{'payment_type':'cpc'})
+          out['eligible_subject_51']={'http':hs,'rows':[x for x in s if x.get('id')==51] if isinstance(s,list) else None}
+          hn,n=req('/adv/v2/supplier/nms',doc=[51])
+          out['eligible_nm']={'http':hn,'rows':[{k:x.get(k) for k in ('nm','nmId','nm_id','subjectId','subject','title','name','vendorCode')} for x in n if nm in [x.get('nm'),x.get('nmId'),x.get('nm_id')]] if isinstance(n,list) else None,'row_count':len(n) if isinstance(n,list) else None}
+          search=[x for x in current if x['status'] in (4,9,11) and x['payment']=='cpc' and isinstance(x['placements'],dict) and x['placements'].get('search')]
+          out['search_candidates']=search
+          candidates=[x for x in search if x['count']<50 and x['restriction'] is not False]
+          quotes=[]
+          # Documented read-only minimum endpoint requires an existing campaign ID.
+          for x in candidates:
+           hc,j=req('/api/advert/v1/bids/min',doc={'advert_id':x['id'],'nm_ids':[nm],'payment_type':'cpc','placement_types':['search']})
+           quotes.append({'campaign':x['id'],'http':hc,'answer':j if isinstance(j,(dict,list)) else None})
+           if hc in (401,403,429):break
+          # Actual existing REC campaign contains this SKU, search-minimum may or may not be quoted.
+          if not quotes or quotes[-1]['http'] not in (401,403,429):
+           hc,j=req('/api/advert/v1/bids/min',doc={'advert_id':41187173,'nm_ids':[nm],'payment_type':'cpc','placement_types':['search','recommendation']})
+           quotes.append({'campaign':41187173,'quote_not_a_search_campaign':True,'http':hc,'answer':j if isinstance(j,(dict,list)) else None})
+          out['quotes']=quotes;out['finished_at']=stamp();c.put(k,out)
+          PY
