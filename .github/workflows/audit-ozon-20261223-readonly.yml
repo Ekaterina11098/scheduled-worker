@@ -24,3 +24,5 @@ jobs:
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
           PYTHONPATH: scripts
         run: python -u scripts/audit_ozon_20261223_readonly.py
+
+# Recheck Ozon act dates and exact-day MoySklad order name.
