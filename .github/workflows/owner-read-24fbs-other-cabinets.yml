@@ -1,0 +1,87 @@
+name: Owner closed FBS audit, other WB cabinets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24fbs-other-cabinets.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact December 10 through 23 FBS of IP and OOO for owner stock audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read exact closed FBS, no business writes
+        env:
+          WB1: ${{ secrets.WB_TOKEN_1 }}
+          WB2: ${{ secrets.WB_TOKEN_2 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt,json,os,time,urllib.error as ue,urllib.parse as up,urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:24fbs-other-cabinets-closed'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY');tks=[os.environ.get('WB1'),os.environ.get('WB2')]
+          tz=dt.timezone(dt.timedelta(hours=3)); now=lambda:dt.datetime.now(dt.timezone.utc)
+          if now()>=dt.datetime(2026,12,24,12,0,tzinfo=dt.timezone.utc) or up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or any(not t for t in tks) or tks[0]==tks[1]:raise SystemExit('Exact owner audit scope not available')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q:url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc is not None else 'GET',headers=h,data=json.dumps(doc).encode() if doc is not None else None),timeout=65) as rr:
+                  raw=rr.read();return json.loads(raw) if raw else None
+          def put(label,x):
+              t=now()
+              req(root,{**dbh,'Prefer':'return=minimal'},None,{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          prior=req(root,dbh,{'cache_key':'eq.'+cfg+':started','select':'cache_key'})
+          if prior: raise SystemExit('One-time read already started')
+          put('started',{'approval':'Sentinel_5367811dbd00819192b914ad2b7bf011','wb_writes':0})
+          endpoint='https://marketplace-api.wildberries.ru/api/v3/'
+          for cab,tk,wh in zip(['ООО','ИП'],tks,[1863255,854652]):
+            hdr={'Authorization':tk,'Content-Type':'application/json'}
+            out={'cabinet':cab,'period_from':'2026-12-10','period_to':'2026-12-23','wb_writes':0}
+            try:
+              ws=req(endpoint+'warehouses',hdr)
+              if not isinstance(ws,list) or wh not in {w.get('id') for w in ws}:raise ValueError('Cabinet warehouse binding failed')
+              by={};complete=True;pages=0
+              for d in range(10,24):
+                  b=dt.datetime(2026,12,d,0,0,tzinfo=tz);end=b+dt.timedelta(days=1)
+                  cursor=0;seen=set()
+                  while True:
+                      p=req(endpoint+'orders',hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(end.timestamp())-1,'limit':1000,'next':cursor})
+                      pages+=1
+                      for o in p['orders']:
+                          if o.get('isZeroOrder',False):continue
+                          if o['id'] in by and (by[o['id']].get('nmId')!=o.get('nmId') or by[o['id']].get('createdAt')!=o.get('createdAt')):raise ValueError('Conflicting order identifier')
+                          by[o['id']]=o
+                      if len(p['orders'])<1000:break
+                      nxt=p.get('next')
+                      if nxt is None or nxt in seen:complete=False;break
+                      seen.add(nxt);cursor=nxt
+                      time.sleep(.65)
+                  time.sleep(.65)
+              sts={}
+              for j in range(0,len(by),500):
+                  for o in req(endpoint+'orders/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+                  time.sleep(.65)
+              bins={};unknown_article=0;unknown_status=0;unknown_time=0
+              for k,o in by.items():
+                  try: stamp=dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00')).astimezone(tz);day=stamp.date().isoformat()
+                  except Exception:unknown_time+=1;continue
+                  if not ('2026-12-10'<=day<='2026-12-23'):continue
+                  status=sts.get(k)
+                  accepted=bool(status) and not any(w in status.lower() for w in ('cancel','declin'))
+                  nm=str(o.get('nmId'));art=str(o.get('article') or '').strip()
+                  if not art:unknown_article+=1
+                  if not status:unknown_status+=1
+                  x=bins.setdefault(day,{}).setdefault(nm,[art,0,0,0])
+                  if x[0]!=art:raise ValueError('SKU identity disagreement')
+                  x[1]+=1;x[2]+=int(accepted);x[3]+=int(not status)
+              out.update(rows=bins,complete=complete and len(sts)==len(by) and not(unknown_article or unknown_status or unknown_time),pages=pages,total=len(by),status_covered=len(sts),unknown_article=unknown_article,unknown_status=unknown_status,unknown_time=unknown_time)
+            except ue.HTTPError as ex:out.update(http=ex.code,complete=False)
+            except Exception as ex:out.update(error=type(ex).__name__+': '+str(ex)[:180],complete=False)
+            put('ooo' if cab=='ООО' else 'ip',out)
+          PY
