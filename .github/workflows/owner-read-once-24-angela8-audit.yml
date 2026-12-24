@@ -1,0 +1,68 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-once-24-angela8-audit.yml']
+permissions: {contents: read}
+concurrency: {group: owner-read-24-angela8-audit, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read only eight Angela catalogue records 24-angela8-audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_readonly:v1:24-angela8-audit'
+          auth={'owner':'read-only eight Angela content comparison requested by owner','at':'2026-12-24T17:48:02+00:00','expiry':'2026-12-24T20:00:00+00:00','only_nm':[1473244337,1473244338,1473244343,1473244344,1473244340,1473244341,1473244342,1473244345],'wb_writes':0}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Existing or expired')
+          if not c.create(root,auth):raise SystemExit('Existing scope')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'status':'checking','approval':auth['owner'],'started_at':stamp()}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          def req(method,path,q=None,doc=None,host='marketplace-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          targets=[1473244337,1473244338,1473244343,1473244344,1473244340,1473244341,1473244342,1473244345];wanted=set(targets)
+          out['read_only']=True;out['coverage']=[];out['cards']=[]
+          cursor={'limit':100};seen=set();complete=False
+          for _ in range(10):
+           h,j=req('POST','/content/v2/get/cards/list',doc={'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}},host='content-api')
+           if h!=200 or not isinstance(j,dict):out['coverage'].append({'http':h});break
+           rows=j.get('cards',[]);cur=j.get('cursor',{});out['coverage'].append({'http':h,'count':len(rows),'total':cur.get('total')})
+           for x in rows:
+            if x.get('nmID') in wanted and x['nmID'] not in seen:
+             seen.add(x['nmID']);out['cards'].append({k:x.get(k) for k in ['nmID','vendorCode','title','description','characteristics','dimensions','updatedAt']})
+           if len(rows)<100 or cur.get('total',100)<100:complete=True;break
+           if not cur.get('updatedAt') or not cur.get('nmID'):break
+           cursor={'limit':100,'updatedAt':cur['updatedAt'],'nmID':cur['nmID']};time.sleep(1.0)
+          out.update(status='complete' if complete else 'incomplete',matched=len(seen),requested=len(targets),missing=sorted(wanted-seen),checked_at=stamp());save()
+          PY
