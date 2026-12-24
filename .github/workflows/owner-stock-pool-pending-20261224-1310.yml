@@ -1,0 +1,92 @@
+name: Three exact products Ozon inventory and today pending check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-stock-pool-pending-20261224-1310.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Ozon inventory and current China pending FBS three products'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read current Ozon stock and targeted China FBS orders
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import requests,os,time,datetime as dt
+          from china_cloud_cost_control import Cache
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,10,35,tzinfo=dt.timezone.utc): raise SystemExit('Expired')
+          k='china_agent:owner_stock_pool_read:2026-12-24:1301:v1'
+          c=Cache()
+          if c.get(k+':pending_today') is not None: raise SystemExit('Already read')
+          wanted={'38-GretaBag-green':(2521302418,1162945318,1673661072),'024-SilviaBag-gray':(1473244988,1272084477,1767898918),'523-AngelaBag-black':(1473244345,2433083412,2642031671)}
+          nm_map={v[0]:a for a,v in wanted.items()}
+          out={'started_at':ts(),'wb_writes':0,'ms_writes':0,'ozon_writes':0,'telegram_calls':0}
+          try:
+            def oz(path,body):
+              if path not in ('/v3/product/info/list','/v2/product/info/stocks-by-warehouse/fbs'):raise RuntimeError('Bad path')
+              r=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(7,45),allow_redirects=False)
+              if not r.ok:raise RuntimeError('gateway HTTP '+str(r.status_code))
+              j=r.json()
+              if j.get('upstream_status')!=200:raise RuntimeError('Ozon HTTP '+str(j.get('upstream_status')))
+              return j['data']
+            products=oz('/v3/product/info/list',{'offer_id':list(wanted)})['items']
+            time.sleep(.8)
+            j=oz('/v2/product/info/stocks-by-warehouse/fbs',{'offer_id':list(wanted),'limit':1000,'cursor':''})
+            assert j.get('has_next') is False and isinstance(j.get('products'),list)
+            result={}
+            for p in products:
+              a=p.get('offer_id')
+              if a not in wanted:continue
+              assert p.get('id')==wanted[a][1] and p.get('sku')==wanted[a][2]
+              agg=[{k:s.get(k) for k in ('source','present','reserved')} for s in p['stocks']['stocks']]
+              rows=[{k:r.get(k) for k in ('present','reserved','free_stock','warehouse_id','warehouse_name')} for r in j['products'] if r.get('offer_id')==a and r.get('product_id')==p['id'] and r.get('sku')==p['sku']]
+              result[a]={'aggregates':agg,'warehouse_rows':rows,'observed_at':ts()}
+            out['ozon']=result
+            out['ozon_complete']=len(result)==len(wanted)
+          except Exception as e:out['ozon_error']=str(e)
+          try:
+            root='https://marketplace-api.wildberries.cn/api/v3/'
+            token=os.environ['WB_TOKEN_3']
+            def wb(path,params=None,body=None):
+              time.sleep(.8)
+              r=requests.request('GET' if body is None else 'POST',root+path,headers={'Authorization':token},params=params,json=body,timeout=(8,38),allow_redirects=False)
+              if not r.ok:raise RuntimeError('WB HTTP '+str(r.status_code))
+              return r.json()
+            z=dt.timezone(dt.timedelta(hours=3));start=dt.datetime(2026,12,24,tzinfo=z)
+            current={};cursor=0
+            for i in range(8):
+              j=wb('orders',{'dateFrom':int(start.timestamp()),'dateTo':int(now.timestamp()),'limit':1000,'next':cursor})
+              for o in j['orders']:
+                if o.get('nmId') in nm_map and not o.get('isZeroOrder',False):
+                  current[o['id']]={k:o.get(k) for k in ('id','nmId','createdAt','warehouseId','supplyId')}
+              if len(j['orders'])<1000:break
+              nxt=j.get('next')
+              if nxt is None or nxt==cursor:raise RuntimeError('Incomplete orders cursor')
+              cursor=nxt
+            else:raise RuntimeError('Incomplete orders pages')
+            old=[6572404183,6575915449,6576344713,6579592653,6579599977,6580777545,6587811726]
+            ids=list(set(old)|set(current))
+            statuses=wb('orders/status',body={'orders':ids})['orders']
+            status={r['id']:{'supplier_status':r.get('supplierStatus'),'wb_status':r.get('wbStatus')} for r in statuses}
+            if set(status)!=set(ids):raise RuntimeError('Incomplete status')
+            out['today_orders']=[dict(o,article=nm_map[o['nmId']],**status[oid]) for oid,o in current.items()]
+            out['old_status']={str(oid):status[oid] for oid in old}
+            out['wb_complete']=True
+          except Exception as e:out['wb_error']=str(e)
+          out['finished_at']=ts()
+          c.put(k+':pending_today',out)
+          PY
