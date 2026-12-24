@@ -1,0 +1,103 @@
+name: Audit supplier batch warehouse stock
+on:
+  push:
+    branches: [ops/wb-check-zont-123-20261123]
+    paths: [.github/workflows/audit-nov23-bag-warehouse.yml]
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - shell: python
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          MS: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          import os,json,gzip,base64,subprocess,re,urllib.request,urllib.parse
+          from pathlib import Path
+          from collections import Counter,defaultdict
+          from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime,timedelta,timezone
+          wanted={64,57,158,375,376,662,685,663,377,378,664,379,380,27,161,163,157,160,71,70,72,381,382,358,359,360,361,362,363,364,365}
+          wb=os.environ['WB']; ms='Bearer '+os.environ['MS']
+          def get(url,token,body=None):
+              try:
+                  req=urllib.request.Request(url,json.dumps(body).encode() if body is not None else None,{'Authorization':token,'Content-Type':'application/json','Accept-Encoding':'gzip'})
+                  with urllib.request.urlopen(req,timeout=30) as f:
+                      b=f.read()
+                      return json.loads(gzip.decompress(b) if f.headers.get('Content-Encoding')=='gzip' else b)
+              except Exception as e:return {'error':getattr(e,'code',type(e).__name__),'detail':e.read().decode()[:220] if hasattr(e,'read') else ''}
+          def prefix(s):
+              m=re.match(r'^\.?0*(\d+)(?:\D|$)',s or '')
+              return int(m[1]) if m else None
+          def catalogue():
+              cur={'limit':100}; out=[]
+              for _ in range(12):
+                  d=get('https://content-api.wildberries.ru/content/v2/get/cards/list',wb,{'settings':{'cursor':cur,'filter':{'withPhoto':-1}}})
+                  if 'error'in d:return d
+                  for c in d.get('cards',[]):
+                      if prefix(c.get('vendorCode')) in wanted:
+                          out.append([c['nmID'],c['vendorCode'],c.get('createdAt'),c.get('characteristics',[]),[s.get('chrtID') for s in c.get('sizes',[])]])
+                  a=d['cursor']
+                  if a['total']<100:return out
+                  cur={'limit':100,'updatedAt':a['updatedAt'],'nmID':a['nmID']}
+              return {'error':'pagination limit'}
+          def msdata():
+              base='https://api.moysklad.ru/api/remap/1.2'
+              def req(path,**params):return get(base+path+'?'+urllib.parse.urlencode(params),ms)
+              d=req('/entity/store',limit=1000)
+              if 'error'in d:return d
+              stores={x['id']:x['name'] for x in d['rows']}; off=0; items={}
+              for _ in range(15):
+                  d=req('/report/stock/all',filter='stockMode=all',limit=1000,offset=off)
+                  if 'error'in d:return d
+                  for x in d['rows']:
+                      sku=x.get('article')
+                      if prefix(sku) in wanted:
+                          ident=x['meta']['href'].split('?')[0].rsplit('/',1)[-1]
+                          items[ident]=[sku,[]]
+                  if not d.get('meta',{}).get('nextHref'):break
+                  off+=len(d['rows'])
+              if items:
+                  for stockType in ('stock','reserve'):
+                      rs=req('/report/stock/bystore/current',assortmentId=','.join(items),stockType=stockType)
+                      if isinstance(rs,dict):return rs
+                      for a in rs:
+                          if a.get('assortmentId') in items:
+                              items[a['assortmentId']][1].append([stores.get(a['storeId'],'?'),stockType,a.get(stockType)])
+              return {'stores':list(stores.values()),'items':list(items.values())}
+          base='https://seller-analytics-api.wildberries.ru/api/analytics/v'
+          def feed(ids):
+              now=datetime.now(timezone(timedelta(hours=3)))
+              start=now-timedelta(days=30)
+              counts=defaultdict(Counter)
+              page={'limit':1000,'offset':0}
+              for _ in range(4):
+                  d=get(base+'1/order-feed',wb,{'selectedPeriod':{'start':start.isoformat(timespec='seconds'),'end':now.isoformat(timespec='seconds')},'nmIds':ids,'pagination':page})
+                  if 'error'in d:return d
+                  data=d['data']; rs=data['orders']
+                  for a in rs:counts[a['nmId']][a['status']]+=1
+                  if len(rs)<1000:return {'from':start.date().isoformat(),'to':now.date().isoformat(),'counts':counts}
+                  page={'limit':1000,'offset':page['offset']+len(rs),'snapshotTime':data['snapshotTime']}
+              return {'error':'pagination limit'}
+          with ThreadPoolExecutor() as ex:
+              cc=ex.submit(catalogue); mm=ex.submit(msdata)
+              c=cc.result()
+              result={'ms':mm.result(),'catalog_error':c if isinstance(c,dict) else None}
+              if isinstance(c,list) and c:
+                  ids=[x[0] for x in c]
+                  result['catalog']=[[n,sku,t,[y.get('value') for y in chars if y.get('name')=='Цвет'],sizes] for n,sku,t,chars,sizes in c]
+                  f=ex.submit(feed,ids)
+                  wh={k:ex.submit(get,base+'1/stocks-report/'+k+'-warehouses',wb,{'nmIds':ids,'limit':1000,'offset':0}) for k in ('seller','wb')}
+                  result['orders']=f.result()
+                  for k,v in wh.items():
+                      res=v.result()
+                      if 'error'in res:result[k]=res
+                      else:
+                          result[k]=[[a.get(j) for j in ('nmId','warehouseId','warehouseName','quantity','inWayToClient','inWayFromClient')] for a in res.get('data',{}).get('items',[])]
+          Path('/tmp/ship.pem').write_text("-----BEGIN PUBLIC KEY-----\r\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA6qqxdhFzZ8DguEH28C05\r\nbHPNQOQMGy+i3rRSMJ3BgnSVNtY+TIU2cvEBZ3rMRSxShzaZpLBnagQ/0ySO/82L\r\nCxGcg/sLOSoDD9f0H+D0TdlAvkRn61y2ADBRc+CODMUttKzPfYG/Ot36zSpCpYJ7\r\nOqUxF3TiSANIsaF6wo/Qfsv3lXk7WYIEenN9/h0EK+6bAQYYqOKKT5zsvjL9mlVj\r\nyOWLtk+mK3UQbsaoBlFoi1HKQhPVBcO1GdHOyCEv5dhTSHUccTtXNweYhzyGSzeY\r\nZvDuzR52qWuW9rK9YkqdBuENx0ect1rIbqDzjU59syBI5SaVDmCOKRtBGwy7CTvB\r\nyQIDAQAB\r\n-----END PUBLIC KEY-----")
+          raw=gzip.compress(json.dumps(result,ensure_ascii=False).encode())
+          for i in range(0,len(raw),180):
+              blob=subprocess.check_output(['openssl','pkeyutl','-encrypt','-pubin','-inkey','/tmp/ship.pem','-pkeyopt','rsa_padding_mode:oaep','-pkeyopt','rsa_oaep_md:sha256'],input=raw[i:i+180])
+              print('SHIP_ENCRYPTED',base64.b64encode(blob).decode())
