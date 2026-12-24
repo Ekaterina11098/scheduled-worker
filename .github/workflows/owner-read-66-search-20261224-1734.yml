@@ -1,0 +1,68 @@
+name: Scoped 66 Noel live read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-66-search-20261224-1734.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read 66 Noel exact current settings and stock no writes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import Reader
+          c=Cache(); k='china_agent:owner_readonly:v1:24-66-noel-1734:result'; nm=1473243828
+          if c.get(k) is not None or dt.datetime.now(dt.timezone.utc)>dt.datetime(2026,12,24,15,0,tzinfo=dt.timezone.utc):raise SystemExit('Existing or expired')
+          validate_identity(c,WB()); hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'started_at':stamp(),'wb_writes':0,'ms_writes':0,'nm':nm}
+          def req(host,path,par=None,doc=None):
+           r=requests.request('GET' if doc is None else 'POST','https://'+host+'.wildberries.cn'+path,headers=hdr,params=par,json=doc,timeout=(8,28),allow_redirects=False)
+           time.sleep(.8)
+           if r.status_code==204:return r.status_code,None
+           return r.status_code,r.json() if r.ok else None
+          try:
+           conf={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            h,j=req('advert-api','/api/advert/'+v+'/adverts',{key:'41298169,41270309'})
+            if h!=200 or not isinstance(j,dict):raise RuntimeError('adverts HTTP '+str(h))
+            if v=='v2':
+             conf[v]={x['id']:{'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps'),'target':[y['bids_kopecks'] for y in x['nm_settings'] if y['nm_id']==nm]} for x in j['adverts']}
+            else:
+             conf[v]={x['advertId']:{'status':x['status'],'currency':x['currency'],'t':x.get('timestamps'),'target':[y['bids'] for y in x['nms'] if y['nmId']==nm]} for x in j['adverts']}
+           out['config']=conf
+          except Exception as e:out['config_error']=str(e)
+          try:
+           h,j=req('content-api','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+           if h!=200 or not isinstance(j,dict):raise RuntimeError('card HTTP '+str(h))
+           hits=[x for x in j['cards'] if x.get('nmID')==nm and x.get('vendorCode','').casefold()=='66-noelbag-zcream']
+           if len(hits)!=1 or j.get('cursor',{}).get('total',0)>=100:raise RuntimeError('card identity or incomplete')
+           x=hits[0];ch=[a['chrtID'] for a in x['sizes']]
+           out['card']={'vendor':x['vendorCode'],'nm':nm,'sizes':ch,'updatedAt':x.get('updatedAt'),'photo_count':len(x.get('photos',[]))}
+           h,j=req('marketplace-api','/api/v3/warehouses')
+           if h!=200:raise RuntimeError('warehouses HTTP '+str(h))
+           w=[a for a in j if a.get('id')==2126188 and not a.get('isDeleting') and not a.get('isDeleted')]
+           if len(w)!=1:raise RuntimeError('MSK China not verified')
+           h,j=req('marketplace-api','/api/v3/stocks/2126188',doc={'chrtIds':ch})
+           if h!=200:raise RuntimeError('stocks HTTP '+str(h))
+           out['published_MSK']={'warehouse':2126188,'rows':j.get('stocks')}
+          except Exception as e:out['stock_error']=str(e)
+          try:
+           o=Reader().stock(['66-NoelBag-zcream'],'msk')
+           out['moysklad']={x:o.get(x) for x in ['coverage_complete','warehouse_id','rows','observed_at']}
+          except Exception as e:out['ms_error']=str(e)
+          out['finished_at']=stamp();c.put(k,out)
+          PY
