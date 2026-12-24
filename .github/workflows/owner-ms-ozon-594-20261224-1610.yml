@@ -1,0 +1,134 @@
+name: Exact 594 MS and Ozon proof read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ms-ozon-594-20261224-1610.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 594 MS debit and Ozon commitments December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            stock_deploy_support.py
+            scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography --quiet
+      - name: Read exact one article stock and linked documents
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}:${{ github.workspace }}/scripts
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,time,datetime as dt,json,requests
+          from pathlib import Path
+          from china_cloud_cost_control import Cache
+          from china_moysklad_read import Reader
+          A='594-NoelBag-green';K='china_agent:owner_594_ms_ozon_read:2026-12-24:1610:v1'
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,14,30,tzinfo=dt.timezone.utc):raise SystemExit('Expired')
+          c=Cache()
+          if c.get(K+':result') is not None:raise SystemExit('Already read')
+          out={'started_at':now.isoformat(),'ms_writes':0,'wb_writes':0,'ozon_writes':0,'telegram_calls':0}
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          reader=Reader()
+          try:
+            m=reader.stock([A],'msk');out['ms_stock']=m
+            if not m['coverage_complete'] or len(m['rows'])!=1 or m['warehouse_id']!='3c67619d-f25d-11ee-0a80-0c6f000a027a':raise RuntimeError('MS stock incomplete')
+            product=[p for p in reader.pages('/entity/product',{'filter':'article='+A}) if str(p.get('article','')).casefold()==A.casefold()]
+            if len(product)!=1:raise RuntimeError('MS product identity incomplete')
+            ph=product[0]['meta']['href'];out['ms_product_id']=product[0]['id']
+            H={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip','Accept':'application/json;charset=utf-8'}
+            base='https://api.moysklad.ru/api/remap/1.2'
+            def get(path,p=None):
+              time.sleep(.5);r=requests.get(base+path,params=p,headers=H,timeout=(8,38),allow_redirects=False)
+              if not r.ok:raise RuntimeError('MS HTTP '+str(r.status_code))
+              return r.json()
+            def pages(path,p=None):
+              out=[];offset=0
+              for _ in range(50):
+                j=get(path,{**(p or {}),'limit':100,'offset':offset});rows=j.get('rows');size=j.get('meta',{}).get('size')
+                if not isinstance(rows,list) or not isinstance(size,int):raise RuntimeError('MS pagination incomplete')
+                out.extend(rows);offset+=len(rows)
+                if offset==size:return out
+                if not rows or offset>size:raise RuntimeError('MS pagination inconsistent')
+              raise RuntimeError('MS pagination limit')
+            def inspect_demand(x):
+              id=x['id'];detail=get('/entity/demand/'+id)
+              rows=pages('/entity/demand/'+id+'/positions')
+              qty=sum(float(r['quantity']) for r in rows if r.get('assortment',{}).get('meta',{}).get('href','').split('?')[0]==ph)
+              return {'id':id,'name':detail.get('name'),'moment':detail.get('moment'),'updated':detail.get('updated'),'applicable':detail.get('applicable'),'store':detail.get('store',{}).get('meta',{}).get('href'),'qty':qty}
+            docs={}
+            for supply in ['WB-GI-338174832','WB-GI-338514665']:
+              z={'supply':supply}
+              try:
+                co=[j for j in pages('/entity/customerorder',{'filter':'name='+supply}) if j.get('name')==supply]
+                z['customerorders']=[{'id':j['id'],'applicable':j.get('applicable')} for j in co]
+                demands=[]
+                if supply=='WB-GI-338174832':
+                  z['direct_confirmed_demand']=inspect_demand({'id':'fbe92c32-ff72-11f1-0a80-1e57001c3c61'})
+                  demands.append(z['direct_confirmed_demand'])
+                for order in co:
+                  for d in pages('/entity/demand',{'filter':'customerOrder='+order['meta']['href']}):
+                    demands.append(inspect_demand(d))
+                if supply=='WB-GI-338174832' and not any(d['id']=='fbe92c32-ff72-11f1-0a80-1e57001c3c61' for d in demands):
+                  demands.append(inspect_demand({'id':'fbe92c32-ff72-11f1-0a80-1e57001c3c61'}))
+                z['demands']=list({d['id']:d for d in demands}.values());z['read_complete']=True
+              except Exception as e:z['error']=str(e)[:150]
+              docs[supply]=z
+            out['ms_linked_documents']=docs
+          except Exception as e:out['ms_error']=str(e)[:150]
+          c.put(K+':ms',out)
+          try:
+            base=os.environ['SUPABASE_URL'].rstrip('/')
+            if not base.startswith('https://abxgjoqlddhtcmjcjwxw.supabase.co'):raise RuntimeError('Wrong backend')
+            aliases=json.loads(Path('private-source/stock_ozon_article_mapping.json').read_text(encoding='utf-8'))['aliases']
+            offers=[A]+[k for k,v in aliases.items() if str(v).casefold()==A.casefold() and k.casefold()!=A.casefold()]
+            def oz(path,body):
+              if path not in ('/v3/product/info/list','/v2/product/info/stocks-by-warehouse/fbs','/v4/posting/fbs/list'):raise RuntimeError('Unexpected path')
+              r=requests.post(base+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(5,50),allow_redirects=False)
+              q=r.json()
+              if r.status_code!=200 or q.get('upstream_status')!=200:raise RuntimeError('Ozon read HTTP '+str(r.status_code)+'/'+str(q.get('upstream_status')))
+              return q['data']
+            p=oz('/v3/product/info/list',{'offer_id':offers})
+            items=p.get('items')
+            if not isinstance(items,list) or any(x.get('offer_id') not in offers for x in items):raise RuntimeError('Ozon product scope incomplete')
+            row={'offers':offers,'exact_product_items':[{'offer_id':x.get('offer_id'),'id':x.get('id'),'sku':x.get('sku'),'stocks':x.get('stocks'),'archived':x.get('is_archived')} for x in items]}
+            if items:
+              j=oz('/v2/product/info/stocks-by-warehouse/fbs',{'offer_id':offers,'limit':1000,'cursor':''})
+              row['warehouse_rows']=[r for r in j.get('products',[]) if r.get('offer_id') in offers]
+              row['warehouse_complete']=j.get('has_next') is False
+            b=now.astimezone(dt.timezone(dt.timedelta(hours=3))).replace(hour=0,minute=0,second=0,microsecond=0).astimezone(dt.timezone.utc)
+            cursor='';seen=set();hits=[]
+            for _ in range(30):
+              j=oz('/v4/posting/fbs/list',{'dir':'ASC','filter':{'since':b.isoformat(),'to':now.isoformat()},'limit':100,'cursor':cursor,'with':{'analytics_data':False,'financial_data':False}})
+              for post in j.get('postings',[]):
+                qty=sum(int(x['quantity']) for x in post.get('products',[]) if x.get('offer_id') in offers)
+                if qty:hits.append({'posting':post.get('posting_number'),'qty':qty,'status':post.get('status')})
+              if j.get('has_next') is False:break
+              nxt=j.get('cursor')
+              if not nxt or nxt in seen:raise RuntimeError('Ozon posting scope incomplete')
+              seen.add(nxt);cursor=nxt
+            else:raise RuntimeError('Ozon posting page limit')
+            row['today_fbs']=hits;row['posting_complete']=True;out['ozon']=row
+          except Exception as e:out['ozon_error']=str(e)[:150]
+          out['finished_at']=ts()
+          c.put(K+':result',out)
+          PY
