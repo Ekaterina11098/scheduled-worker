@@ -1,0 +1,84 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-24-2210-673-reconcile.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-24-2210-673-reconcile, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read only confirm 673 current dual rate 24-2210-673-reconcile'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_readonly:v1:24-2210-673-reconcile'
+          msg='read-only reconcile 673 prior HTTP200 22:09:56'
+          auth={'owner':msg,'at':'2026-12-24T19:09:56+00:00','expiry':'2026-12-24T20:00:00+00:00','only':[[1473243919,41967612,'search',31,30,40933588,'recommendations',39]],'photo_guard':'fresh registry no active photo protection; verified by root','commercial_guard':'native50c84136 full48 21:03:22 REC today 52.66 and two attributed orders CPA26.33 above work cap11.28; explicit owner conditional approval','no_auto_return':True,'hold_hours':48}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired or existing scope, no changes')
+          if not c.create(root,auth):raise SystemExit('Existing scope, no changes')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'approval':msg,'opened':stamp(),'wb_writes':0,'items':[],'no_auto_return':True,'status':'checking'}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def req(method,path,q=None,doc=None,host='advert-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def pair(ids):
+           ids=','.join(map(str,ids));data={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            code,j=req('GET','/api/advert/'+v+'/adverts',{key:ids})
+            if code!=200 or not isinstance(j,dict):return None
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in j['adverts']}
+            time.sleep(1.2)
+           return data
+          def well(p,ad,z):
+           if p is None:return False
+           v=p['v2'].get(ad,{});w=p['v3'].get(ad,{})
+           return bool(v and w and v['status']==9 and w['status']==9 and v['currency']=='CNY' and w['currency']=='CNY' and v['settings'].get('payment_type')=='cpc' and v['settings'].get('placements')=={'search':z=='search','recommendations':z=='recommendations'} and set(v['members'])==set(w['members']))
+          def bid(p,ad,nm,z):return [p[v][ad]['members'].get(nm,{}).get(z) for v in ('v2','v3')]
+          active_ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def other_zones(p,nm,ad):
+           if p is None:return None
+           a={}
+           for v in ('v2','v3'):
+            if set(p[v])!=set(active_ids):return None
+            a[v]={cid:x['members'][nm] for cid,x in p[v].items() if cid!=ad and nm in x['members'] and x['status']==9}
+           return a
+          p=pair([41967612,40933588])
+          if p:
+           out.update(status='read-only verified',exact_search=bid(p,41967612,1473243919,'search'),exact_REC=bid(p,40933588,1473243919,'recommendations'),search_members=len(p['v2'][41967612]['members']),rec_members=len(p['v2'][40933588]['members']),well_search=well(p,41967612,'search'),well_rec=well(p,40933588,'recommendations'),observed_at=stamp())
+          else:out.update(status='read-only unavailable',observed_at=stamp())
+          save()
+          PY
