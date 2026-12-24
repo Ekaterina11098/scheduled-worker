@@ -1,0 +1,106 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84111.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read China CPC FBS 1052 checkpoint December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84111'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          assert s.get('scope')=='WB-CN-CPC-20261224-1052-focused'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          ids=[40933588,41055480,41270309,41298169,41332083,41967612,42068228,42497529,42964803]
+          targets={1473243097,1473244999,1473242584,1473245497,1473244998,2245828151,2361543691,2129199358}
+          at=ts()
+          raw=call('/api/advert/v4/fullstats',{'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-17','endDate':'2026-12-24'})
+          cols=['date','advertId','nmId','placement','conversionType','currency','views','clicks','atbs','sum','orders','canceled','sumPrice','shks','avgPos']
+          rows=(raw.get('body') or {}).get('rows',[]) if raw.get('status')==200 else []
+          have=sorted({x['advertId'] for x in rows})
+          selected=[x for x in rows if x.get('nmId') in targets]
+          for k in range(0,len(selected),600):put('range:'+str(k//600),{'columns':cols,'rows':[[z.get(c) for c in cols] for z in selected[k:k+600]],'wb_writes':0})
+          put('result',{'request_at':at,'response_at':ts(),'v4_http':raw.get('status'),'retry_after':raw.get('retry_after'),'rows':len(selected),'covered':have,'omitted':sorted(set(ids)-set(have)),'wb_writes':0})
+          try:
+              b=dt.datetime(2026,12,20,10,0,tzinfo=tz);t=dt.datetime.now(dt.timezone.utc)
+              by={}; nxt=0; complete=False
+              for _ in range(5):
+                  p=req(endpoint,hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(t.timestamp()),'limit':1000,'next':nxt})
+                  by.update({o['id']:o for o in p['orders'] if not o.get('isZeroOrder',False)})
+                  if len(p['orders'])<1000: complete=True;break
+                  nxt=p['next']
+              sts={}
+              for j in range(0,len(by),500):
+                  for o in req(endpoint+'/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+              per={};tot={}
+              for k,o in by.items():
+                  try: stamp=dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00')).astimezone(tz);day=stamp.date().isoformat()
+                  except Exception:continue
+                  accepted=bool(sts.get(k)) and not any(w in sts[k].lower() for w in ('cancel','declin'))
+                  v=o.get('convertedPrice',0)/100 if o.get('convertedCurrencyCode')==156 else 0
+                  a=tot.setdefault(day,[0,0,0,0]);a[0]+=1;a[2]+=v
+                  if accepted:a[1]+=1;a[3]+=v
+                  if o.get('nmId') not in targets:continue
+                  x=per.setdefault(str(o.get('nmId')),{'days':{},'time':[]})
+                  a=x['days'].setdefault(day,[0,0,0,0]);a[0]+=1;a[2]+=v
+                  if accepted:a[1]+=1;a[3]+=v
+                  x['time'].append([stamp.strftime('%Y-%m-%d %H:%M'),1 if accepted else 0,v])
+              put('per_nm',{'rows':per,'totals':tot,'cutoff':t.isoformat(),'complete':complete and len(sts)==len(by),'status_covered':len(sts),'wb_writes':0})
+          except ue.HTTPError as ex:put('per_nm',{'http':ex.code,'wb_writes':0})
+          c=pair(ids)
+          put('config',{'config':c,'wb_writes':0})
+          PY
