@@ -18,11 +18,13 @@ jobs:
           import os,urllib.request,urllib.error,json
           base="https://api.moysklad.ru/api/remap/1.2/"
           product="9fbc60d4-7131-11f0-0a80-01bf00357bc6"
-          headers={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Content-Type":"application/json"}
+          headers={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Content-Type":"application/json","Accept-Encoding":"gzip"}
           req=urllib.request.Request(base+"entity/product/"+product,headers=headers,method="GET")
           try:
             with urllib.request.urlopen(req,timeout=25) as r:
-              data=json.load(r)
+              import gzip
+              raw=r.read()
+              data=json.loads(gzip.decompress(raw) if r.headers.get("Content-Encoding")=="gzip" else raw)
               print(json.dumps({"result":"product","http":r.status,"id":data.get("id"),"article":data.get("article"),"name":data.get("name"),"archived":data.get("archived")},ensure_ascii=False))
           except urllib.error.HTTPError as ex:print(json.dumps({"result":"product","http":ex.code}))
           PY
