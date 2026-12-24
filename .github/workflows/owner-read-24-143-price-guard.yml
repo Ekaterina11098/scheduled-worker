@@ -1,0 +1,52 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24-143-price-guard.yml']
+permissions: {contents: read}
+concurrency: {group: owner-read-24-143-price-guard, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read only current 143 Regina price and stock'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_readonly:v1:24-143-price-guard'
+          if c.get(root+':result') is not None:raise SystemExit
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']};nm=1473245494
+          out={'wb_writes':0,'started_at':stamp(),'nm':nm}
+          def req(method,path,q=None,doc=None,host='discounts-prices-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          h,j=req('GET','/api/v2/list/goods/filter',{'filterNmID':nm,'limit':100,'offset':0})
+          rows=(j or {}).get('data',{}).get('listGoods',[])
+          out['price']={'http':h,'exact':[x for x in rows if x.get('nmID')==nm],'observed_at':stamp()}
+          h,j=req('POST','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},host='content-api')
+          rows=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm and str(x.get('vendorCode','')).casefold().startswith('143-reginabag')]
+          if h==200 and len(rows)==1 and (j or {}).get('cursor',{}).get('total',0)<100:
+           ch=[x['chrtID'] for x in rows[0]['sizes']]
+           out['card']={'vendor':rows[0]['vendorCode'],'sizes':ch,'nm':nm}
+           h,w=req('GET','/api/v3/warehouses',host='marketplace-api')
+           if h==200 and any(x.get('id')==2373413 and not x.get('isDeleted') and not x.get('isDeleting') for x in w or []):
+            h,r=req('POST','/api/v3/stocks/2373413',doc={'chrtIds':ch},host='marketplace-api')
+            out['warehouse_2373413']={'http':h,'rows':(r or {}).get('stocks',[]),'observed_at':stamp()}
+          out['finished_at']=stamp();c.put(root+':result',out)
+          PY
