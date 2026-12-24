@@ -1,0 +1,135 @@
+name: Exact 594 shared WB stock pool read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-stock-pool-read-594-20261224-1610.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 594 shared WB stock pool December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read exact cabinet stock and FBS counts
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import requests,os,time,datetime as dt,concurrent.futures as cf
+          from china_cloud_cost_control import Cache
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,14,30,tzinfo=dt.timezone.utc): raise SystemExit('Expired')
+          k='china_agent:owner_stock_pool_read:2026-12-24:1610:594:v1'
+          c=Cache()
+          if c.get(k+':result') is not None: raise SystemExit('Already read')
+          wanted={'594-NoelBag-green':(None,1473243904,2205269911)}
+          expect_sizes={'1':{1060882076,1662451608},'2':{1060882076,1662451608},'3':{2205269911}}
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          z=dt.timezone(dt.timedelta(hours=3));start=dt.datetime(2026,12,24,tzinfo=z);end=now
+          dates=[start.date().isoformat()]
+          def cabinet(i):
+            token=os.environ['WB_TOKEN_'+i]
+            finance=token if i=='3' else os.environ.get('WB_FINANCE_TOKEN_'+i) or token
+            domain='cn' if i=='3' else 'ru'
+            root='https://marketplace-api.wildberries.'+domain+'/api/v3/'
+            croot='https://content-api.wildberries.'+domain+'/content/v2/get/cards/'
+            aroot='https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/'
+            out={'cabinet':i,'started_at':ts(),'cards':{},'errors':{},'fbs':[],'fbo':[],'orders':{},'calls':0}
+            def read(url,tk,params=None,body=None):
+              out['calls']+=1
+              time.sleep(.8)
+              r=requests.request('GET' if body is None else 'POST',url,headers={'Authorization':tk,'Accept-Encoding':'gzip'},params=params,json=body,timeout=(8,38),allow_redirects=False)
+              if r.status_code==204:return None
+              if not r.ok: raise RuntimeError('HTTP '+str(r.status_code))
+              return r.json()
+            def find_cards(article,barcode,kind,search):
+              cur={'limit':100};seen=set();hits=[]
+              for j in range(4):
+                js=read(croot+kind,token,body={'settings':{'sort':{'ascending':True},'cursor':cur,'filter':{'textSearch':search,'withPhoto':-1}}})
+                for card in js.get('cards',[]):
+                  sizes=card.get('sizes',[])
+                  matched=str(card.get('vendorCode','')).casefold()==article.casefold()
+                  barcode_match=bool(barcode) and any(barcode in [str(x) for x in s.get('skus',[])] for s in sizes)
+                  if not matched and not barcode_match:continue
+                  hits.append({'article':article,'vendor':card.get('vendorCode'),'nm':card.get('nmID'),'kind':kind,'barcode_match':barcode_match,'sizes':[s['chrtID'] for s in sizes if 'chrtID' in s],'trashedAt':card.get('trashedAt')})
+                cu=js.get('cursor',{})
+                if cu.get('total',0)<100:return hits
+                stampkey='trashedAt' if kind=='trash' else 'updatedAt'
+                cursor=(cu.get(stampkey),cu.get('nmID'))
+                if None in cursor or cursor in seen:raise RuntimeError('incomplete card pagination')
+                seen.add(cursor);cur={'limit':100,stampkey:cursor[0],'nmID':cursor[1]}
+              raise RuntimeError('bounded card pagination')
+            for article,(barcode,nm,chrt) in wanted.items():
+              hits=[]
+              try:
+                for kind in ['list','trash']:
+                  matched=find_cards(article,barcode,kind,article)
+                  hits.extend(matched)
+              except Exception as e:out['errors']['card:'+article]=str(e)
+              out['cards'][article]=list({(h['nm'],h['kind']):h for h in hits}.values())
+            nms={h['nm']:article for article,hits in out['cards'].items() for h in hits}
+            chrts={s for hits in out['cards'].values() for h in hits for s in h['sizes']}
+            if not expect_sizes[i].intersection(chrts):out['errors']['identity']='expected exact cabinet size not found'
+            if i=='3':
+              for article,(barcode,nm,chrt) in wanted.items():
+                if nm not in nms or nms[nm]!=article or chrt not in chrts:out['errors']['identity:'+article]='expected China card not found'
+            if not nms or not chrts:
+              out['errors']['stock']='no exact card/size identity'
+            else:
+              try:
+                warehouses=read(root+'warehouses',token)
+                out['warehouse_ids']=[{'id':w['id'],'name':w.get('name')} for w in warehouses if not w.get('isDeleting') and not w.get('isDeleted')]
+                for w in out['warehouse_ids']:
+                  rows=read(root+'stocks/'+str(w['id']),token,body={'chrtIds':sorted(chrts)})['stocks']
+                  assert all(r['chrtId'] in chrts for r in rows)
+                  out['fbs'].append({'warehouse':w,'rows':[{k:r.get(k) for k in ('chrtId','amount')} for r in rows]})
+              except Exception as e:out['errors']['fbs']=str(e)
+              try:
+                j=read(aroot+'wb-warehouses',finance,body={'nmIds':sorted(nms),'chrtIds':sorted(chrts),'limit':1000,'offset':0})
+                rows=[] if j is None else j['data']['items']
+                if len(rows)>=1000 or any(r.get('nmId') not in nms for r in rows):raise RuntimeError('FBO incomplete scope')
+                out['fbo']=[{k:r.get(k) for k in ('nmId','chrtId','warehouseId','warehouseName','quantity','inWayToClient','inWayFromClient')} for r in rows]
+                out['fbo_complete']=True
+              except Exception as e:out['errors']['fbo']=str(e)
+              try:
+                selected={};cursor=0;seen=set();pages=0
+                while True:
+                  j=read(root+'orders',token,params={'dateFrom':int(start.timestamp()),'dateTo':int(end.timestamp())-1,'limit':1000,'next':cursor})
+                  pages+=1
+                  rows=j['orders']
+                  for o in rows:
+                    if o.get('nmId') in nms and not o.get('isZeroOrder',False):
+                      selected[o['id']]=(nms[o['nmId']],dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00')).astimezone(z).date().isoformat())
+                  if len(rows)<1000:break
+                  nxt=j.get('next')
+                  if nxt is None or nxt in seen or pages>=30:raise RuntimeError('FBS incomplete pages')
+                  seen.add(nxt);cursor=nxt
+                sts={}
+                for j in range(0,len(selected),500):
+                  for o in read(root+'orders/status',token,body={'orders':list(selected)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+                if len(sts)!=len(selected) or not all(sts.values()):raise RuntimeError('Incomplete selected status')
+                daily={a:{d:[0,0] for d in dates} for a in wanted}
+                for oid,(a,d) in selected.items():
+                  if d not in daily[a]:continue
+                  daily[a][d][0]+=1
+                  daily[a][d][1]+=int(not any(x in sts[oid].lower() for x in ('cancel','declin')))
+                out['orders']={'from':dates[0],'to':dates[-1],'pages':pages,'selected_count':len(selected),'status_covered':len(sts),'daily':daily,'complete':True}
+              except Exception as e:out['errors']['orders']=str(e)
+            out['finished_at']=ts()
+            return out
+          with cf.ThreadPoolExecutor(max_workers=3) as ex: result=list(ex.map(cabinet,['1','2','3']))
+          c.put(k+':result',{'started_at':now.isoformat(),'finished_at':ts(),'scope':list(wanted),'cabinets':result,'wb_writes':0,'ms_writes':0,'telegram_calls':0})
+          PY
