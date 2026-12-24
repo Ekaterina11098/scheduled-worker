@@ -1,0 +1,111 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-dc92abbfd364-644.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-dc92abbfd364-644, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply only approved 644 Rose REC pause dc92abbfd364-644'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_ad_once:dc92abbfd364-644'
+          msg='Sentinel_dc92abbfd36481918baff950137a7701'
+          auth={'owner':msg,'at':'2026-12-24T15:55:14+00:00','expiry':'2026-12-24T16:25:00+00:00','only':[[1473242580,41055480,'recommendations',29,None,None,None,None]],'photo_guard':'owner explicit early override for 644 Rose only','commercial_guard':'sole REC; current native source confirms .29; exact owner approval','no_auto_return':True,'hold_hours':24}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired or existing scope, no changes')
+          if not c.create(root,auth):raise SystemExit('Existing scope, no changes')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'approval':msg,'opened':stamp(),'wb_writes':0,'items':[],'no_auto_return':True,'status':'checking'}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def req(method,path,q=None,doc=None,host='advert-api'):
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def pair(ids):
+           ids=','.join(map(str,ids));data={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            code,j=req('GET','/api/advert/'+v+'/adverts',{key:ids})
+            if code!=200 or not isinstance(j,dict):return None
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in j['adverts']}
+            time.sleep(1.2)
+           return data
+          def well(p,ad,z):
+           if p is None:return False
+           v=p['v2'].get(ad,{});w=p['v3'].get(ad,{})
+           return bool(v and w and v['status']==9 and w['status']==9 and v['currency']=='CNY' and w['currency']=='CNY' and v['settings'].get('payment_type')=='cpc' and v['settings'].get('placements')=={'search':z=='search','recommendations':z=='recommendations'} and set(v['members'])==set(w['members']))
+          def bid(p,ad,nm,z):return [p[v][ad]['members'].get(nm,{}).get(z) for v in ('v2','v3')]
+          active_ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803]
+          def other_zones(p,nm,ad):
+           if p is None:return None
+           a={}
+           for v in ('v2','v3'):
+            if set(p[v])!=set(active_ids):return None
+            a[v]={cid:x['members'][nm] for cid,x in p[v].items() if cid!=ad and nm in x['members'] and x['status']==9}
+           return a
+          if not allowed() or not c.create(root+':started',{'at':stamp(),'approval':msg}):raise SystemExit('No claim')
+          for nm,ad,z,old,new,side,sz,sb in auth['only']:
+           d={'nm':nm,'campaign':ad,'zone':z,'target':new,'side':side,'side_rate':sb,'hold_hours':24}
+           out['items'].append(d)
+           p=pair(active_ids if side is None else [ad,side])
+           if not well(p,ad,z) or (side is not None and not well(p,side,sz)):d['status']='blocked campaign/currency/zone guard';save();continue
+           d['before']=bid(p,ad,nm,z);d['side_before']=bid(p,side,nm,sz) if side else other_zones(p,nm,ad);d['before_count']=len(p['v2'][ad]['members'])
+           if (side is not None and d['side_before']!=[sb,sb]) or (side is None and d['side_before']!={'v2':{},'v3':{}}):d['status']='blocked preserve side rate';save();continue
+           if new is None and all(nm not in p[v][ad]['members'] for v in ('v2','v3')):
+            d['status']='already absent';save();continue
+           if new is not None and d['before']==[new,new]:d['status']='already target';save();continue
+           if d['before']!=[old,old]:d['status']='blocked expected old rate';save();continue
+           if not allowed() or c.get(root)!=auth:raise SystemExit('Authorization expired')
+           d.update(status='sending',request_at=stamp());save()
+           if new is None:
+            code,j=req('PATCH','/adv/v0/auction/nms',doc={'nms':[{'advert_id':ad,'nms':{'add':[],'delete':[nm]}}]})
+           else:
+            code,j=req('PATCH','/api/advert/v1/bids',doc={'bids':[{'advert_id':ad,'nm_bids':[{'nm_id':nm,'bid_kopecks':new,'placement':z}]}]})
+           d.update(http=code,receipt_at=stamp(),status='requires reconciliation');out['wb_writes']+=1;save()
+           def goal(q):
+            return well(q,ad,z) and ((side is not None and well(q,side,sz)) or (side is None and other_zones(q,nm,ad)=={'v2':{},'v3':{}})) and all(nm not in q[v][ad]['members'] for v in ('v2','v3')) if new is None else well(q,ad,z) and ((side is not None and well(q,side,sz)) or (side is None and other_zones(q,nm,ad)=={'v2':{},'v3':{}})) and bid(q,ad,nm,z)==[new,new]
+           time.sleep(2)
+           q=pair(active_ids if side is None else [ad,side])
+           if code==200 and not goal(q):
+            time.sleep(4);q=pair(active_ids if side is None else [ad,side])
+           if q and all(ad in q[v] and (side is None or side in q[v]) for v in ('v2','v3')):
+            d['after']=bid(q,ad,nm,z);d['side_after']=bid(q,side,nm,sz) if side else other_zones(q,nm,ad);d['after_count']=len(q['v2'][ad]['members'])
+            d['peers_same']=all({k:x for k,x in q[v][ad]['members'].items() if k!=nm}=={k:x for k,x in p[v][ad]['members'].items() if k!=nm} and (side is None or {k:x for k,x in q[v][side].items() if k!='t'}=={k:x for k,x in p[v][side].items() if k!='t'}) for v in ('v2','v3')) and q['v2'][ad]['settings']==p['v2'][ad]['settings']
+            d['status']='verified' if code==200 and goal(q) and d['peers_same'] and d['side_after']==d['side_before'] else 'unverified_do_not_repeat'
+            d['verified_at']=stamp()
+           save()
+          out['status']='finished';out['checked_at']=stamp();save()
+          PY
