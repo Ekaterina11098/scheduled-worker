@@ -1,0 +1,67 @@
+name: Scoped 48 and 29 live minimum stock read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-48-29-min-stock-20261224.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 48 29 minima and published stock no writes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); k='china_agent:owner_readonly:v1:24-48-29-min-stock:result';ids=[1473244986,1473242753];ad=41055480
+          if c.get(k) is not None or dt.datetime.now(dt.timezone.utc)>dt.datetime(2026,12,24,16,0,tzinfo=dt.timezone.utc):raise SystemExit('Existing or expired')
+          w=WB();validate_identity(c,w);hdr={'Authorization':w.token}
+          out={'started_at':stamp(),'wb_writes':0,'items':{},'campaign':ad}
+          def req(host,path,par=None,doc=None):
+           r=requests.request('GET' if doc is None else 'POST','https://'+host+'.wildberries.cn'+path,headers=hdr,params=par,json=doc,timeout=(8,28),allow_redirects=False)
+           time.sleep(.8)
+           if r.status_code==204:return r.status_code,None
+           return r.status_code,r.json() if r.ok else None
+          try:
+           conf={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            h,j=req('advert-api','/api/advert/'+v+'/adverts',{key:str(ad)})
+            if h!=200 or not isinstance(j,dict):raise RuntimeError('adverts HTTP '+str(h))
+            if v=='v2':
+             conf[v]={x['id']:{'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps'),'targets':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings'] if y['nm_id'] in ids}} for x in j['adverts']}
+            else:
+             conf[v]={x['advertId']:{'status':x['status'],'currency':x['currency'],'t':x.get('timestamps'),'targets':{y['nmId']:y['bids'] for y in x['nms'] if y['nmId'] in ids}} for x in j['adverts']}
+           out['config']=conf
+          except Exception as e:out['config_error']=str(e)
+          try:
+           out['minimum_minor']=w.minimums(ad,ids,'recommendations');out['minimum_observed_at']=stamp()
+          except Exception as e:out['minimum_error']=str(e)
+          h,j=req('marketplace-api','/api/v3/warehouses')
+          wh=[a for a in j or [] if not a.get('isDeleting') and not a.get('isDeleted')]
+          out['warehouses_http']=h
+          for nm in ids:
+           o={};out['items'][nm]=o
+           try:
+            hc,j=req('content-api','/content/v2/get/cards/list',doc={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}})
+            hits=[x for x in (j or {}).get('cards',[]) if x.get('nmID')==nm]
+            if hc!=200 or len(hits)!=1 or j.get('cursor',{}).get('total',0)>=100:raise RuntimeError('Card identity or HTTP '+str(hc))
+            x=hits[0];ch=[a['chrtID'] for a in x['sizes']]
+            o['card']={'vendor':x['vendorCode'],'nm':nm,'sizes':ch,'updatedAt':x.get('updatedAt'),'photo_count':len(x.get('photos',[]))}
+            o['stock']=[]
+            for a in sorted(wh,key=lambda x:x.get('id')!=2126188):
+             hs,r=req('marketplace-api','/api/v3/stocks/'+str(a['id']),doc={'chrtIds':ch})
+             o['stock'].append({'warehouse':a['id'],'name':a.get('name'),'http':hs,'rows':(r or {}).get('stocks')})
+            o['observed_at']=stamp()
+           except Exception as e:o['error']=str(e)
+          out['finished_at']=stamp();c.put(k,out)
+          PY
