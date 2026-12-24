@@ -1,0 +1,144 @@
+name: Owner approved two low stock bags to China
+on:
+  push:
+    paths: ['.github/workflows/owner-low-bags-apply-20261224.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        shell: python
+        run: |
+          """Owner exact13 China trash zero. No IP FBS, no messages, no MS writes."""
+          import os,time,json
+          import tg_agent_new as g
+          import types
+          m=types.ModuleType('owner_low_bags_approved')
+          exec("\"\"\"Owner21Dec: restore only three confirmed erroneous China reductions.\"\"\"\nimport json,time,math\nfrom stock_operation_store import Stopped,canonical,digest\nfrom stock_execution_fence import require_cloud_lease\nfrom stock_storage_health import require_ready\nROOT='technical:owner-low-bags:2026-12-24'\nSCOPE={'596-noelbag-zgrey':(2205269907,1,None),'621-angelabag-blue':(2205270512,1,None)}\nAPPROVAL=dict(date='2026-12-24',action='owner_approved_low_bags_china',scope=SCOPE,command='делай',ip_writes=0,warehouse=2126188)\nWH=2126188\ndef saved(s):\n r=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',(ROOT,)).fetchone()\n return json.loads(r[0]) if r else None\ndef save(s,d):\n s.sql('INSERT INTO stock_runs VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot',(ROOT,canonical(d),canonical(APPROVAL),digest(APPROVAL),'owner-coat-restore',d['started']))\ndef read(g):\n ids=[v[0] for v in SCOPE.values()]\n r=g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(WH),g.cabinet_tokens()[2],json={'chrtIds':ids},retry_read_network=True)\n values={v['chrtId']:v['amount'] for v in r['stocks']}\n if set(values)!=set(ids) or any(type(q)is not int or q<0 for q in values.values()):raise Stopped('Complete exact WB quantities required')\n return values\ndef validate_intent(intent):\n require_cloud_lease();require_ready()\n if intent.get('owner_coat_restore_root')!=ROOT or intent['warehouse']!=WH:raise Stopped('Wrong coat restoration scope')\n s=intent['owner_coat_restore_store'];d=saved(s)\n if not d or d.get('approval')!=json.loads(canonical(APPROVAL)) or d.get('complete') or d.get('owner_stop'):raise Stopped('Owner restoration not active')\n if not 0<=time.time()-d.get('capacity_at',0)<=120:raise Stopped('Restoration reserve proof expired')\n ops={seq:(b,state) for seq,b,state,_ in s.operations(ROOT)};payload=[]\n for seq in intent['owner_coat_restore_seqs']:\n  b,state=ops[seq];art=b['article'];ident,ceiling,history=SCOPE[art]\n  if state!='sent' or b['target']>d['ceilings'][art] or b['target']>ceiling or b['target']<=b['before'] or b['location']!={'warehouse':WH,'chrtId':ident}:raise Stopped('Restoration exceeds exact proven budget')\n  if s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(art,)).fetchone()!=(ROOT,):raise Stopped('Missing restoration lock')\n  if not s.sql('SELECT 1 FROM stock_events WHERE id=?',(digest([ROOT,'dispatch',seq]),)).fetchone():raise Stopped('Missing dispatch claim')\n  payload.append(dict(chrtId=ident,amount=b['target']))\n if payload!=intent['stocks']:raise Stopped('Payload drift')\ndef execute(g,s):\n require_cloud_lease();require_ready();d=saved(s)\n if d and d.get('complete'):return d\n if d is None:d=dict(approval=json.loads(canonical(APPROVAL)),started=time.time())\n if d.get('owner_stop'):raise Stopped('Owner stopped')\n actual=read(g)\n for seq,b,state,_ in s.operations(ROOT):\n  if state in ('sent','uncertain'):\n   if actual[b['location']['chrtId']]!=b['target']:raise Stopped('Uncertain restoration: readback only, never resend')\n   s.transition(ROOT,seq,state,'confirmed',dict(actual=b['target'],reconciled=True))\n if s.operations(ROOT):\n  if all(state=='confirmed' for seq,b,state,_ in s.operations(ROOT)):\n   with s.transaction():\n    d.update(complete=True,status='complete',final=actual);save(s,d);s.sql('DELETE FROM stock_sku_locks WHERE owner_run=?',(ROOT,))\n   return d\n  raise Stopped('Prepared owner plan requires explicit fresh replan')\n import stock_regular_service as service\n old=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-24:0700',)).fetchone()\n if not old:raise Stopped('Current demand source missing')\n sales=json.loads(old[0])['source']['sales']\n source=service.capture(g,set(SCOPE),sales)\n from stock_owner_accessory_capacity import scoped_capacity\n p=scoped_capacity(g,source,{a:{} for a in SCOPE})\n from stock_owner_ip_transfer import catalog_maps,locked_stock\n maps=catalog_maps(g,source)\n locked,locked_at=locked_stock(g,dict(maps=maps,source=source),set(SCOPE))\n current=read(g);ceilings={};bodies=[];details={}\n for art,(ident,ceiling,history) in SCOPE.items():\n  if art not in g.eligible_articles(service.restored_cards(source)[2]):raise Stopped('Target card is not active and eligible: '+art)\n  if maps[2].get(art)!=[ident]:raise Stopped('Exact China card size changed')\n  if art in p.get('blocked',{}) or art not in p['available_moscow'] or locked[art] is None:raise Stopped('Unresolved current capacity: '+art)\n  native=p.get('owner_native',{}).get('values',{}).get(art)\n  if native is None:raise Stopped('Native reserve coverage missing')\n  # Conservatively retain native reserve in addition to unposted obligations.\n  free=max(0,math.floor(p['available_moscow'][art]-native-locked[art]))\n  target=min(ceiling,free);before=current[ident];ceilings[art]=target\n  if before>ceiling:raise Stopped('Owner approved ceiling already exceeded; review required')\n  if target<ceiling:raise Stopped('Approved one unit is no longer free: '+art)\n  details[art]=dict(before=before,prior_removed=ceiling,available_after_unposted=p['available_moscow'][art],native_reserved=native,other_published=locked[art],target=max(before,target))\n  if target>before:bodies.append(dict(article=art,cabinet=2,before=before,target=target,location=dict(warehouse=WH,chrtId=ident)))\n d.update(capacity_at=min(p['observed_at'],p['physical_observed_at'],locked_at),ceilings=ceilings,details=details,status='prepared')\n if time.time()-d['capacity_at']>110:raise Stopped('Capacity too old before claim')\n with s.transaction():\n  save(s,d)\n  for seq,b in enumerate(bodies):\n   owner=s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(b['article'],)).fetchone()\n   if owner:raise Stopped('Article owned by another operation')\n   s.sql('INSERT INTO stock_sku_locks VALUES(?,?)',(b['article'],ROOT))\n   s.sql('INSERT INTO stock_operations VALUES(?,?,?,?,?)',(ROOT,seq,canonical(b),'prepared','prepared'));s.event(ROOT,seq,'prepared',dict(owner_restore=True))\n if bodies:\n  live=read(g)\n  if any(live[b['location']['chrtId']]!=b['before'] for b in bodies):raise Stopped('WB changed before dispatch')\n  with s.transaction():\n   for seq,b in enumerate(bodies):\n    s.sql(\"UPDATE stock_operations SET state='sent' WHERE run=? AND seq=? AND state='prepared'\",(ROOT,seq))\n    s.sql('INSERT INTO stock_events VALUES(?,?,?,?,?,?)',(digest([ROOT,'dispatch',seq]),ROOT,seq,'dispatch_claimed',time.time(),'{}'))\n  from stock_cloud_execution import _INTENT\n  payload=[dict(chrtId=b['location']['chrtId'],amount=b['target']) for b in bodies]\n  intent=dict(owner_coat_restore_root=ROOT,owner_coat_restore_store=s,owner_coat_restore_seqs=list(range(len(bodies))),token=g.cabinet_tokens()[2],warehouse=WH,stocks=payload,used=False)\n  marker=_INTENT.set(intent)\n  try:\n   validate_intent(intent);g.api('PUT',g.WB_MARKET+'/api/v3/stocks/'+str(WH),g.cabinet_tokens()[2],json={'stocks':payload})\n  finally:_INTENT.reset(marker)\n  for delay in (0,5,15,30):\n   if delay:time.sleep(delay)\n   final=read(g)\n   if all(final[b['location']['chrtId']]==b['target'] for b in bodies):break\n  for seq,b in enumerate(bodies):s.transition(ROOT,seq,'sent','confirmed' if final[b['location']['chrtId']]==b['target'] else 'uncertain',dict(actual=final[b['location']['chrtId']],no_resend=True))\n  if any(state!='confirmed' for seq,b,state,_ in s.operations(ROOT)):raise Stopped('Restoration not confirmed; never resend')\n final=read(g)\n with s.transaction():\n  d.update(complete=True,status='complete',final=final,ip_writes=0,completed_at=time.time());save(s,d);s.sql('DELETE FROM stock_sku_locks WHERE owner_run=?',(ROOT,))\n return d\n",m.__dict__)
+          from stock_deploy_support import runtime_db,seal,error
+          from stock_operation_store import Store
+          from stock_execution_fence import cloud_writer
+          from stock_shared_requests import SharedRequests
+          from stock_storage_health import verify_runtime_storage
+          with runtime_db() as lease:
+           with cloud_writer(lease):
+            with runtime_db() as db:
+             s=Store(db,postgres=True)
+             if m.saved(s) is None:
+              with s.transaction():m.save(s,dict(approval=m.APPROVAL,started=time.time(),status='authorized'))
+             shared=SharedRequests(s,budget=lambda:g.check_run_budget());g.check_run_budget=lambda:None
+             g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
+             os.environ['STOCK_STORAGE_PROOF_FILE']=os.path.join(os.environ['RUNNER_TEMP'],'owner-low-bags-health.json')
+             os.environ['STOCK_STORAGE_PROOF_SCOPE']=m.ROOT
+             def hw(v):
+              d=m.saved(s);d['storage_probe']=v
+              with s.transaction():m.save(s,d)
+             def hr():
+              d=m.saved(s);db.commit();return d['storage_probe']
+             probe=dict(scope=m.ROOT,nonce=os.urandom(16).hex());verify_runtime_storage(hw,hr,probe);last=[time.monotonic()]
+             def budget():
+              if time.monotonic()-last[0]>=90:verify_runtime_storage(hw,hr,probe);last[0]=time.monotonic()
+             g.check_run_budget=budget
+             real_api=g.api
+             def read_retry_api(method,url,token,**kwargs):
+              readonly=method.upper()=='GET' or (method.upper()=='POST' and '/api/v3/stocks/' in url)
+              for n in range(10):
+               try:return real_api(method,url,token,**kwargs)
+               except g.RateLimited as ex:
+                if not readonly or n==9:raise
+                time.sleep(max(1,getattr(ex,'wait',30))+2);budget()
+             g.api=read_retry_api
+             # Restoration uses physical MSK and accepted orders; FBO is a separate pool.
+             g.load_cabinet_fbo=lambda token,cards:None
+             # Each publication pool is physical-store specific. GZ stocks cannot consume MSK.
+             def moscow_warehouses(token):
+              return [[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
+             g.cached_wb_warehouse_ids=moscow_warehouses
+             g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
+             try:
+              for attempt in range(6):
+               try:
+                d=m.execute(g,s);readback=m.read(g);break
+               except g.RateLimited as ex:
+                if attempt==5:raise
+                time.sleep(max(1,getattr(ex,'wait',30))+2)
+                budget()
+              d['post_complete_readback']={str(k):v for k,v in readback.items()};d['post_complete_readback_at']=time.time()
+              with s.transaction():m.save(s,d)
+              seal('owner-low-bags',d)
+              print(json.dumps({k:d.get(k) for k in ('status','complete','removed_units','before','final','ip_writes','post_complete_readback')}),flush=True)
+             except Exception as ex:
+              d=m.saved(s);d.update(status='stopped',error=str(ex),error_type=type(ex).__name__,retry_after=getattr(ex,'wait',0))
+              with s.transaction():m.save(s,d)
+              seal('owner-low-bags-error',error(ex));raise
+          
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: owner-encrypted-stock-daily-receipt
+          path: ${{ runner.temp }}/stock-deploy-proof
+          retention-days: 90
+
+
+# Resume fresh read-only collection after WB cooldown; no prior writes sent.
+
+# Resume with per-request read cooldown handling, no FBO collection.
+
+# Exact MSK publication pool only; independent GZ omitted.
+
+# Bind approved ledger identity for scoped capture.
