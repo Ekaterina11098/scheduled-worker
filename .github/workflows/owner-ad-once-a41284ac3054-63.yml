@@ -1,0 +1,142 @@
+name: Scoped owner-approved China placement changes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-a41284ac3054-63.yml']
+permissions: {contents: read}
+concurrency: {group: owner-ad-a41284ac3054-63, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Create only approved 63 belt CPC search a41284ac3054-63'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_ad_once:a41284ac3054-63'
+          msg='Sentinel_a41284ac30548191ad357ca312788b20'
+          auth={'owner':msg,'additional_owner_message':'Sentinel_dc92abbfd36481918baff950137a7701','at':'2026-12-24T15:55:00+00:00','expiry':'2026-12-24T16:30:00+00:00','only_nm':1560230897,'subject':51,'name':'Китай · Ремни · Поиск','rate':13,'budget':100,'old_rec':41187173,'old_rec_rate':21,'hold_hours':48,'no_auto_fund':True}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired or existing scope')
+          if not c.create(root,auth):raise SystemExit('Existing scope')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('No authorization readback')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']};nm=auth['only_nm'];name=auth['name']
+          out={'approval':msg,'opened':stamp(),'wb_writes':0,'status':'checking','writes':[]}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def fail(reason):
+           out.update(status='stopped; reconcile if any write',reason=reason,checked_at=stamp());save();raise SystemExit
+          def req(method,path,q=None,doc=None,ru=False):
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.'+('ru' if ru else 'cn')+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def write(label,method,path,q=None,doc=None,ru=False):
+           if not allowed() or c.get(root)!=auth:fail('Authorization expired')
+           it={'step':label,'at':stamp(),'status':'sending'};out['writes'].append(it);save()
+           h,j=req(method,path,q,doc,ru)
+           it.update(http=h,receipt=j,receipt_at=stamp(),status='returned');out['wb_writes']+=1;save()
+           if h!=200:fail(label+' HTTP '+str(h)+'; do not retry')
+           return j
+          def pair(ids):
+           s=','.join(map(str,ids));h,j=req('GET','/api/advert/v2/adverts',{'ids':s})
+           time.sleep(1.2);h2,k=req('GET','/api/advert/v3/adverts',{'advertIds':s})
+           if h!=200 or h2!=200 or not isinstance(j,dict) or not isinstance(k,dict):return None
+           return ({a['id']:a for a in j.get('adverts',[])},{a['advertId']:a for a in k.get('adverts',[])})
+          def m2(x):return {y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']}
+          def m3(x):return {y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']}
+          def rec_ok(p):
+           if not p or not all(41187173 in x for x in p):return False
+           a,b=p[0][41187173],p[1][41187173]
+           return a.get('status')==b.get('status')==9 and a.get('currency')==b.get('currency')=='CNY' and a['settings'].get('payment_type')=='cpc' and a['settings'].get('placements')=={'search':False,'recommendations':True} and m2(a).get(nm,{}).get('recommendations')==21 and m3(b).get(nm,{}).get('recommendations')==21
+          def ready(p,aid,status,bid=None):
+           if not rec_ok(p) or not all(aid in x for x in p):return False
+           a,b=p[0][aid],p[1][aid]
+           return a.get('status')==b.get('status')==status and a.get('currency')==b.get('currency')=='CNY' and a['settings'].get('payment_type')=='cpc' and a['settings'].get('placements')=={'search':True,'recommendations':False} and set(m2(a))==set(m3(b))=={nm} and (bid is None or m2(a)[nm].get('search')==m3(b)[nm].get('search')==bid)
+          def budget(aid):
+           h,j=req('POST','/api/advert/v2/budget',doc={'advertIds':[aid]},ru=True)
+           rows=(j or {}).get('adverts',[])
+           return h,next((x for x in rows if x.get('advertId')==aid),{})
+          stock=c.get('china_agent:owner_readonly:v1:24-63-belt-stock:result')
+          if not isinstance(stock,dict):fail('Recent stock unavailable')
+          out['stock_preflight']=stock;save()
+          h,j=req('GET','/adv/v1/promotion/count')
+          if h!=200 or not isinstance(j,dict):fail('Campaign registry unavailable')
+          ids={x['advertId'] for g in j['adverts'] for x in g['advert_list']}
+          if len(ids)!=j.get('all') or len(ids)>50:fail('Campaign registry incomplete')
+          h,j=req('GET','/api/advert/v2/adverts',{'ids':','.join(map(str,sorted(ids)))})
+          rows=(j or {}).get('adverts',[])
+          if h!=200 or {x.get('id') for x in rows}!=ids:fail('Campaign details incomplete')
+          if any((x.get('settings',{}).get('name')==name or x.get('name')==name or (x.get('settings',{}).get('placements',{}).get('search') is True and any(y.get('nm_id')==nm or y.get('subject',{}).get('id')==51 for y in x.get('nm_settings',[])))) for x in rows):fail('Possible existing belt search, no duplicate')
+          prior=pair([41187173])
+          if not rec_ok(prior):fail('Existing REC not verified')
+          cfg_h,cfg=req('GET','/api/advert/v1/config',ru=True)
+          hw,w=req('GET','/adv/v1/balance',ru=True)
+          hh,hist=req('GET','/adv/v1/payments',{'from':'2026-12-24','to':'2026-12-24'},ru=True)
+          if cfg_h!=200 or cfg.get('currency')!='CNY' or cfg.get('minTopUp')!=10000 or hw!=200 or w.get('currency')!='CNY' or not isinstance(w.get('net'),(int,float)) or w['net']<100 or hh not in (200,204):fail('Currency/minimum/wallet/history guard')
+          out.update(registry_count=len(ids),wallet_before={k:w.get(k) for k in ('net','balance','currency')},min_topup=cfg['minTopUp'],history_http=hh);save()
+          if not allowed() or not c.create(root+':started',{'at':stamp(),'approval':msg}):fail('Scope not claimed')
+          aid=write('create','POST','/adv/v2/seacat/save-ad',doc={'name':name,'nms':[nm],'bid_type':'manual','payment_type':'cpc','placement_types':['search']})
+          if type(aid) is not int or aid in ids:fail('New ID not uniquely confirmed')
+          out['campaign']=aid;save()
+          p=None
+          for _ in range(9):
+           time.sleep(5);p=pair([aid,41187173])
+           if ready(p,aid,4):break
+          else:fail('New campaign readiness not verified; no funds or activation')
+          h,j=req('POST','/api/advert/v1/bids/min',doc={'advert_id':aid,'nm_ids':[nm],'payment_type':'cpc','placement_types':['search']})
+          quote=[y for x in (j or {}).get('bids',[]) if x.get('nm_id')==nm for y in x.get('bids',[]) if y.get('type')=='search']
+          out['new_quote']=quote;save()
+          if h!=200 or len(quote)!=1 or quote[0].get('currency')!='CNY' or quote[0].get('value')!=13:fail('Exact new minimum not 0.13')
+          if not ready(p,aid,4,13):
+           write('set bid','PATCH','/api/advert/v1/bids',doc={'bids':[{'advert_id':aid,'nm_bids':[{'nm_id':nm,'bid_kopecks':13,'placement':'search'}]}]})
+           for _ in range(8):
+            time.sleep(5);p=pair([aid,41187173])
+            if ready(p,aid,4,13):break
+           else:fail('New rate not verified; no funding')
+          out['rate_verified_at']=stamp();save()
+          hb,b=budget(aid);hw,w=req('GET','/adv/v1/balance',ru=True)
+          if hb!=200 or b.get('currency')!='CNY' or b.get('total')!=0 or hw!=200 or w.get('currency')!='CNY' or not isinstance(w.get('net'),(int,float)) or w['net']<100:fail('Initial zero budget or current wallet unavailable')
+          out['wallet_before_funding']={k:w.get(k) for k in ('net','balance','currency')};out['budget_before']=b;save()
+          rec=write('deposit','POST','/adv/v1/budget/deposit',q={'id':aid},doc={'sum':100,'type':1,'return':True},ru=True)
+          if not isinstance(rec,dict) or rec.get('total')!=100:fail('Funding receipt not exactly 100; no launch')
+          for _ in range(8):
+           time.sleep(5);hb,b=budget(aid);hw,v=req('GET','/adv/v1/balance',ru=True)
+           if hb==200 and b.get('currency')=='CNY' and b.get('total')==100 and hw==200 and v.get('currency')=='CNY' and w['net']-v.get('net',-1000)==100:break
+          else:fail('Independent 100 credit/account debit not verified; no launch')
+          out.update(budget_after_funding=b,wallet_after={k:v.get(k) for k in ('net','balance','currency')},funding_verified_at=stamp());save()
+          p=pair([aid,41187173])
+          if not ready(p,aid,4,13):fail('Final ready rate/roster guard')
+          write('start','GET','/adv/v0/start',q={'id':aid})
+          for _ in range(12):
+           time.sleep(5);p=pair([aid,41187173])
+           if ready(p,aid,9,13):break
+          else:fail('Activation not verified; do not repeat')
+          hb,b=budget(aid);hh,hist=req('GET','/adv/v1/payments',{'from':'2026-12-24','to':'2026-12-24'},ru=True)
+          a,k=p[0][aid],p[1][aid]
+          oldsame=m2(prior[0][41187173])==m2(p[0][41187173]) and m3(prior[1][41187173])==m3(p[1][41187173])
+          out.update(status='verified' if hb==200 and b.get('currency')=='CNY' and 0<=b.get('total',-1)<=100 and oldsame else 'activation confirmed; financial or peers reconciliation',final_budget=b,history_after_http=hh,final_v2={'status':a['status'],'settings':a['settings'],'members':m2(a)},final_v3={'status':k['status'],'settings':k['settings'],'members':m3(k)},old_rec_same=oldsame,verified_at=stamp());save()
+          PY
