@@ -1,0 +1,56 @@
+name: Read Guangzhou free inventory
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-stock-20261224-0915.yml']
+permissions: {contents: read}
+concurrency: {group: owner-read-gua-stock-20261224-0915, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Guangzhou inventory for December 24 sales report'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read exact Guangzhou warehouse and verify coverage
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          from datetime import datetime,timezone
+          from urllib.parse import urlparse
+          import os
+          from china_cloud_cost_control import Cache,stamp
+          from china_moysklad_read import Reader
+          from moysklad_warehouses import select_store
+          root='china_agent:owner_gua_stock_read:2026-12-24:0915:v1'
+          expiry=datetime.fromisoformat('2026-12-24T06:35:00+00:00')
+          if datetime.now(timezone.utc)>=expiry: raise SystemExit('Expired read')
+          if urlparse(os.environ['SUPABASE_URL']).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co': raise SystemExit('DB mismatch')
+          c=Cache()
+          if not c.create(root+':started',{'at':stamp(),'read_only':True}): raise SystemExit('Already ran')
+          wanted='026-MadisonBag-zcoffee|143-ReginaBag-black|164-SamantaBag-darkred|30-CristineBag-zblack|31-CristineBag-zcoffee|338-CristineBag-ebony|343-ColetteBag-black|354-OdetteBag-black|355-OdetteBag-coffee|356-NoemiBag-black|357-NoemiBag-coffee|366-SamantaBag-black|367-SamantaBag-coffee|368-SamantaBag-darkred|369-PamelaBag-black|370-PamelaBag-coffee|371-PamelaBag-darkred|372-LeonieBag-black|69-JackieBag-coffee'.split('|')
+          assert len(wanted)==19 and len(set(wanted))==19
+          expected={a.casefold():a for a in wanted}; rd=Reader()
+          start=stamp()
+          st=select_store(rd.pages('/entity/store',{}),'guangzhou')
+          assert st['id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+          rows=rd.pages('/report/stock/all',{'filter':'store='+st['meta']['href']+';stockMode=all;quantityMode=all'})
+          out=[];missing=[]
+          for lower,article in expected.items():
+              hits=[r for r in rows if str(r.get('article','')).casefold()==lower]
+              if len(hits)!=1:
+                  missing.append({'article':article,'matches':len(hits)}); continue
+              x=hits[0];stock=x.get('stock');reserve=x.get('reserve');free=x.get('quantity')
+              if not isinstance(stock,(int,float)) or not isinstance(reserve,(int,float)):
+                  missing.append({'article':article,'reason':'stock/reserve unavailable'});continue
+              out.append({'article':article,'stock':stock,'reserve':reserve,'available':stock-reserve,'wb_free_not_used':True,'report_quantity':free,'inTransit':x.get('inTransit')})
+          c.put(root+':result',{'start':start,'end':stamp(),'warehouse':st['name'],'warehouse_id':st['id'],'n_read':len(rows),'expected':19,'rows':out,'missing':missing,'read_attempts':rd.read_attempts,'ms_writes':0,'wb_calls':0,'telegram_calls':0})
+          PY
