@@ -1,0 +1,61 @@
+name: Three exact Moscow stock rows read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-msk-stock-check-20261224-1255.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 38 024 523 Moscow free stock only 2026-12-24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read exact products and bound MSK stock
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import os, requests, datetime as dt
+          from china_moysklad_read import Reader
+          from moysklad_warehouses import select_store
+          from china_cloud_cost_control import Cache
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,10,20,tzinfo=dt.timezone.utc): raise SystemExit('Expired')
+          k='china_agent:owner_msk_stock_read:2026-12-24:1255:v1'
+          c=Cache()
+          if c.get(k+':result') is not None: raise SystemExit('Already read')
+          wanted={'38-GretaBag-green':'2042442624749','024-SilviaBag-gray':'2042442537377','523-AngelaBag-black':'2045246263114'}
+          out={'started_at':now.isoformat(),'ms_writes':0,'wb_calls':0,'telegram_calls':0,'rows':[],'missing':[]}
+          try:
+            r=Reader()
+            store=select_store(r.pages('/entity/store',{}),'msk')
+            out['warehouse']=store['name'];out['warehouse_id']=store['id']
+            for article,barcode in wanted.items():
+              products=[p for p in r.pages('/entity/product',{'filter':'article='+article}) if str(p.get('article','')).casefold()==article.casefold()]
+              if len(products)!=1:
+                out['missing'].append({'article':article,'reason':'exact_product_missing_or_ambiguous'});continue
+              p=products[0];href=p['meta']['href']
+              assert href.startswith('https://api.moysklad.ru/api/remap/1.2/entity/product/')
+              barcodes=[str(v) for b in p.get('barcodes',[]) if isinstance(b,dict) for v in b.values()]
+              rows=r.pages('/report/stock/all',{'filter':'store='+store['meta']['href']+';stockMode=all;quantityMode=all;product='+href})
+              matches=[x for x in rows if x.get('meta',{}).get('href','').split('?')[0]==href and str(x.get('article','')).casefold()==article.casefold()]
+              if len(matches)!=1:
+                out['missing'].append({'article':article,'reason':'exact_report_missing_or_ambiguous','barcode_verified':barcode in barcodes});continue
+              x=matches[0];stock=float(x['stock']);reserve=float(x['reserve'])
+              out['rows'].append({'article':article,'barcode_expected':barcode,'barcode_verified':barcode in barcodes,'barcode_count':len(barcodes),'stock':stock,'reserve':reserve,'free_stock_minus_reserve':stock-reserve,'quantity':x.get('quantity'),'inTransit':x.get('inTransit'),'product_archived':p.get('archived'),'observed_at':dt.datetime.now(dt.timezone.utc).isoformat()})
+            out['read_attempts']=r.read_attempts
+            out['complete']=len(out['rows'])==len(wanted) and not out['missing']
+          except Exception as e:
+            out['error']=type(e).__name__
+          out['completed_at']=dt.datetime.now(dt.timezone.utc).isoformat()
+          c.put(k+':result',out)
+          PY
