@@ -1,0 +1,63 @@
+name: Two exact picking list debit links read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-stock-pool-ms-debits-20261224-1313.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact two picking-list debit links for stock proposal 2026-12-24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: pip install requests==2.32.5 --quiet
+      - name: Read exact supply customer order and matching posted demand
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        working-directory: scripts
+        run: |
+          python - <<'PY'
+          import requests,os,time,datetime as dt
+          from china_cloud_cost_control import Cache
+          def ts(): return dt.datetime.now(dt.timezone.utc).isoformat()
+          now=dt.datetime.now(dt.timezone.utc)
+          if now>dt.datetime(2026,12,24,10,35,tzinfo=dt.timezone.utc): raise SystemExit('Expired')
+          k='china_agent:owner_stock_pool_read:2026-12-24:1301:v1';c=Cache()
+          if c.get(k+':debit_links') is not None: raise SystemExit('Already read')
+          store='https://api.moysklad.ru/api/remap/1.2/entity/store/3c67619d-f25d-11ee-0a80-0c6f000a027a'
+          base='https://api.moysklad.ru/api/remap/1.2'
+          out={'started_at':ts(),'ms_writes':0,'wb_writes':0,'telegram_calls':0,'supplies':{}}
+          def ms(path,q):
+            time.sleep(.5)
+            if path not in ('/entity/customerorder','/entity/demand'):raise RuntimeError('path forbidden')
+            r=requests.get(base+path,params=q,headers={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'},timeout=(8,30),allow_redirects=False)
+            if not r.ok:raise RuntimeError('MS HTTP '+str(r.status_code))
+            j=r.json()
+            if not isinstance(j.get('rows'),list) or j['meta']['size']!=len(j['rows']):raise RuntimeError('incomplete exact report')
+            return j['rows']
+          for supply in ['WB-GI-338514665','WB-GI-339025415']:
+            a={'orders':[],'posted_demands':[]}
+            try:
+              rows=ms('/entity/customerorder',{'filter':'name='+supply+';isDeleted=false;isDeleted=true','limit':100})
+              rows=[x for x in rows if x.get('name')==supply]
+              for x in rows:
+                a['orders'].append({k:x.get(k) for k in ('id','name','applicable','deleted','moment','updated')})
+                href=x['meta']['href']
+                assert href==base+'/entity/customerorder/'+x['id']
+                ds=ms('/entity/demand',{'filter':'customerOrder='+href+';applicable=true;store='+store,'limit':100})
+                for d in ds:
+                  assert d.get('applicable') and d.get('store',{}).get('meta',{}).get('href')==store
+                  a['posted_demands'].append({k:d.get(k) for k in ('id','name','applicable','moment','updated')})
+              a['complete_exact_link_search']=True
+            except Exception as e:a['error']=str(e)
+            out['supplies'][supply]=a
+          out['finished_at']=ts()
+          c.put(k+':debit_links',out)
+          PY
