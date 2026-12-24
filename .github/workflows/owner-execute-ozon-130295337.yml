@@ -1,0 +1,86 @@
+name: Owner-approved single Ozon act 130295337
+on:
+  push:
+    branches: [owner/execute-ozon-130295337-20261224]
+    paths: [.github/workflows/owner-execute-ozon-130295337.yml]
+permissions:
+  contents: read
+jobs:
+  execute-one:
+    concurrency:
+      group: fbs-document-chain-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate stock and process only approved Ozon act with post-readback
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          FBS_EXECUTION_KIND: manual
+          FBS_OWNER_APPROVAL_ID: owner-approved-ozon-130295337-20261224-01
+          PYTHONPATH: scripts
+        run: |
+          python - <<'PY'
+          import json,os,copy
+          import fbs_document_chain as m
+          from fbs_ozon_chain import acts,snapshot,OzonWorker,virtual_supply
+          act_id=130295337
+          sid="OZON-ACT-"+str(act_id)
+          t=m.Transport();db=m.Cache(t);cfg=db.get("fbs_document_chain:ozon:config:v1")
+          if not cfg or cfg.get("cabinet")!="ozon" or cfg.get("status")!="active" or cfg.get("writes_enabled") is not True:raise m.Stop("Ozon is not active")
+          key="fbs_document_chain:ozon:supply:v1:"+sid
+          old=db.get(key)
+          if not old or old.get("status")=="complete" or old.get("inflight") or old.get("documents"):raise m.Stop("Existing/uncertain Ozon documents require reconciliation")
+          current=next((x for x in acts() if int(x.get("id",0))==act_id),None)
+          if not current:raise m.Stop("Act absent from current Ozon act list")
+          scope=snapshot(current)
+          if not scope["ready"] or scope["counts"]!={"122-emrabag-red":2} or set(scope["included"])!={"41470673-1182-1","51377292-0192-1"} or scope["excluded"]:
+           raise m.Stop("Ozon act composition or shipping statuses changed; no writes")
+          if current.get("departure_date")!="2026-12-22":raise m.Stop("Act date changed")
+          cfg=copy.deepcopy(cfg)
+          cfg["execution_policy"]={"forbid_negative_stock":True,"manual_requires_owner_confirmation":True}
+          w=OzonWorker(t,db,cfg,current,scope)
+          for typ in m.TYPES:
+           ext=cfg.get("document_prefix","fbs-ozon")+":"+sid+":"+typ
+           existing=w.ms_rows("entity/"+typ,{"filter":"externalCode="+ext})
+           if existing:raise m.Stop("Existing document by externalCode; stop to prevent duplicate")
+          for name in (w.order_name,w.order_name+" "+str(act_id)):
+           candidates=w.ms_rows("entity/customerorder",{"filter":"name="+name})
+           if any(x.get("description")==w.comment for x in candidates):raise m.Stop("Existing matching manual order; no writes")
+          supply=virtual_supply(current,scope)
+          items,ids=w.positions(supply)
+          if sum(p["quantity"] for p in items)!=2 or len(items)!=1 or sorted(ids)!=sorted(scope["all_numbers"]):raise m.Stop("Unexpected Ozon SKU scope")
+          stock_payload=copy.deepcopy(cfg["templates"]["demand"])
+          stock_payload["positions"]=items
+          w.require_available_stock(stock_payload,{"supply":supply})
+          # Single-use owner approval and exact supply identity are validated by the existing production worker.
+          os.environ["FBS_EXECUTION_KIND"]="manual"
+          state=copy.deepcopy(old)
+          if db.get(key)!=old:raise m.Stop("Concurrent update; no writes")
+          state["act"]=current
+          state["supply"]=supply
+          state["picking_scope"]=scope
+          db.put(key,state)
+          w.process(state)
+          verified=db.get(key)
+          if not verified or verified.get("status")!="complete" or set(verified.get("documents",{}))!=set(m.TYPES):
+           raise m.Stop("Ozon completion not confirmed")
+          report={}
+          for typ in m.TYPES:
+           d=t.request(m.MS,"entity/"+typ+"/"+verified["documents"][typ]["id"])
+           w.verify(typ,d,dict(copy.deepcopy(cfg["templates"][typ]),positions=items,
+              description=w.comment,applicable=True,
+              **({"customerOrder":m.meta(t.request(m.MS,"entity/customerorder/"+verified["documents"]["customerorder"]["id"]))} if typ=="demand" else {}),
+              **({"demand":m.meta(t.request(m.MS,"entity/demand/"+verified["documents"]["demand"]["id"]))} if typ=="salesreturn" else {})))
+           report[typ]={"name":d.get("name"),"id":d["id"],"posted":d.get("applicable")}
+          print(json.dumps({"result":"complete","act_id":act_id,"items":2,"articles":scope["counts"],"documents":report,"ledger_status":verified["status"]},ensure_ascii=False))
+          PY
