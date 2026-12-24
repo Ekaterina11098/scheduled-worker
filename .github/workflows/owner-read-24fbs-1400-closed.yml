@@ -1,0 +1,87 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-24fbs-1400-closed.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read China FBS 1400 and closed dates December 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:24fbs-1400-closed'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          assert s.get('scope')=='WB-CN-CABINET-FBS-20261224-1400-CLOSED'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          try:
+              by={};complete=True;pages=0
+              for d in range(10,25):
+                  b=dt.datetime(2026,12,d,0,0,tzinfo=tz);end=dt.datetime(2026,12,d,14,0,tzinfo=tz) if d==24 else b+dt.timedelta(days=1)
+                  cursor=0;seen=set()
+                  while True:
+                      p=req(endpoint,hdr,{'dateFrom':int(b.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':cursor})
+                      pages+=1
+                      by.update({o['id']:o for o in p['orders'] if not o.get('isZeroOrder',False)})
+                      if len(p['orders'])<1000:break
+                      nxt=p.get('next')
+                      if nxt is None or nxt in seen:complete=False;break
+                      seen.add(nxt);cursor=nxt
+                      time.sleep(.65)
+                  time.sleep(.65)
+              sts={}
+              for j in range(0,len(by),500):
+                  for o in req(endpoint+'/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+                  time.sleep(.65)
+              bins={}
+              for k,o in by.items():
+                  try: stamp=dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00')).astimezone(tz);day=stamp.date().isoformat()
+                  except Exception:continue
+                  accepted=bool(sts.get(k)) and not any(w in sts[k].lower() for w in ('cancel','declin'))
+                  v=o.get('convertedPrice',0)/100 if o.get('convertedCurrencyCode')==156 else None
+                  nm=str(o.get('nmId'));art=o.get('article','')
+                  for label in ['14:00','closed']:
+                      if label=='closed' and stamp.day==24:continue
+                      if label=='14:00' and stamp>=stamp.replace(hour=14,minute=0,second=0,microsecond=0):continue
+                      x=bins.setdefault(day,{}).setdefault(label,{}).setdefault(nm,[art,0,0,0,0,0,0])
+                      x[1]+=1;x[3]+=v or 0
+                      if accepted:x[2]+=1;x[4]+=v or 0
+                      if v is None:x[5]+=1
+                      if not sts.get(k):x[6]+=1
+              put('result',{'rows':bins,'cutoff_msk':'14:00','complete':complete and len(sts)==len(by),'pages':pages,'status_covered':len(sts),'total':len(by),'wb_writes':0})
+          except ue.HTTPError as ex:put('result',{'http':ex.code,'wb_writes':0})
+          PY
