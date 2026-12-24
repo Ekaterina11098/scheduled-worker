@@ -1,0 +1,108 @@
+name: Private one-time search evidence read
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-50c84101.yml']
+permissions:
+  contents: read
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read China FBS daily status audit December 10 to 24'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Read closed China native V4 analytics
+        env:
+          WB: ${{ secrets.WB_TOKEN_3 }}
+          DB_URL: ${{ secrets.SUPABASE_URL }}
+          DB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          python - <<'PY'
+          import datetime as dt, json, os, time, urllib.error as ue, urllib.parse as up, urllib.request as ur
+          cfg='china_agent:owner_readonly:v1:50c84101'
+          base=os.environ.get('DB_URL','').rstrip('/')
+          sk=os.environ.get('DB_KEY'); tk=os.environ.get('WB')
+          if up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or not tk: raise SystemExit('Missing access')
+          root=base+'/rest/v1/telegram_api_cache'
+          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          class NoRedirect(ur.HTTPRedirectHandler):
+              def redirect_request(self,*_,**__): return None
+          op=ur.build_opener(NoRedirect)
+          def req(url,h,q=None,doc=None):
+              if q: url+='?'+up.urlencode(q)
+              with op.open(ur.Request(url,method='POST' if doc else 'GET',headers=h,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                  raw=rr.read(); return json.loads(raw) if raw else None
+          now=dt.datetime.now(dt.timezone.utc)
+          rows=req(root,dbh,{'cache_key':'eq.'+cfg,'select':'payload,expires_at'})
+          if len(rows)!=1 or dt.datetime.fromisoformat(rows[0]['expires_at'])<=now: raise SystemExit('Scope unavailable')
+          s=rows[0]['payload']
+          out={'wb_writes':0}
+          hdr={'Authorization':tk,'Content-Type':'application/json'}
+          url='https://advert-api.wildberries.cn'
+          h={}
+          tz=dt.timezone(dt.timedelta(hours=3))
+          endpoint='https://marketplace-api.wildberries.cn/api/v3/orders'
+          import traceback
+          def ts():return dt.datetime.now(dt.timezone.utc).isoformat()
+          def call(path,q=None,doc=None,method=None):
+              try:
+                  u=url+path+('?' + up.urlencode(q) if q else '')
+                  with op.open(ur.Request(u,method=method or ('POST' if doc else 'GET'),headers=hdr,data=json.dumps(doc).encode() if doc else None),timeout=75) as rr:
+                      raw=rr.read();return {'status':rr.status,'body':json.loads(raw) if raw else None}
+              except ue.HTTPError as ex:return {'status':ex.code,'detail':ex.read().decode()[:250],'retry_after':ex.headers.get('Retry-After')}
+              except Exception as ex:return {'transport':type(ex).__name__}
+          def pair(ids):
+              ids=','.join(map(str,ids)); c={}
+              for v,k in [('v2','ids'),('v3','advertIds')]:
+                  f=call('/api/advert/'+v+'/adverts',q={k:ids})
+                  if f.get('status')!=200:return {v:f}
+                  if v=='v2':
+                      c[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+                  else:
+                      c[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in f['body']['adverts']}
+              return c
+          assert s.get('scope')=='WB-CN-FBS-20261224-14day-daily'
+          def put(label,x):
+              t=dt.datetime.now(dt.timezone.utc)
+              req(root,{**dbh,'Prefer':'resolution=merge-duplicates,return=minimal'},{'on_conflict':'cache_key'},{'cache_key':cfg+':'+label,'payload':{**x,'observed_at':t.isoformat()},'updated_at':t.isoformat(),'expires_at':(t+dt.timedelta(days=7)).isoformat()})
+          totals={}
+          t=dt.datetime.now(dt.timezone.utc)
+          for day in [dt.date(2026,12,23),dt.date(2026,12,24)]+[dt.date(2026,12,d) for d in range(10,23)]:
+              begin=dt.datetime.combine(day,dt.time.min,tzinfo=tz)
+              end=min(t,begin+dt.timedelta(days=1)-dt.timedelta(seconds=1))
+              try:
+                  nxt=0; by={}; pages=0
+                  while True:
+                      p=req(endpoint,hdr,{'dateFrom':int(begin.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':nxt})
+                      rows=p.get('orders',[]);pages+=1
+                      for o in rows:
+                          if not o.get('isZeroOrder',False):by[o['id']]=o
+                      nn=p.get('next')
+                      if len(rows)<1000:break
+                      if not nn or nn==nxt or pages>=20: raise RuntimeError('pagination incomplete')
+                      nxt=nn
+                      time.sleep(.25)
+                  sts={}
+                  for j in range(0,len(by),500):
+                      for o in req(endpoint+'/status',hdr,doc={'orders':list(by)[j:j+500]})['orders']:sts[o['id']]=o.get('wbStatus')
+                      time.sleep(.25)
+                  per={};tot=[0,0,0,0]
+                  for k,o in by.items():
+                      a=per.setdefault(str(o.get('nmId')),[0,0,0,0])
+                      v=o.get('convertedPrice',0)/100 if o.get('convertedCurrencyCode')==156 else 0
+                      a[0]+=1;a[2]+=v
+                      if sts.get(k) and not any(w in sts[k].lower() for w in ('cancel','declin')):
+                          a[1]+=1;a[3]+=v
+                  for a in per.values():
+                      for i in range(4):tot[i]+=a[i]
+                  val={'rows':per,'totals':tot,'status_covered':len(sts),'pages':pages,'complete':len(sts)==len(by),'cutoff':end.isoformat(),'wb_writes':0}
+                  put(day.isoformat(),val);totals[day.isoformat()]={k:v for k,v in val.items() if k!='rows'}
+              except ue.HTTPError as ex:
+                  totals[day.isoformat()]={'http':ex.code,'retry_after':ex.headers.get('Retry-After'),'complete':False}
+                  put(day.isoformat(),totals[day.isoformat()])
+                  if ex.code in (401,403,429):break
+              except Exception as ex:
+                  totals[day.isoformat()]={'error':type(ex).__name__,'complete':False};put(day.isoformat(),totals[day.isoformat()]);break
+              time.sleep(.4)
+          put('result',{'days':totals,'wb_writes':0})
+          PY
