@@ -103,7 +103,7 @@ def execute(g,s):
    s.sql('INSERT INTO stock_sku_locks VALUES(?,?)',(a,ROOT))
    seq=len(s.operations(ROOT));b=dict(article=a,cabinet=2,before=current[binding['chrtId']],target=5,location=dict(warehouse=WH,chrtId=binding['chrtId']))
    state='confirmed' if b['before']==5 else 'prepared'
-   s.sql('INSERT INTO stock_operations VALUES(?,?,?,?,?)',(ROOT,seq,canonical(b),state,'owner-initialize-five'))
+   s.sql('INSERT INTO stock_operations(run,seq,body,source_state,state) VALUES(?,?,?,?,?)',(ROOT,seq,canonical(b),'prepared',state))
    s.event(ROOT,seq,state,dict(owner_once=True,already_at_target=state=='confirmed'))
  from stock_cloud_execution import _INTENT
  for start in range(0,40,10):
@@ -150,6 +150,7 @@ def main():
     g.STOCK_REQUEST_GATE=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put;g.STOCK_SHARED_ORDERS=shared
     # Retain full fresh source and physical/reserve validation; only MSK target is writable.
     g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
+    g.load_cabinet_fbo=lambda token,cards:None  # FBO is not part of this FBS-only owner action.
     import stock_cloud_execution as transport
     original=transport.validate_transport
     def guarded(method,url,token,payload=None):
