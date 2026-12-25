@@ -1,0 +1,80 @@
+name: Read only numbered Noel China inspection
+on:
+  push:
+    paths: ['.github/workflows/owner-noel-five-inspect-20261225.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: owner-noel-five-inspect-20261225
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        shell: python
+        run: |
+          import os,json,urllib.request,datetime,re,time
+          import tg_agent_new as g
+          full=g.get_real_wb_cards_and_scores(g.cabinet_tokens()[2])
+          pattern=re.compile(r'^0-noelbag-green([1-9]|[12][0-9]|3[0-9]|40)$',re.I)
+          rows=[dict(article=c.get('vendorCode'),nmID=c.get('nmID'),sizes=c.get('sizes'),has_photo=bool(c.get('photos'))) for c in full if pattern.fullmatch(str(c.get('vendorCode') or '').strip())]
+          ids=sorted({s['chrtID'] for c in rows for s in c['sizes']})
+          stock=g.api('POST',g.WB_MARKET+'/api/v3/stocks/2126188',g.cabinet_tokens()[2],json={'chrtIds':ids},retry_read_network=True) if ids else None
+          out=dict(cabinet='China',warehouse=2126188,observed_at=time.time(),cards=rows,stocks=stock,total_catalog=len(full),base=[dict(article=c.get('vendorCode'),nmID=c.get('nmID'),sizes=c.get('sizes')) for c in full if str(c.get('vendorCode') or '').strip().casefold()=='0-noelbag-green'])
+          now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+          key=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          body={'cache_key':'owner_noel_five:20261225:preview','payload':out,'updated_at':now,'expires_at':'2027-01-24T00:00:00Z'}
+          with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
+          print('Exact numbered card count:',len(rows),'; stock writes: 0')
+          
