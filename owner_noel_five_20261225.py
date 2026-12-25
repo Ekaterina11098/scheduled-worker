@@ -60,7 +60,7 @@ def validate(intent):
   if s.sql('SELECT owner_run FROM stock_sku_locks WHERE article=?',(a,)).fetchone()!=(ROOT,):raise Stopped('Missing owner SKU lock')
   if not s.sql('SELECT 1 FROM stock_events WHERE id=?',(digest([ROOT,'dispatch',seq]),)).fetchone():raise Stopped('Committed dispatch required')
   expected.append(dict(chrtId=SCOPE[a]['chrtId'],amount=5))
- if not 1<=len(expected)<=10 or intent['warehouse']!=WH or intent['stocks']!=expected:raise Stopped('Owner bounded payload mismatch')
+ if not 1<=len(expected)<=40 or intent['warehouse']!=WH or intent['stocks']!=expected:raise Stopped('Owner bounded payload mismatch')
 def execute(g,s):
  require_cloud_lease();require_ready()
  d=saved(s)
@@ -106,8 +106,8 @@ def execute(g,s):
    s.sql('INSERT INTO stock_operations(run,seq,body,source_state,state) VALUES(?,?,?,?,?)',(ROOT,seq,canonical(b),'prepared',state))
    s.event(ROOT,seq,state,dict(owner_once=True,already_at_target=state=='confirmed'))
  from stock_cloud_execution import _INTENT
- for start in range(0,40,10):
-  items=[(i,b) for i,b,state,_ in s.operations(ROOT) if state=='prepared'][:10]
+ for start in range(0,40,40):
+  items=[(i,b) for i,b,state,_ in s.operations(ROOT) if state=='prepared'][:40]
   if not items:break
   live=read(g)
   if any(live[b['location']['chrtId']]!=b['before'] for i,b in items):raise Stopped('Live quantity changed before dispatch')
@@ -151,6 +151,7 @@ def main():
     # Retain full fresh source and physical/reserve validation; only MSK target is writable.
     g.STOCK_APPROVED_WAREHOUSES=[[1863255],[854652],[2126188]]
     g.load_cabinet_fbo=lambda token,cards:None  # FBO is not part of this FBS-only owner action.
+    g.cached_wb_warehouse_ids=lambda token:[[1863255],[854652],[2126188]][g.cabinet_tokens().index(token)]
     import stock_cloud_execution as transport
     original=transport.validate_transport
     def guarded(method,url,token,payload=None):
