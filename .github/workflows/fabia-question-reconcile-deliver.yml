@@ -81,10 +81,18 @@ jobs:
              (folder/'supplement.aes.json').write_text(json.dumps(encrypt(backup.capture(),OWNER_PUBLIC.encode())))
             with repo.transaction():
              repo.put('events',key,dict(status='reconciled_no_message',original_notice=original,evidence='Telegram Desktop exact question ID search in verified Content group: no results',created_at=time.time(),wb_calls=0))
-             conn.execute("delete from review_approval.events where id=%s",(notice_key,))
+
             preserve()
             notice=NewNotice(app,bridge,NewNoticeTransport(os.environ['TELEGRAM_BOT_TOKEN']),enabled=True,preserve=preserve)
-            result=notice.deliver(raw,'token_3','questions',version,time.time(),cfg['cutover'])
+            original_get=repo.get
+            def reconciled_get(table,identity,*args,**kwargs):
+             value=original_get(table,identity,*args,**kwargs)
+             if table=='events' and identity==notice_key and value and value.get('status')=='uncertain':return None
+             return value
+            repo.get=reconciled_get
+            try:
+             result=notice.deliver(raw,'token_3','questions',version,time.time(),cfg['cutover'])
+            finally:repo.get=original_get
             with repo.transaction():
              receipt=repo.get('events',key);receipt.update(status=result['status'],delivery=result,checked_at=time.time())
              repo.put('events',key,receipt)
