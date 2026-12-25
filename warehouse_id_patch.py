@@ -16,4 +16,30 @@ def patch_source(root):
   compile(source,str(path),'exec')
   path.write_text(source,encoding='utf-8')
  shutil.copyfile(Path(__file__).parent/'scripts'/'moysklad_warehouses.py',Path(root)/'moysklad_warehouses.py')
-if __name__=='__main__':patch_source(sys.argv[1])
+
+def patch_owner_holds(root):
+ """Owner25Dec: preserve all quantities for exact numbered Noel clones."""
+ root=Path(root)
+ path=root/'stock_execution_fence.py'
+ source=path.read_text(encoding='utf-8')
+ anchor="EXPLICIT_HOLDS=frozenset(('122-zont-blue','titang-170ser','titang-170zel'))"
+ replacement=anchor+" | frozenset(f'0-noelbag-green{i}' for i in range(1,41))"
+ if replacement not in source:
+  if source.count(anchor)!=1:raise ValueError('Owner holds source changed; review required')
+  source=source.replace(anchor,replacement,1)
+ compile(source,str(path),'exec')
+ path.write_text(source,encoding='utf-8')
+ # Check again at the last WB group intent boundary, including old saved plans.
+ path=root/'stock_group_execution.py'
+ source=path.read_text(encoding='utf-8')
+ anchor="            snap,plan,approved,origin,_=store.run(r)\n"
+ replacement=anchor+"            from stock_execution_fence import require_article_allowed\n            require_article_allowed(snap['article'])\n"
+ if replacement not in source:
+  if source.count(anchor)!=1:raise ValueError('Group intent source changed; review required')
+  source=source.replace(anchor,replacement,1)
+ compile(source,str(path),'exec')
+ path.write_text(source,encoding='utf-8')
+
+if __name__=='__main__':
+ patch_source(sys.argv[1])
+ patch_owner_holds(sys.argv[1])
