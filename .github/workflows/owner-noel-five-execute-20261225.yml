@@ -1,0 +1,98 @@
+name: Owner once-only Noel40 China Moscow five each
+on:
+  push:
+    paths: ['.github/workflows/owner-noel-five-execute-20261225.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            owner_noel_five_20261225.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        run: |
+          python warehouse_id_patch.py private-source
+          python - <<'PY'
+          import copy,types,time
+          from unittest.mock import patch
+          import owner_noel_five_20261225 as m
+          from stock_operation_store import canonical,Stopped,digest
+          assert set(m.SCOPE)=={f'0-noelbag-green{i}' for i in range(1,41)}
+          cards=[dict(vendorCode=a,nmID=v['nmID'],sizes=[dict(chrtID=v['chrtId'])],photos=[{}]) for a,v in m.SCOPE.items()]
+          m.check_identity(cards)
+          broken=copy.deepcopy(cards);broken[0]['sizes'][0]['chrtID']=1
+          try:m.check_identity(broken);raise AssertionError('Changed identity accepted')
+          except Stopped:pass
+          a=next(iter(m.SCOPE));op=dict(article=a,cabinet=2,target=5,location=dict(warehouse=m.WH,chrtId=m.SCOPE[a]['chrtId']))
+          data=dict(approval=__import__('json').loads(canonical(m.APPROVAL)),capacity_at=time.time())
+          class Cursor:
+           def __init__(self,row):self.row=row
+           def fetchone(self):return self.row
+          class Fake:
+           def operations(self,r):return [(0,op,'sent',None)]
+           def sql(self,q,args):
+            return Cursor((m.ROOT,) if 'owner_run' in q else (1,))
+          intent=dict(noel_root=m.ROOT,noel_store=Fake(),noel_seqs=[0],warehouse=m.WH,stocks=[dict(chrtId=m.SCOPE[a]['chrtId'],amount=5)])
+          with patch.object(m,'require_cloud_lease'),patch.object(m,'require_ready'),patch.object(m,'saved',return_value=data):
+           m.validate(intent)
+           for field,value in [('target',6),('cabinet',1)]:
+            old=op[field];op[field]=value
+            try:m.validate(intent);raise AssertionError('Out of scope accepted')
+            except Stopped:pass
+            op[field]=old
+          print('Owner exact scope and mutation rejection tests passed.')
+          PY
+          python owner_noel_five_20261225.py
