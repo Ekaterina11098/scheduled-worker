@@ -1,0 +1,94 @@
+name: Read only377 stock and card diagnosis
+on:
+  push:
+    paths: ['.github/workflows/owner-377-inspect-20261225.yml']
+# Daily05:00/20:00MSK; legacy0700 journal identity retained; bounded10-minute checks resume unfinished slots only.
+# Completed slots and unexpired Retry-After are skipped without business API calls.
+# Owner approved daily stock execution and new stock notifications, 2026-10-15.
+permissions:
+  contents: read
+concurrency:
+  group: owner-377-inspect-20261225
+  cancel-in-progress: false
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            content_group_destination.py
+            stock_deploy_support.py
+            warehouse_id_patch.py
+            scripts/moysklad_warehouses.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: aa3fe674e95d99803d5c9cbe8795459e1af2e3e6
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+          path: private-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5 python-dotenv==1.1.1 aiogram==3.22.0 simplejson==4.2.0 'psycopg[binary]==3.2.9' cryptography > "$RUNNER_TEMP/daily-install.log" 2>&1
+      - name: Fresh stock calculation and newly created stock-only notifications
+        env:
+          PYTHONPATH: ${{ github.workspace }}/private-source:${{ github.workspace }}
+          STOCK_DAILY_ENABLED: 'true'
+          STOCK_OZON_ENABLED: 'true'
+          STOCK_PENDING_RESERVE_ENABLED: 'true'
+          STOCK_CANCELLATION_RESTORE_ENABLED: 'true'
+          STOCK_RUN_SLOT: '0700'
+          STOCK_NOTIFICATIONS_ENABLED: 'false'
+          STOCK_CLOUD_EXECUTION_ENABLED: 'true'
+          STOCK_JOURNAL_IMPORT_ACCEPTED: 'true'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_FINANCE_TOKEN_1: ${{ secrets.WB_FINANCE_TOKEN_1 }}
+          WB_FINANCE_TOKEN_2: ${{ secrets.WB_FINANCE_TOKEN_2 }}
+          WB_FINANCE_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          WB_STOCK_WAREHOUSE_1: ${{ vars.WB_STOCK_WAREHOUSE_1 }}
+          WB_STOCK_WAREHOUSE_2: ${{ vars.WB_STOCK_WAREHOUSE_2 }}
+          WB_STOCK_WAREHOUSE_3: ${{ vars.WB_STOCK_WAREHOUSE_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          MOYSKLAD_STORE_NAME: МСК
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_CHAT_ID: ${{ secrets.TELEGRAM_ALLOWED_CHAT_ID }}
+          AUTO_STOCK_FAIL_FAST: '1'
+        shell: python
+        run: |
+          import os,json,time,datetime,urllib.request
+          import warehouse_id_patch
+          warehouse_id_patch.patch_source('private-source')
+          import tg_agent_new as g
+          out=dict(article='377-CelineaBag-burgundy',started=time.time(),errors={},stock_writes=0)
+          def run(key,fn):
+           try:out[key]=fn()
+           except Exception as e:out['errors'][key]=str(e)
+          art='377-celineabag-burgundy';token=g.cabinet_tokens()[2]
+          run('cards',lambda:[{k:c.get(k) for k in ('nmID','vendorCode','createdAt','sizes','photos','title')} for c in g.get_real_wb_cards_and_scores(token) if g.norm(c.get('vendorCode'))==art])
+          for wh in (2126188,2373413):
+           run('wb_'+str(wh),lambda wh=wh:g.api('POST',g.WB_MARKET+'/api/v3/stocks/'+str(wh),token,json={'chrtIds':[4212927984]},retry_read_network=True))
+          run('prices',lambda:g.api('POST','https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',token,json={'nmList':[2363320006]},retry_read_network=True))
+          run('goods',lambda:g.ms_rows(g.MS_API+'/entity/product',filter='article=377-CelineaBag-burgundy'))
+          if out.get('goods'):
+           goods=[p for p in out['goods'] if g.norm(p.get('article'))==art]
+           out['goods']=[dict(id=p.get('id'),article=p.get('article'),name=p.get('name'),archived=p.get('archived'),barcodes=p.get('barcodes')) for p in goods]
+           stores=g.ms_rows(g.MS_API+'/entity/store');g.STOCK_MS_PHYSICAL_SCOPE={art}
+           from stock_ms_complete_report import read_store_report
+           for label,ident in (('msk','3c67619d-f25d-11ee-0a80-0c6f000a027a'),('guangzhou','2233c6a7-d906-11f1-0a80-197e004df0d2')):
+            found=[s for s in stores if s.get('id')==ident]
+            if len(found)==1:run(label,lambda st=found[0]:read_store_report(g,st,goods))
+          out['finished']=time.time()
+          key=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          body={'cache_key':'owner377:20261225:diagnosis','payload':out,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'expires_at':'2027-01-25T00:00:00Z'}
+          with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=headers,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
+          print('377 read-only diagnosis saved; stock writes0.')
+          
