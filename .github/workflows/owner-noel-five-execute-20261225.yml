@@ -98,3 +98,5 @@ jobs:
           python owner_noel_five_20261225.py
 
 # Retry after fully rolled-back journal prepare; no prior business write or dispatch claim.
+
+# Resume only prepared remainder: first ten already confirmed, never resent. Exact batch capped at40.
