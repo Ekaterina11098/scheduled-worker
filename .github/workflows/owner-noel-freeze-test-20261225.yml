@@ -86,7 +86,7 @@ jobs:
            def test_other_transport_paths_use_owner_fence(self):
             import inspect,stock_ozon_execution as ozon,stock_china_mgt_daily as gz,stock_batch_transport as saved
             self.assertIn("require_article_allowed(snap['article'])",inspect.getsource(ozon.dispatch_group))
-            self.assertIn('require_article_allowed(a)',inspect.getsource(gz.valid_rows))
+            self.assertIn('require_article_allowed(a)',inspect.getsource(gz.validate_source))
             self.assertIn("require_article_allowed(snapshot['article'])",inspect.getsource(saved.SavedBatchAdapter.validate_saved_plan))
           unittest.main(argv=['test'],verbosity=2)
           
