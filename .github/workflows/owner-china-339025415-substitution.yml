@@ -1,0 +1,30 @@
+name: Owner-approved single China WB-GI-339025415 accounting substitution
+on:
+  push:
+    branches: [owner/china-339025415-substitution-20261225]
+    paths: [.github/workflows/owner-china-339025415-substitution.yml]
+permissions:
+  contents: read
+jobs:
+  owner-one-supply:
+    concurrency:
+      group: fbs-document-chain-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Deduct owner-approved inventory with original WB scope preserved, only this supply
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: python -u scripts/owner_china_339025415_accounting_substitution.py
