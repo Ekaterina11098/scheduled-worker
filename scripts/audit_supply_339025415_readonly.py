@@ -3,7 +3,7 @@ import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
 SID="WB-GI-338772699"
-tokens={k:os.environ["WB_TOKEN_"+v] for k,v in (("ooo","1"),("ip","2"),("china","3"))}
+tokens={"china":os.environ["WB_TOKEN_3"]}
 t=m.Transport()
 def found_docs(w,config):
   result={}
@@ -14,7 +14,7 @@ def found_docs(w,config):
   orders=w.ms_rows("entity/customerorder",{"filter":"name="+SID})
   result["orders_by_name"]=[{"id":r.get("id"),"name":r.get("name"),"applicable":r.get("applicable")} for r in orders]
   return result
-for cabinet in ("ooo","ip","china"):
+for cabinet in ("china",):
  try:
   os.environ["WB_TOKEN_3"]=tokens[cabinet]
   db=ScopedCache(t,cabinet)
