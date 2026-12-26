@@ -25,4 +25,4 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           PYTHONPATH: scripts
-        run: python -u scripts/audit_supply_338772699_readonly.py
+        run: python -u scripts/audit_supply_339025415_readonly.py
