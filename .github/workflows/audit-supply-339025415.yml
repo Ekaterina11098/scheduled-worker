@@ -1,7 +1,7 @@
 name: Investigate WB-GI-338772699 read only
 on:
   push:
-    branches: [audit/supply-338772699-20261225-readonly]
+    branches: [audit/supply-338772699-20261226-readonly]
     paths: [.github/workflows/audit-supply-339025415.yml]
 permissions:
   contents: read
