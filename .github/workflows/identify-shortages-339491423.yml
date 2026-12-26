@@ -1,0 +1,29 @@
+name: Identify two missing articles WB-GI-339491423
+on:
+  push:
+    branches: [audit/shortages-339491423-readonly-20261226]
+    paths: [.github/workflows/identify-shortages-339491423.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact MoySklad product names without writes
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os,urllib.request,urllib.error,json,gzip
+          ids=["421751c4-de94-11f1-0a80-094f00b07740","b9dc1310-de94-11f1-0a80-058d004eec71"]
+          headers={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Content-Type":"application/json","Accept-Encoding":"gzip"}
+          for product in ids:
+           req=urllib.request.Request("https://api.moysklad.ru/api/remap/1.2/entity/product/"+product,headers=headers,method="GET")
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:
+             raw=r.read()
+             data=json.loads(gzip.decompress(raw) if r.headers.get("Content-Encoding")=="gzip" else raw)
+             print(json.dumps({"result":"product","http":r.status,"id":data.get("id"),"article":data.get("article"),"name":data.get("name")},ensure_ascii=False),flush=True)
+           except urllib.error.HTTPError as ex:print(json.dumps({"result":"product","http":ex.code,"id":product}),flush=True)
+          PY
