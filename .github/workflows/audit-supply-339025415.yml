@@ -1,8 +1,8 @@
-name: Investigate WB-GI-339025415 read only
+name: Investigate WB-GI-338772699 read only
 on:
   push:
-    branches: [audit/supply-339025415-20261225-readonly]
-    paths: [.github/workflows/audit-supply-339025415.yml]
+    branches: [audit/supply-338772699-20261225-readonly]
+    paths: [.github/workflows/audit-supply-338772699.yml]
 permissions:
   contents: read
 jobs:
@@ -25,4 +25,4 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           PYTHONPATH: scripts
-        run: python -u scripts/audit_supply_339025415_readonly.py
+        run: python -u scripts/audit_supply_338772699_readonly.py
