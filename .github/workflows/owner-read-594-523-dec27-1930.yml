@@ -1,0 +1,98 @@
+name: Private read current 594 and 523 stock only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-594-523-dec27-1930.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Noel 594 and Angela 523 stock for owner forecast'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T16:50:00+00:00')
+          c=Cache(); key='china_agent:owner_read_594_523_stock:2026-12-27-1930'
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_0307bd04c55081919d8604af69f0c4cc','wb_writes':0,'moysklad_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          wanted={1473243904:('594-NoelBag-green',2205269911),1473244345:('523-AngelaBag-black',2205270505)}
+          result={'wb_writes':0,'moysklad_writes':0,'scope':list(wanted.values()),'observed_at':stamp(),'ms':{},'errors':{}}
+          for n,(article,chrt) in wanted.items():
+           try:
+            ms=read_stock([article],'msk')
+            assert ms['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a'
+            result['ms'][str(n)]=ms
+           except Exception as e:result['errors']['ms:'+str(n)]=type(e).__name__
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.cn'
+          def read(path,body=None,params=None):
+           r=requests.request('GET' if body is None else 'POST',root+path,headers=h,json=body,params=params,timeout=(8,30),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           wh=read('/api/v3/warehouses')
+           ws=[{'id':w['id'],'name':w.get('name')} for w in wh if not w.get('isDeleting') and not w.get('isDeleted')]
+           assert any(w['id']==2126188 and w['name']=='МСК-КИТАЙ' for w in ws)
+           result['wb_fbs']=[]
+           chrts=[x[1] for x in wanted.values()]
+           for w in ws:
+            try:
+             data=read('/api/v3/stocks/'+str(w['id']),{'chrtIds':chrts})['stocks']
+             assert isinstance(data,list) and all(x.get('chrtId') in chrts for x in data)
+             result['wb_fbs'].append({'warehouse':w,'http':200,'rows':[{k:x.get(k) for k in ('chrtId','amount')} for x in data]})
+            except Exception as e:result['wb_fbs'].append({'warehouse':w,'error':str(e)[:100]})
+          except Exception as e:result['errors']['wb_fbs']=str(e)[:100]
+          try:
+           r=requests.post('https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses',headers=h,json={'nmIds':list(wanted),'chrtIds':[x[1] for x in wanted.values()],'limit':1000,'offset':0},timeout=(8,30),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code))
+           rows=r.json()['data']['items']
+           assert len(rows)<1000 and all(x.get('nmId') in wanted for x in rows)
+           result['wb_fbo']=[{k:x.get(k) for k in ('nmId','chrtId','warehouseId','warehouseName','quantity','inWayToClient','inWayFromClient')} for x in rows]
+           result['wb_fbo_complete']=True
+          except Exception as e:result['errors']['wb_fbo']=str(e)[:100]
+          try:
+           z=dt.timezone(dt.timedelta(hours=3)); end=dt.datetime.now(dt.timezone.utc); start=dt.datetime(2026,12,22,tzinfo=z)
+           selected={};cursor=0;seen=set()
+           for page in range(10):
+            data=read('/api/v3/orders',params={'dateFrom':int(start.timestamp()),'dateTo':int(end.timestamp()),'limit':1000,'next':cursor})
+            rows=data['orders']
+            for o in rows:
+             if o.get('nmId') in wanted and not o.get('isZeroOrder',False):
+              assert o.get('article','').casefold()==wanted[o['nmId']][0].casefold()
+              assert o.get('chrtId')==wanted[o['nmId']][1]
+              selected[o['id']]={k:o.get(k) for k in ('id','nmId','article','createdAt','warehouseId','supplyId')}
+            if len(rows)<1000:break
+            nxt=data.get('next')
+            if nxt is None or nxt in seen:raise RuntimeError('Incomplete pagination')
+            seen.add(nxt);cursor=nxt
+           else:raise RuntimeError('Bounded pagination incomplete')
+           statuses={}
+           ids=list(selected)
+           for i in range(0,len(ids),500):
+            data=read('/api/v3/orders/status',{'orders':ids[i:i+500]})['orders']
+            for s in data:
+             assert s['id'] in selected
+             statuses[s['id']]={k:s.get(k) for k in ('wbStatus','supplierStatus')}
+           assert set(statuses)==set(selected)
+           result['orders']=[selected[n]|statuses[n] for n in ids]
+           result['orders_complete']=True;result['order_start']=start.isoformat();result['order_end']=end.isoformat()
+          except Exception as e:result['errors']['orders']=str(e)[:100]
+          result['checked_at']=stamp();c.put(key+':result',result)
+          print('Read only exact two SKUs; MS coverage '+str({n:x.get('coverage_complete') for n,x in result['ms'].items()})+'; order coverage '+str(result.get('orders_complete',False)))
+          PY
