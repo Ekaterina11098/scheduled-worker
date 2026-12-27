@@ -1,0 +1,72 @@
+name: China read only exact Noel 669 gate
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-669-exact-dec27-recheck.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Noel 669 first pause gate Dec27 after cutoff'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders, select_rows, MSK
+          c=Cache();key='china_agent:owner_readonly:v1:dec27-exact-669-gate'
+          start=dt.datetime.fromisoformat('2026-12-26T16:12:48+03:00')
+          end=dt.datetime.fromisoformat('2026-12-27T21:00:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert end<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T19:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_240645e60ba08191b52a0cbae27508d4','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'observed_at':stamp(),'start':start.isoformat(),'cutoff':end.isoformat(),'scope':'Noel full series, matched 4h47 intervals and current day'}
+          def get(path,params=None):
+           assert path in ('/api/v3/orders','/api/v3/orders/new')
+           r=requests.get('https://marketplace-api.wildberries.ru'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,start,end)
+           new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           raw.update({r['id']:r for r in new})
+           def scope(x):return 'noelbag' in str(x.get('article','')).lower()
+           rows=[x for x in select_rows(raw.values(),start,end) if scope(x)]
+           assert all(type(x.get('id')) is int and x.get('convertedCurrencyCode')==156 and not x.get('isZeroOrder',False) for x in rows)
+           ids=sorted({x['id']for x in rows});assert len(ids)==len(rows)
+           prior=c.get('china_agent:hourly_sales_api:v1:snapshot:2026-12-27T20:MSK')
+           expected={x['id']for x in prior['orders']['0']['rows'] if scope(x)}
+           assert expected<=set(ids),'Missing known strict20 scoped IDs'
+           h=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids},timeout=(12,60),allow_redirects=False)
+           out.update(rows=rows,requested_count=len(ids),status_http=h.status_code)
+           if h.status_code==200:
+            arr=h.json()['orders'];assert len(arr)==len(set(x['id']for x in arr)) and {x['id']for x in arr}<=set(ids)
+            out['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x} for x in arr]
+            out['returned_count']=len(arr);out['status']='complete' if len(arr)==len(ids) else 'partial';out['missing_ids']=sorted(set(ids)-{x['id']for x in arr})
+           else:out['status']='blocked'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          v4='china_agent:owner_read_typed_rec:2026-12-27-2100'
+          r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers=hdr,params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-20','endDate':'2026-12-27'},timeout=(12,60),allow_redirects=False)
+          obs=stamp()
+          if r.status_code==200:
+           rows=r.json()['rows'];assert isinstance(rows,list) and all(x.get('advertId') in ids and x.get('currency')=='CNY' for x in rows)
+           for cid in ids:c.put(v4+':'+str(cid),{'status':'complete','rows':[x for x in rows if x['advertId']==cid],'observed_at':obs,'period':['2026-12-20','2026-12-27'],'wb_writes':0})
+           c.put(v4+':result',{'status':'complete','http':200,'rows':len(rows),'observed_at':obs,'wb_writes':0})
+          else:c.put(v4+':result',{'status':'blocked','http':r.status_code,'observed_at':obs,'wb_writes':0})
+          print('Read only exact scoped result')
+          PY
