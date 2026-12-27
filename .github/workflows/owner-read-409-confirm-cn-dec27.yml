@@ -1,0 +1,41 @@
+name: China read only manual save CN
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-409-confirm-cn-dec27.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China 409 roster only after manual save'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB()
+          key='china_agent:owner_read_409_manual:2026-12-27-1245-cn'
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_e7dcaf1aa998819182312a2220f44d75','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          ids=[40933588,41055480,41270309,41298169]
+          for version,k in [('v2','ids'),('v3','advertIds')]:
+           try:
+            r=requests.get('https://advert-api.wildberries.cn/api/advert/'+version+'/adverts',headers={'Authorization':os.environ['WB_TOKEN_3']},params={k:','.join(map(str,ids))},timeout=(12,35),allow_redirects=False)
+            out={'http':r.status_code,'observed_at':stamp(),'wb_writes':0}
+            if r.status_code==200:
+             rows=r.json().get('adverts');assert isinstance(rows,list);out['rows']=rows
+           except requests.RequestException as e:out={'http':0,'observed_at':stamp(),'wb_writes':0,'error':type(e).__name__}
+           c.put(key+':'+version,out);time.sleep(1.3)
+          c.put(key+':result',{'status':'finished','observed_at':stamp(),'wb_writes':0})
+          PY
