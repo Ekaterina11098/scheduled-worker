@@ -1,0 +1,61 @@
+name: China read only manual 402 verify
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-final-cn-roster-dec27-2137.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only final China roster and rates Dec27'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          c=Cache();key='china_agent:owner_readonly:v1:dec27-final-roster-2137'
+          assert dt.datetime.fromisoformat('2026-12-27T18:36:29+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T19:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_709761b3fcac8191a626fc2c0e61b333','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          out={'wb_writes':0,'observed_at':stamp(),'scope':ids}
+          try:
+           for ver,param in [('v2','ids'),('v3','advertIds')]:
+            r=requests.get('https://advert-api.wildberries.cn/api/advert/'+ver+'/adverts',headers=hdr,params={param:','.join(map(str,ids))},timeout=(12,40),allow_redirects=False)
+            out[ver+'_http']=r.status_code
+            if r.status_code!=200:raise RuntimeError('Read '+ver+' HTTP '+str(r.status_code))
+            j=r.json()
+            if ver=='v2':
+             out[ver]={str(x['id']):{'members':{str(y['nm_id']):y['bids_kopecks']for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')}for x in j['adverts']}
+            else:
+             out[ver]={str(x['advertId']):{'members':{str(y['nmId']):{z['type']:z['value'] for z in y['bids']}for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')}for x in j['adverts']}
+            assert set(out[ver])==set(map(str,ids))
+           snap=c.get('china_agent:hourly_sales_api:v1:snapshot:2026-12-27T21:MSK')
+           removed={'41298169':{'1473245006','1473246052'},'42068228':{'1473245516'},'41055480':{'1473242569'},'40933588':{'1473243933'}}
+           out['checks']={}
+           for cid in map(str,ids):
+            orig=snap['advertising']['campaigns'][cid]
+            exp={str(y['nm_id']):y['bids_kopecks']for y in orig['nm_settings'] if str(y['nm_id']) not in removed.get(cid,set())}
+            a,b=out['v2'][cid],out['v3'][cid]
+            expected_status=11 if cid=='41332083' else orig['status']
+            out['checks'][cid]={'expected_count':len(exp),'v2_count':len(a['members']),'v3_count':len(b['members']),'status':[a['status'],b['status']],'status_same':a['status']==b['status']==expected_status,'settings_same':a['settings']==orig['settings'],'v2_extra':sorted(set(a['members'])-set(exp)),'v2_missing':sorted(set(exp)-set(a['members'])),'v3_extra':sorted(set(b['members'])-set(exp)),'v3_missing':sorted(set(exp)-set(b['members'])),'v2_changed_bids':[nm for nm in exp if nm in a['members'] and a['members'][nm]!=exp[nm]],'v3_changed_bids':[nm for nm in exp if nm in b['members'] and any(b['members'][nm].get(z,0)!=i for z,i in exp[nm].items())]}
+           out['check402']={'absent_v2':'1473243933' not in out['v2']['40933588']['members'],'absent_v3':'1473243933' not in out['v3']['40933588']['members']}
+           out['check642']={'absent_v2':'1473246048' not in out['v2']['41055480']['members'],'absent_v3':'1473246048' not in out['v3']['41055480']['members']}
+           out['check413']={'status':[out['v2']['41332083']['status'],out['v3']['41332083']['status']],'count':[len(out['v2']['41332083']['members']),len(out['v3']['41332083']['members'])],'timestamps':[out['v2']['41332083']['t'],out['v3']['41332083']['t']]}
+           out['status']='complete'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only campaign roster check')
+          PY
