@@ -13,7 +13,7 @@ for typ in m.TYPES:
  if w.ms_rows("entity/"+typ,{"filter":"externalCode="+prefix+":"+typ}):raise m.Stop("Existing standard document "+typ)
 if w.ms_rows("entity/customerorder",{"filter":"name="+SID}):raise m.Stop("Existing manual order")
 positions,ids=w.positions(s)
-if len(ids)!=206 or sum(p["quantity"] for p in positions)!=206:raise m.Stop("WB count changed")
+if len(ids)!=178 or sum(p["quantity"] for p in positions)!=178:raise m.Stop("WB count changed")
 by_article=w._product_index
 def unique(article):
  p=by_article.get(article.casefold(),[])
