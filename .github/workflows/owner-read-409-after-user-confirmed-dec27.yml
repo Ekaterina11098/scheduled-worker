@@ -1,0 +1,45 @@
+name: China read only manual removal confirmation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-409-after-user-confirmed-dec27.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify owner-confirmed 584 and 332 removals read only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB()
+          key='china_agent:owner_read_409_manual:2026-12-27-1244'
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_e7dcaf1aa998819182312a2220f44d75','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          ids=[40933588,41055480,41270309,41298169]
+          out={'status':'checking','wb_writes':0,'started_at':stamp(),'ids':ids}
+          for host in ('cn','ru'):
+           out[host]={}
+           for version,k in [('v2','ids'),('v3','advertIds')]:
+            r=requests.get('https://advert-api.wildberries.'+host+'/api/advert/'+version+'/adverts',headers={'Authorization':os.environ['WB_TOKEN_3']},params={k:','.join(map(str,ids))},timeout=(8,45),allow_redirects=False)
+            if r.status_code!=200:
+             out[host][version]={'http':r.status_code}
+            else:
+             rows=r.json().get('adverts');assert isinstance(rows,list)
+             out[host][version]={'http':200,'rows':rows,'observed_at':stamp()}
+            time.sleep(1.3)
+          out.update(status='complete',observed_at=stamp());c.put(key+':result',out)
+          print('Read only verified campaigns')
+          PY
