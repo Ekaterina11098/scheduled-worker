@@ -1,0 +1,79 @@
+name: China read only matched Noel FBS status audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-noel-56-dec27-1440.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only matched Noel FBS cohorts for 56 control'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt,os,requests,re,time
+          from urllib.parse import urlparse
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert urlparse(os.environ['SUPABASE_URL']).hostname=='abxgjoqlddhtcmjcjwxw.supabase.co'
+          lo=dt.datetime.fromisoformat('2026-12-23T11:25:39+00:00')
+          mid=dt.datetime.fromisoformat('2026-12-25T11:25:39+00:00')
+          hi=dt.datetime.fromisoformat('2026-12-27T11:25:39+00:00')
+          assert hi<=dt.datetime.now(dt.timezone.utc)<dt.datetime(2026,12,27,12,15,tzinfo=dt.timezone.utc) and mid-lo==hi-mid==dt.timedelta(hours=48)
+          c=Cache()
+          key='china_agent:owner_readonly:v1:dec27-noel-56-48h'
+          validate_identity(c,WB())
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_309047ad98188191a6afc4efa3ed9eb5','wb_writes':0,'date_from':lo.isoformat(),'date_to':hi.isoformat(),'scope':'Noel only'}):raise SystemExit('Existing read')
+          def put(payload):
+              t=dt.datetime.now(dt.timezone.utc)
+              c.req('POST',{'on_conflict':'cache_key'},dict(cache_key=key+':result',payload=payload,updated_at=stamp(),expires_at=(t+dt.timedelta(days=7)).isoformat()),'resolution=merge-duplicates,return=representation')
+              assert c.get(key+':result')==payload
+          out={'observed_at':stamp(),'before_from':lo.isoformat(),'boundary':mid.isoformat(),'after_to':hi.isoformat(),'wb_writes':0}
+          hdr={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'}
+          url='https://marketplace-api.wildberries.cn/api/v3/orders'
+          try:
+              nxt=0; allseen=set(); desired={}; pages=0
+              while True:
+                  r=requests.get(url,headers=hdr,params={'dateFrom':int(lo.timestamp()),'dateTo':int(hi.timestamp()),'limit':1000,'next':nxt},timeout=(12,60),allow_redirects=False)
+                  if r.status_code!=200:
+                      out.update(status='blocked',http=r.status_code,stage='orders',observed_at=stamp());put(out);raise SystemExit('Read blocked')
+                  j=r.json(); rows=j['orders'];pages+=1
+                  for o in rows:
+                      d=dt.datetime.fromisoformat(o['createdAt'].replace('Z','+00:00'))
+                      if lo<=d<hi and not o.get('isZeroOrder',False):
+                          allseen.add(o['id'])
+                          a=o.get('article','')
+                          if re.match(r'^[0-9]+-NoelBag-',a,re.I):
+                              assert type(o['id']) is int and o.get('convertedCurrencyCode')==156
+                              desired[o['id']]={k:o[k] for k in ('id','nmId','article','createdAt','convertedPrice','convertedCurrencyCode') if k in o}
+                  if len(rows)<1000:break
+                  nn=j.get('next')
+                  if not nn or nn==nxt or pages>=5:raise ValueError('incomplete pagination')
+                  nxt=nn;time.sleep(.4)
+              ids=sorted(desired)
+              assert 200<=len(ids)<=1000
+              statuses={}
+              for pos in range(0,len(ids),500):
+                  batch=ids[pos:pos+500]
+                  r=requests.post(url+'/status',headers=hdr,json={'orders':batch},timeout=(12,60),allow_redirects=False)
+                  if r.status_code!=200:
+                      out.update(status='blocked',http=r.status_code,stage='status',observed_at=stamp());put(out);raise SystemExit('Read blocked')
+                  for x in r.json()['orders']:
+                      assert x['id'] in batch and x['id'] not in statuses
+                      statuses[x['id']]={k:x[k] for k in ('supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x}
+                  time.sleep(.4)
+              out.update(rows=[desired[i]|statuses.get(i,{}) for i in ids],requested_count=len(ids),returned_count=len(statuses),missing_ids=sorted(set(ids)-set(statuses)),status='complete' if set(ids)==set(statuses) else 'partial',pages=pages,observed_at=stamp())
+              put(out);print('Read only Noel cohort count',len(ids),'status count',len(statuses))
+          except requests.RequestException as e:
+              out.update(status='blocked',error=type(e).__name__,observed_at=stamp());put(out);raise SystemExit('Read transport error')
+          PY
