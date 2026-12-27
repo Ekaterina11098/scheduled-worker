@@ -1,0 +1,118 @@
+name: Scoped owner-approved 41332083 whole pause
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-41332083-dec27-2133.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Apply owner-approved 41332083 full campaign pause only Dec27'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time, requests, datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); root='china_agent:owner_ad_once:41332083-dec27-2133'
+          msg='Sentinel_f5922210603c81918a8174ac7f08dd82'
+          auth={'owner':msg,'at':'2026-12-27T18:33:09+00:00','expiry':'2026-12-27T19:00:00+00:00','only_campaign':41332083,'target_status':11,'expected_members':{'1473243819':30,'1473243912':28,'1473244992':28,'1473245007':28},'commercial_guard':'Owner explicitly approved whole campaign pause only if fresh all recipient D/M/A none today; preserve roster/bids and all side campaigns. 517 one linked receipt in another campaign not evidence of this RK. No funding or restart.','no_auto_return':True,'hold_hours':24}
+          def allowed():return dt.datetime.fromisoformat(auth['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(auth['expiry'])
+          if os.environ.get('GITHUB_REPOSITORY')!='Ekaterina11098/scheduled-worker' or os.environ.get('GITHUB_RUN_ATTEMPT')!='1' or not allowed() or c.get(root) is not None or c.get(root+':started') is not None:raise SystemExit('Expired or existing scope, no changes')
+          if not c.create(root,auth):raise SystemExit('Existing scope, no changes')
+          for _ in range(6):
+           if c.get(root)==auth:break
+           time.sleep(1)
+          else:raise SystemExit('Authorization readback unavailable')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'approval':msg,'opened':stamp(),'wb_writes':0,'items':[],'no_auto_return':True,'status':'checking'}
+          def save():
+           try:c.put(root+':result',json.loads(json.dumps(out)))
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(root+':result')==json.loads(json.dumps(out)):return
+            raise
+          def req(method,path,q=None,doc=None,host='advert-api'):
+           assert host=='advert-api' and method=='GET' and path in ('/api/advert/v2/adverts','/api/advert/v3/adverts','/api/advert/v4/fullstats','/adv/v0/pause')
+           if path=='/adv/v0/pause':assert allowed() and c.get(root)==auth and q=={'id':41332083}
+           try:
+            r=requests.request(method,'https://'+host+'.wildberries.cn'+path,headers=hdr,params=q,json=doc,timeout=(8,28),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def pair(ids):
+           ids=','.join(map(str,ids));data={}
+           for v,key in [('v2','ids'),('v3','advertIds')]:
+            code,j=req('GET','/api/advert/'+v+'/adverts',{key:ids})
+            if code!=200 or not isinstance(j,dict):return None
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')} for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value'] for z in y['bids']} for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')} for x in j['adverts']}
+            time.sleep(1.2)
+           return data
+          def well(p,ad,z):
+           if p is None:return False
+           v=p['v2'].get(ad,{});w=p['v3'].get(ad,{})
+           return bool(v and w and v['status']==9 and w['status']==9 and v['currency']=='CNY' and w['currency']=='CNY' and v['settings'].get('payment_type')=='cpc' and v['settings'].get('placements')=={'search':z=='search','recommendations':z=='recommendations'} and set(v['members'])==set(w['members']))
+          def bid(p,ad,nm,z):return [p[v][ad]['members'].get(nm,{}).get(z) for v in ('v2','v3')]
+          active_ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def other_zones(p,nm,ad):
+           if p is None:return None
+           a={}
+           for v in ('v2','v3'):
+            if set(p[v])!=set(active_ids):return None
+            a[v]={cid:x['members'][nm] for cid,x in p[v].items() if cid!=ad and nm in x['members'] and x['status']==9}
+           return a
+          if not allowed() or not c.create(root+':started',{'at':stamp(),'approval':msg}):raise SystemExit('No claim')
+          ad,z=41332083,'search'
+          d={'campaign':ad,'zone':z,'target_status':11,'hold_hours':24}
+          out['items'].append(d)
+          code,stats=req('GET','/api/advert/v4/fullstats',{'advertIds':str(ad),'beginDate':'2026-12-24','endDate':'2026-12-27'})
+          assert code==200 and isinstance(stats,dict) and isinstance(stats.get('rows'),list)
+          rows=stats['rows'];assert all(x.get('advertId')==ad and x.get('currency')=='CNY' for x in rows)
+          today=[x for x in rows if x['date']=='2026-12-27']
+          assert today
+          d['baseline']={k:sum(x.get(k,0) for x in today) for k in ('sum','views','clicks','atbs','orders','canceled','sumPrice')}
+          d['observed_at']=stamp()
+          if sum(x['orders'] for x in today)!=0:
+           d['status']='blocked fresh recipient order';save();raise SystemExit('Fresh order, no pause')
+          p=pair(active_ids)
+          expected={int(nm):bid for nm,bid in auth['expected_members'].items()}
+          if not well(p,ad,z) or any(set(p[v][ad]['members'])!=set(expected) or any(p[v][ad]['members'][nm].get('search')!=bid for nm,bid in expected.items()) for v in ('v2','v3')):
+           d['status']='blocked exact roster guard';save();raise SystemExit('Roster changed, no pause')
+          d['side_before']={str(nm):other_zones(p,nm,ad) for nm in expected}
+          d.update(before=[p[v][ad]['status'] for v in ('v2','v3')],members_before=[p[v][ad]['members'] for v in ('v2','v3')],request_at=stamp(),status='sending');save()
+          if not allowed() or c.get(root)!=auth or not c.create(root+':operation',{'at':stamp(),'id':ad,'only':'pause'}):raise SystemExit('Authorization expired or existing operation')
+          code,j=req('GET','/adv/v0/pause',{'id':ad})
+          d.update(http=code,receipt_at=stamp(),status='requires reconciliation');out['wb_writes']+=1;save()
+          for delay in (3,7,15,30):
+           time.sleep(delay)
+           q=pair(active_ids)
+           if q and all(ad in q[v] for v in ('v2','v3')):
+            d['after']=[q[v][ad]['status'] for v in ('v2','v3')]
+            d['members_after']=[q[v][ad]['members'] for v in ('v2','v3')]
+            d['side_after']={str(nm):other_zones(q,nm,ad) for nm in expected}
+            d['peers_same']=all({k:{a:b for a,b in x.items() if a!='t'} for k,x in q[v].items() if k!=ad}=={k:{a:b for a,b in x.items() if a!='t'} for k,x in p[v].items() if k!=ad} for v in ('v2','v3'))
+            d['verified_at']=stamp()
+            d['actual_WB_timestamp']=[q[v][ad]['t'] for v in ('v2','v3')]
+            if d['after']==[11,11] and d['members_before']==d['members_after'] and d['side_after']==d['side_before'] and d['peers_same'] and q['v2'][ad]['settings']==p['v2'][ad]['settings']:
+             d['status']='verified';break
+            if code==400 and d['after']==[9,9] and d['members_before']==d['members_after'] and d['peers_same']:
+             d['status']='rejected_confirmed_no_change';break
+          out['status']='finished';out['checked_at']=stamp();save()
+          PY
