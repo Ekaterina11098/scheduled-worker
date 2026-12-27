@@ -1,0 +1,61 @@
+name: China read only 143 Guangzhou
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-143-gua-dec27.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read-only exact Guangzhou 143 stock and seven order statuses'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, datetime as dt, requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import Reader
+          c=Cache();key='china_agent:owner_readonly:v1:dec27-143-gua-price72'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T17:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_959a8a538408819181cd557a4d929dfa','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'moysklad_writes':0,'observed_at':stamp(),'scope':'143 Regina only'}
+          ids=[6585706272,6593494105,6597284406,6599154364,6602278515,6607633978,6611065293]
+          try:
+           r=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids},timeout=(12,45),allow_redirects=False)
+           out['status_http']=r.status_code
+           if r.status_code==200:
+            arr=r.json()['orders'];assert len(arr)==len(set(x['id'] for x in arr)) and {x['id']for x in arr}<=set(ids)
+            out['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x} for x in arr]
+            out['returned']=len(arr)
+          except Exception as e:out['status_error']=type(e).__name__
+          try:
+           r=requests.post('https://marketplace-api.wildberries.cn/api/v3/stocks/2373413',headers=hdr,json={'chrtIds':[2205272030]},timeout=(12,45),allow_redirects=False)
+           out['wb_stock_http']=r.status_code
+           if r.status_code==200:
+            arr=r.json()['stocks'];assert len(arr)==1 and arr[0]['chrtId']==2205272030
+            out['wb_gua_stock']={'warehouse':2373413,'amount':arr[0]['amount'],'observed_at':stamp()}
+          except Exception as e:out['wb_stock_error']=type(e).__name__
+          try:
+           m=Reader().stock(['143-ReginaBag-black'],'guangzhou')
+           assert m['coverage_complete'] and m['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2' and len(m['rows'])==1 and m['rows'][0]['article']=='143-ReginaBag-black'
+           row=m['rows'][0]
+           out['ms_gua_stock']={'stock':row['stock'],'reserve':row['reserve'],'free':row['stock']-row['reserve'],'observed_at':m['observed_at'],'warehouse':m['warehouse']}
+          except Exception as e:out['ms_stock_error']=type(e).__name__
+          out['observed_at']=stamp()
+          c.put(key+':result',out)
+          print('Read only scope result saved')
+          PY
