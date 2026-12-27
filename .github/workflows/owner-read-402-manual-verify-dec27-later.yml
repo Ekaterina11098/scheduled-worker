@@ -1,0 +1,55 @@
+name: China read only manual 402 verify
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-402-manual-verify-dec27-later.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Recheck manual 402 removal and campaign peers read only Dec27 later'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          c=Cache();key='china_agent:owner_readonly:v1:dec27-manual402-later'
+          assert dt.datetime.fromisoformat('2026-12-27T18:34:30+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T19:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_8d561f4ceae48191bdc24028ecd7041b','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          ids=[40933588,41055480]
+          out={'wb_writes':0,'observed_at':stamp(),'scope':ids}
+          try:
+           for ver,param in [('v2','ids'),('v3','advertIds')]:
+            r=requests.get('https://advert-api.wildberries.cn/api/advert/'+ver+'/adverts',headers=hdr,params={param:','.join(map(str,ids))},timeout=(12,40),allow_redirects=False)
+            out[ver+'_http']=r.status_code
+            if r.status_code!=200:raise RuntimeError('Read '+ver+' HTTP '+str(r.status_code))
+            j=r.json()
+            if ver=='v2':
+             out[ver]={str(x['id']):{'members':{str(y['nm_id']):y['bids_kopecks']for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'t':x.get('timestamps')}for x in j['adverts']}
+            else:
+             out[ver]={str(x['advertId']):{'members':{str(y['nmId']):{z['type']:z['value'] for z in y['bids']}for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')}for x in j['adverts']}
+            assert set(out[ver])==set(map(str,ids))
+           snap=c.get('china_agent:hourly_sales_api:v1:snapshot:2026-12-27T21:MSK')
+           orig=snap['advertising']['campaigns']['40933588']
+           expected={str(y['nm_id']):y['bids_kopecks']for y in orig['nm_settings'] if y['nm_id']!=1473243933}
+           a,b=out['v2']['40933588'],out['v3']['40933588']
+           out['check402']={'prior_count':len(orig['nm_settings']),'current_count':len(a['members']),'absent_v2':'1473243933' not in a['members'],'absent_v3':'1473243933' not in b['members'],'peers_same':expected==a['members'] and set(expected)==set(b['members']) and all(b['members'][nm].get('recommendations')==bid['recommendations'] for nm,bid in expected.items()),'status_active':a['status']==b['status']==9,'campaign_settings_same':a['settings']==orig['settings']}
+           out['check41055480']={'count_v2':len(out['v2']['41055480']['members']),'count_v3':len(out['v3']['41055480']['members']),'642_present_v2':'1473246048' in out['v2']['41055480']['members'],'642_present_v3':'1473246048' in out['v3']['41055480']['members'],'422_present_v2':'1473242569' in out['v2']['41055480']['members'],'422_present_v3':'1473242569' in out['v3']['41055480']['members']}
+           out['status']='complete'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only campaign roster check')
+          PY
