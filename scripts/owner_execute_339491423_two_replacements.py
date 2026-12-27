@@ -2,18 +2,18 @@
 import os,copy,json,collections
 import fbs_document_chain as m
 
-SID="WB-GI-339491423"
+SID="WB-GI-340091749"
 REPLACE={
- "360-CelesteBag-coffee":"683-CelineaBag-brown",
- "362-CelineaBag-black":"0-NoelBag-green",
+ "375-ReginaBag-zbrown":"584-ReginaBag-dblack",
+ "377-CelineaBag-burgundy":"683-CelineaBag-brown",
 }
-APPROVAL_ID="owner-approved-339491423-two-replacements-20261226-01"
+APPROVAL_ID="owner-approved-340091749-two-replacements-20261227-01"
 KEY=m.PREFIX+SID
 
 class OwnerWorker(m.Worker):
  def order_annotation(self,supply,route=None):
   result=super().order_annotation(supply,route)
-  result["description"]+=" | замена в МС: 360-CelesteBag-coffee (1) -> 683-CelineaBag-brown (1); 362-CelineaBag-black (1) -> 0-NoelBag-green (1). По согласованию владельца 26.12.2026"
+  result["description"]+=" | замена в МС: 375-ReginaBag-zbrown (1) -> 584-ReginaBag-dblack (1); 377-CelineaBag-burgundy (1) -> 683-CelineaBag-brown (1). По согласованию владельца 27.12.2026"
   return result
 
 t=m.Transport();db=m.Cache(t);cfg=db.get(m.CONFIG)
@@ -32,7 +32,7 @@ supplies=[s for s in w.supplies() if s.get("id")==SID]
 if len(supplies)!=1 or supplies[0].get("done") is not True:
  raise m.Stop("Target WB supply missing or not closed")
 s=supplies[0]
-if s.get("closedAt")!="2026-12-25T12:14:28Z":
+if s.get("closedAt")!="2026-12-26T07:03:29Z":
  raise m.Stop("Supply closure changed")
 ext=cfg.get("document_prefix","fbs-china")+":"+SID
 for typ in m.TYPES:
@@ -41,7 +41,7 @@ for typ in m.TYPES:
 if w.ms_rows("entity/customerorder",{"filter":"name="+SID}):
  raise m.Stop("Manual order already exists")
 original_positions,ids=w.positions(s)
-if len(ids)!=206 or sum(p["quantity"] for p in original_positions)!=206 or len(original_positions)!=66:
+if len(ids)!=178 or sum(p["quantity"] for p in original_positions)!=178 or len(original_positions)!=69:
  raise m.Stop("Unexpected WB order count/positions")
 if len(set(getattr(w,"_source_warehouse_ids",{}).values()))!=1 or set(w._source_warehouse_ids.values())!={2126188}:
  raise m.Stop("Unexpected WB source warehouse")
@@ -65,7 +65,7 @@ for article,ref in to_refs.items():
  if len(matches)>1:raise m.Stop("Duplicate target product")
  if matches:matches[0]["quantity"]+=1
  else:positions.append({"quantity":1,"price":0,"discount":0,"vat":0,"vatEnabled":False,"assortment":ref})
-if sum(p["quantity"] for p in positions)!=206:raise m.Stop("Quantity changed by substitution")
+if sum(p["quantity"] for p in positions)!=178:raise m.Stop("Quantity changed by substitution")
 expected=collections.Counter()
 for p in positions:expected[m.href(p["assortment"])]+=p["quantity"]
 if any(q<=0 for q in expected.values()):raise m.Stop("Invalid quantities")
@@ -84,7 +84,7 @@ state["owner_accounting_substitution"]={
  "original_wb_articles":{a:1 for a in REPLACE},
  "replacement_articles":{article:1 for article in REPLACE.values()},
  "mapping":REPLACE,"original_positions":original_positions,
- "original_wb_total":206,"moysklad_total":206,
+ "original_wb_total":178,"moysklad_total":178,
  "reason":"Owner-confirmed 2 unavailable variants substituted in MS only; WB source unchanged",
  "repeat_execution_forbidden":True
 }
@@ -107,7 +107,7 @@ for typ in m.TYPES:
  if doc.get("applicable") is not True or actual!=expected or doc.get("description")!=annotation["description"]:
   raise m.Stop("Readback mismatch "+typ)
  verified[typ]={"name":doc.get("name"),"id":uid,"posted":True,"quantity":sum(p.get("quantity",0) for p in rows)}
-print(json.dumps({"result":"complete","supply_id":SID,"wb_total":206,"ms_total":206,"substitutions":REPLACE,
+print(json.dumps({"result":"complete","supply_id":SID,"wb_total":178,"ms_total":178,"substitutions":REPLACE,
  "source_store":result.get("warehouse_routing",{}).get("source_store"),
  "return_store":result.get("warehouse_routing",{}).get("return_store"),
  "documents":verified,"comment":annotation["description"],"ledger_status":result["status"],"completed_at":result.get("completed_at")},ensure_ascii=False),flush=True)
