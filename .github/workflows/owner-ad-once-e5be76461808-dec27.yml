@@ -1,0 +1,177 @@
+name: Scoped owner-approved China 27 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-e5be76461808-dec27.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Apply exact owner approved 1880 budget and 531 search rollback Dec27'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, time, json, copy, datetime as dt, requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          ROOT='china_agent:owner_ad_once:e5be76461808-dec27'
+          AUTH={'owner':'Sentinel_e5be76461808819196a89ce5df1bf975','reconnect':'Sentinel_073b57c679cc8191a66e4c204da81151','at':'2026-12-27T09:13:53+00:00','expiry':'2026-12-27T10:30:00+00:00','deposits':{'40933588':860,'41270309':820,'41155909':100,'41187173':100},'only_bid':[1473243902,41298169,'search',32,31,41270309,'recommendations',28],'no_auto_return':True,'no_other_writes':True}
+          BASE={40933588:1481,41270309:1469,41155909:232,41187173:20}
+          IDS=list(BASE)
+          NM=1473243902; SEARCH=41298169; REC=41270309
+          EXACT={'bids':[{'advert_id':SEARCH,'nm_bids':[{'nm_id':NM,'bid_kopecks':31,'placement':'search'}]}]}
+          def allowed():
+           return dt.datetime.fromisoformat(AUTH['at']) <= dt.datetime.now(dt.timezone.utc) < dt.datetime.fromisoformat(AUTH['expiry'])
+          def main():
+           assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main'
+           assert os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and allowed()
+           c=Cache()
+           if c.get(ROOT) is not None or c.get(ROOT+':started') is not None: raise SystemExit('Existing scope, no replay')
+           if not c.create(ROOT,AUTH): raise SystemExit('Existing scope, no replay')
+           for _ in range(6):
+            if c.get(ROOT)==AUTH: break
+            time.sleep(1)
+           else: raise SystemExit('Approval readback unavailable')
+           validate_identity(c,WB())
+           if not c.create(ROOT+':started',{'at':stamp(),'approval':AUTH['owner']}): raise SystemExit('Existing scope, no replay')
+           out={'status':'checking','approval':AUTH['owner'],'opened':stamp(),'wb_writes':0,'items':[],'no_other_writes':True}
+           def save():
+            data=json.loads(json.dumps(out))
+            try:c.put(ROOT+':result',data)
+            except RuntimeError as err:
+             if str(err)!='State readback mismatch':raise
+             for _ in range(6):
+              time.sleep(1)
+              if c.get(ROOT+':result')==data:return
+             raise
+           def req(method,path,params=None,body=None,domain='ru'):
+            # Narrow write paths and exact terms, including source of funds.
+            allowed_reads={('GET','/api/advert/v2/adverts'),('GET','/api/advert/v3/adverts'),('GET','/api/advert/v1/config'),('POST','/api/advert/v1/bids/min'),('GET','/adv/v1/balance'),('POST','/api/advert/v2/budget'),('GET','/adv/v1/payments')}
+            if (method,path) not in allowed_reads:
+             assert allowed() and c.get(ROOT)==AUTH
+             assert (method=='PATCH' and path=='/api/advert/v1/bids' and body==EXACT and domain=='cn') or (method=='POST' and path=='/adv/v1/budget/deposit' and domain=='ru' and params and str(params.get('id')) in AUTH['deposits'] and body=={'sum':AUTH['deposits'][str(params['id'])],'type':body.get('type')} and body['type'] in (0,1))
+            time.sleep(1.4)
+            try:
+             r=requests.request(method,'https://advert-api.wildberries.'+domain+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,json=body,timeout=(8,35),allow_redirects=False)
+             try:j=r.json()
+             except ValueError:j=None
+             return r.status_code,j
+            except requests.RequestException:return 0,None
+           def read(method,path,params=None,body=None,domain='ru'):
+            h,j=req(method,path,params,body,domain)
+            if h!=200 or not isinstance(j,dict):raise RuntimeError('Read '+path+' HTTP '+str(h))
+            return j
+           def pair(ids):
+            data={}
+            for v,k in [('v2','ids'),('v3','advertIds')]:
+             j=read('GET','/api/advert/'+v+'/adverts',{k:','.join(map(str,ids))},domain='cn')
+             if v=='v2':
+              data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks'] for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'bid_type':x.get('bid_type'),'t':x.get('timestamps')}for x in j['adverts']}
+             else:
+              data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value']for z in y['bids']}for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')}for x in j['adverts']}
+             assert set(data[v])==set(ids)
+            return data
+           def norm(p):
+            return {v:{str(k):{a:b for a,b in x.items() if a!='t'}for k,x in d.items()}for v,d in p.items()}
+           def well(p,cid,zone):
+            a,b=p['v2'][cid],p['v3'][cid]
+            return a['status']==b['status']==9 and a['currency']==b['currency']=='CNY' and a['settings']['payment_type']=='cpc' and a['settings']['placements']=={'search':zone=='search','recommendations':zone=='recommendations'} and set(a['members'])==set(b['members'])
+           def rates(p,cid,nm,zone):return [p[v][cid]['members'].get(nm,{}).get(zone) for v in ('v2','v3')]
+           def budgets(ids):
+            rows=read('POST','/api/advert/v2/budget',body={'advertIds':ids})['adverts']
+            assert {x['advertId']for x in rows}==set(ids) and all(x['currency']=='CNY' and x['total']>=0 for x in rows)
+            return {x['advertId']:x['total']for x in rows}
+           def wallet():
+            j=read('GET','/adv/v1/balance');assert j['currency']=='CNY'
+            return {k:j.get(k,0)for k in ('currency','balance','net','bonus')}
+           def guard():
+            assert allowed() and c.get(ROOT)==AUTH
+           def claim(key,d):
+            guard()
+            assert c.create(ROOT+':'+key,json.loads(json.dumps(d))),'Existing operation receipt, do not replay'
+            out['wb_writes']+=1;save()
+           def err(e):return str(e) if isinstance(e,(AssertionError,RuntimeError,ValueError))else type(e).__name__
+           # Independent approved bid; an uncertain bid must never be resubmitted.
+           b={'kind':'bid','campaign':SEARCH,'nm':NM,'zone':'search','status':'checking'}
+           out['items'].append(b)
+           try:
+            p=pair([SEARCH,REC])
+            assert well(p,SEARCH,'search') and well(p,REC,'recommendations'),'Wrong campaign/zone/currency'
+            assert p['v2'][SEARCH]['bid_type']=='manual' and p['v2'][REC]['bid_type']=='manual','Not manual'
+            b.update(before=rates(p,SEARCH,NM,'search'),side_before=rates(p,REC,NM,'recommendations'),members=len(p['v2'][SEARCH]['members']))
+            assert b['side_before']==[28,28],'REC side not at agreed .28'
+            if b['before']==[31,31]:
+             b.update(status='already_target',after=[31,31],side_after=[28,28],verified_at=stamp());save()
+            else:
+             assert b['before']==[32,32],'Unexpected current search rate'
+             cfg=read('GET','/api/advert/v1/config',domain='cn')
+             assert cfg['currency']=='CNY' and 31%cfg['cpcStep']==0
+             quote=read('POST','/api/advert/v1/bids/min',body={'advert_id':SEARCH,'nm_ids':[NM],'payment_type':'cpc','placement_types':['search']},domain='cn')
+             v=[x['value']for a in quote['bids']if a['nm_id']==NM for x in a['bids']if x['type']=='search'and x['currency']=='CNY']
+             assert len(v)==1 and 0<v[0]<=31,'Bid minimum changed'
+             q=pair([SEARCH,REC]);assert norm(q)==norm(p),'Concurrent setting change'
+             expected=copy.deepcopy(norm(p))
+             for version in ('v2','v3'):expected[version][str(SEARCH)]['members'][NM]['search']=31
+             b.update(status='submitting',request_at=stamp(),minimum=v[0]);claim('bid:531',b)
+             h,j=req('PATCH','/api/advert/v1/bids',body=EXACT,domain='cn');b.update(http=h,status='requires_reconciliation',receipt_at=stamp());save()
+             for delay in (3,7,15,30):
+              time.sleep(delay)
+              try:q=pair([SEARCH,REC])
+              except Exception:continue
+              b.update(after=rates(q,SEARCH,NM,'search'),side_after=rates(q,REC,NM,'recommendations'),peers_same=norm(q)==expected)
+              if h==200 and b['peers_same'] and b['after']==[31,31] and b['side_after']==[28,28]:
+               b.update(status='verified',verified_at=stamp(),timestamp_v2=q['v2'][SEARCH]['t'],timestamp_v3=q['v3'][SEARCH]['t']);break
+             save()
+           except Exception as e:
+            b.update(status='unverified_do_not_repeat' if b.get('request_at') else 'blocked',error=err(e));save()
+           # Independent budget package. Recheck all campaigns and wallet before first deposit.
+           try:
+            p=pair(IDS);base=budgets(IDS);w0=wallet();cfg=read('GET','/api/advert/v1/config')
+            assert cfg['currency']=='CNY' and all(p['v2'][i]['status']==p['v3'][i]['status']==9 and p['v2'][i]['currency']==p['v3'][i]['currency']=='CNY' for i in IDS),'Inactive or wrong currency'
+            assert all(base[i]<=BASE[i]+2 for i in IDS),'Possible prior funding: no replay'
+            policy=c.get('china_agent:budget_owner_policy:v1') or {};assert not any(str(i) in policy.get('do_not_fund',{})for i in IDS),'Campaign funding hold'
+            funds={0:w0['balance'],1:w0['net']};sources={}
+            for i in IDS:
+             amount=AUTH['deposits'][str(i)];assert cfg['minTopUp']<=amount*100,'Top-up minimum changed'
+             source=0 if funds[0]>=amount else 1 if funds[1]>=amount else None
+             assert source is not None,'Insufficient unified funds';funds[source]-=amount;sources[i]=source
+            out.update(budget_before=base,wallet_before=w0,planned_total=1880);save()
+            for i in IDS:
+             amount=AUTH['deposits'][str(i)];source=sources[i];field='balance' if source==0 else 'net'
+             d={'kind':'funding','campaign':i,'amount':amount,'source':source,'status':'checking'};out['items'].append(d)
+             before=budgets([i])[i];wb=wallet();pp=pair([i])
+             assert before<=base[i]+2 and wb[field]>=amount,'Concurrent funding or insufficient funds'
+             for version in ('v2','v3'):
+              assert norm(pp)[version][str(i)]==norm(p)[version][str(i)],'Concurrent campaign settings change'
+             d.update(before=before,wallet_before=wb,status='submitting',request_at=stamp());claim('deposit:'+str(i),d)
+             h,j=req('POST','/adv/v1/budget/deposit',{'id':i},{'sum':amount,'type':source})
+             d.update(http=h,receipt=j if isinstance(j,dict) and set(j)<= {'total','currency'} else None,receipt_at=stamp(),status='requires_reconciliation');save()
+             for delay in (2,4,8,12,20):
+              time.sleep(delay)
+              try:after=budgets([i])[i];wa=wallet()
+              except Exception:continue
+              d.update(after=after,wallet_after=wa,account_debit=wb[field]-wa[field])
+              if h==200 and d['account_debit']==amount and before+amount-10<=after<=before+amount+1:
+               ap=pair([i]);d['campaign_same']=norm(ap)==norm(pp)
+               if d['campaign_same']:
+                d.update(status='verified',verified_at=stamp());break
+             save()
+             if d['status']!='verified':raise RuntimeError('Deposit not uniquely verified; stop package, no retry')
+            out.update(budget_after=budgets(IDS),wallet_after=wallet(),budget_total_verified=sum(x['amount']for x in out['items']if x['kind']=='funding' and x['status']=='verified'))
+           except Exception as e:
+            out['budget_error']=err(e)
+            out['budget_total_verified']=sum(x['amount']for x in out['items']if x['kind']=='funding' and x['status']=='verified')
+           out.update(status='finished',checked_at=stamp());save()
+           print(json.dumps({'status':out['status'],'wb_writes':out['wb_writes'],'budget_total_verified':out.get('budget_total_verified'),'bid':b['status'],'budget_error':out.get('budget_error')}))
+          if __name__=='__main__':main()
+          PY
