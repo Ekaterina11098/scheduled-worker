@@ -25,3 +25,5 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           PYTHONPATH: scripts
         run: python -u scripts/audit_339491423_replacements.py
+
+# Recheck 178 original WB units.
