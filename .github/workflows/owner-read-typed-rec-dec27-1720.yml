@@ -1,0 +1,50 @@
+name: China read only typed attribution 27 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-typed-rec-dec27-1720.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China typed attribution for 332 control'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB()
+          key='china_agent:owner_read_typed_rec:2026-12-27-1720'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-27T14:55:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_3eb20d97631c8191932164be392aa42e','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-20','endDate':'2026-12-27'},timeout=(20,55),allow_redirects=False)
+          except requests.exceptions.ConnectTimeout:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-20','endDate':'2026-12-27'},timeout=(20,55),allow_redirects=False)
+          observed=stamp()
+          if r.status_code!=200:
+           c.put(key+':result',{'status':'blocked','http':r.status_code,'observed_at':observed,'wb_writes':0});raise SystemExit('Official read HTTP '+str(r.status_code))
+          rows=r.json().get('rows')
+          assert isinstance(rows,list) and all(x.get('advertId') in ids and x.get('currency')=='CNY' for x in rows)
+          counts={}
+          for cid in ids:
+           group=[x for x in rows if x['advertId']==cid]
+           counts[str(cid)]=len(group)
+           c.put(key+':'+str(cid),{'status':'complete','rows':group,'observed_at':observed,'period':['2026-12-20','2026-12-27'],'wb_writes':0})
+          c.put(key+':result',{'status':'complete','http':200,'observed_at':observed,'rows':len(rows),'coverage':counts,'wb_writes':0})
+          print('Read only V4: '+str(len(rows))+' rows')
+          PY
