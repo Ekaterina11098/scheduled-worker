@@ -1,0 +1,127 @@
+name: Scoped owner-approved China three minimum bids
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-688-min-read-reconcile-dec27.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Apply 688 exact minimum only after read-only minimum quote reconciliation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,json,copy,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          ROOT='china_agent:owner_ad_once:688-min-dec27-reconcile'
+          AUTH={'owner':'Sentinel_831f116518b88191b74f98df153ad8e9','at':'2026-12-27T15:24:01+00:00','expiry':'2026-12-27T16:00:00+00:00','scope':[{'nm':1473243098,'campaign':41055480,'zone':'recommendations','old':29,'new':28,'condition':'Original attempt blocked BEFORE write by CN minimum read HTTP400. Official RU read-only alternate quote; only execute once if exact minimum .28, current dual roster and no direct/linked orders confirmed'}],'no_auto_return':True,'no_other_writes':True,'no_deposit':True}
+          c=Cache()
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def allowed():return dt.datetime.fromisoformat(AUTH['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(AUTH['expiry'])
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and allowed()
+          if c.get(ROOT) is not None or c.get(ROOT+':started') is not None or not c.create(ROOT,AUTH):raise SystemExit('Existing scope, no replay')
+          for _ in range(6):
+           if c.get(ROOT)==AUTH:break
+           time.sleep(1)
+          else:raise SystemExit('Approval readback unavailable')
+          validate_identity(c,WB())
+          prev=c.get('china_agent:owner_ad_once:576-562-688-dec27-1824:result')
+          assert prev and prev['status']=='finished' and prev['wb_writes']==2 and any(d['nm']==1473243098 and d['status']=='blocked' and d['error']=='Read /api/advert/v1/bids/min HTTP 400' and not d.get('request_at') for d in prev['items'])
+          assert c.get('china_agent:owner_ad_once:576-562-688-dec27-1824:bid:1473243098') is None
+          assert c.create(ROOT+':started',{'at':stamp(),'approval':AUTH['owner']})
+          output={'status':'checking','approval':AUTH,'opened':stamp(),'wb_writes':0,'items':[]}
+          def save():
+           data=json.loads(json.dumps(output))
+           try:c.put(ROOT+':result',data)
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(ROOT+':result')==data:return
+            raise
+          def exact(i):return {'bids':[{'advert_id':i['campaign'],'nm_bids':[{'nm_id':i['nm'],'bid_kopecks':i['new'],'placement':i['zone']}]}]}
+          def req(method,path,params=None,body=None,domain='cn'):
+           if (method,path) not in {('GET','/api/advert/v2/adverts'),('GET','/api/advert/v3/adverts'),('GET','/api/advert/v1/config'),('POST','/api/advert/v1/bids/min')}:
+            assert allowed() and c.get(ROOT)==AUTH and method=='PATCH' and path=='/api/advert/v1/bids' and body in [exact(i) for i in AUTH['scope']] and domain=='cn'
+           time.sleep(1.4)
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.'+domain+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,json=body,timeout=(8,35),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def read(method,path,params=None,body=None,domain='cn'):
+           h,j=req(method,path,params,body,domain)
+           if h!=200 or not isinstance(j,dict):raise RuntimeError('Read '+path+' HTTP '+str(h))
+           return j
+          def pair():
+           data={}
+           for v,k in [('v2','ids'),('v3','advertIds')]:
+            j=read('GET','/api/advert/'+v+'/adverts',{k:','.join(map(str,ids))})
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks']for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'bid_type':x.get('bid_type'),'t':x.get('timestamps')}for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value']for z in y['bids']}for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')}for x in j['adverts']}
+            assert set(data[v])==set(ids)
+           return data
+          def norm(p):return {v:{cid:{k:x for k,x in row.items()if k!='t'} for cid,row in groups.items()}for v,groups in p.items()}
+          def rates(p,i):
+           cid,nm,zone=i['campaign'],i['nm'],i['zone']
+           a,b=p['v2'][cid],p['v3'][cid]
+           assert a['status']==b['status']==9 and a['currency']==b['currency']=='CNY' and a['settings']['payment_type']=='cpc' and a['bid_type']=='manual'
+           assert a['settings']['placements']=={'search':zone=='search','recommendations':zone=='recommendations'} and set(a['members'])==set(b['members'])
+           assert not any(nm in x['members'] for v in ('v2','v3') for k,x in p[v].items() if k!=cid and x['status']==9),'Unexpected additional active membership'
+           return [p[v][cid]['members'].get(nm,{}).get(zone) for v in ('v2','v3')]
+          for i in AUTH['scope']:
+           d=dict(i,status='checking')
+           output['items'].append(d)
+           try:
+            st=c.get('china_agent:owner_read_typed_rec:2026-12-27-1820:'+str(i['campaign']))
+            assert st and st['status']=='complete' and st['wb_writes']==0 and dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(st['observed_at'])<dt.timedelta(minutes=35),'Fresh type stats missing'
+            today=[x for x in st['rows'] if x['nmId']==i['nm'] and x['date']=='2026-12-27']
+            assert today and sum(x['orders']-x['canceled'] for x in today)==0,'New current target attribution, evaluate again'
+            d.update(typed_at=st['observed_at'],today_target_orders=sum(x['orders']-x['canceled'] for x in today))
+            p=pair();d['before']=rates(p,i);d['count_before']=len(p['v2'][i['campaign']]['members'])
+            if d['before']==[i['new'],i['new']]:
+             d.update(status='already_target',after=d['before'],verified_at=stamp());save();continue
+            assert d['before']==[i['old'],i['old']],'Unexpected current bid'
+            cfg=read('GET','/api/advert/v1/config');assert cfg['currency']=='CNY' and i['new']%cfg['cpcStep']==0
+            quote=read('POST','/api/advert/v1/bids/min',body={'advert_id':i['campaign'],'nm_ids':[i['nm']],'payment_type':'cpc','placement_types':[i['zone']]},domain='ru')
+            vals=[x['value'] for a in quote['bids'] if a['nm_id']==i['nm'] for x in a['bids'] if x['type']==i['zone'] and x['currency']=='CNY']
+            assert vals==[i['new']],'Expected exact minimum differs'
+            q=pair();assert norm(q)==norm(p),'Concurrent setting change before send'
+            expected=copy.deepcopy(norm(p))
+            for v in ('v2','v3'):expected[v][i['campaign']]['members'][i['nm']][i['zone']]=i['new']
+            d.update(status='submitting',request_at=stamp(),minimum=vals[0])
+            assert allowed() and c.get(ROOT)==AUTH and c.create(ROOT+':bid:'+str(i['nm']),json.loads(json.dumps(d))),'Existing operation receipt, no replay'
+            output['wb_writes']+=1;save()
+            h,j=req('PATCH','/api/advert/v1/bids',body=exact(i))
+            d.update(http=h,status='requires_reconciliation',receipt_at=stamp());save()
+            for delay in (3,7,15,30):
+             time.sleep(delay)
+             try:q=pair()
+             except Exception:continue
+             d.update(after=rates(q,i),count_after=len(q['v2'][i['campaign']]['members']),peers_same=norm(q)==expected)
+             if h==200 and d['after']==[i['new'],i['new']] and d['peers_same']:
+              d.update(status='verified',verified_at=stamp(),timestamp_v2=q['v2'][i['campaign']]['t'],timestamp_v3=q['v3'][i['campaign']]['t']);break
+             if h==400 and d['after']==d['before'] and norm(q)==norm(p):
+              d.update(status='rejected_confirmed_no_change',verified_at=stamp());break
+            save()
+            if d['status'] not in ('verified','rejected_confirmed_no_change'):break
+           except Exception as e:
+            d.update(status='unverified_do_not_repeat' if d.get('request_at') else 'blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__);save()
+            if d.get('request_at'):break
+          output.update(status='finished',checked_at=stamp());save()
+          print(json.dumps({'status':output['status'],'wb_writes':output['wb_writes'],'items':[{k:x.get(k)for k in ('nm','status','http','verified_at','error')}for x in output['items']]}))
+          PY
