@@ -1,0 +1,149 @@
+name: Scoped owner-approved China three minimum bids
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ad-once-529-dec27-1838.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  apply:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Apply exact approved 529 search diagnostic pause Dec27'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,json,copy,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          ROOT='china_agent:owner_ad_once:529-dec27-1838'
+          AUTH=json.loads("{\"owner\":\"Sentinel_7dd70936619c8191acf9425fe2f27c19\",\"at\":\"2026-12-27T15:38:28+00:00\",\"expiry\":\"2026-12-27T16:30:00+00:00\",\"scope\":[{\"nm\":1473243818,\"campaign\":41298169,\"zone\":\"search\",\"old\":29,\"new\":null,\"side\":[40933588,\"recommendations\",28],\"condition\":\"Explicit owner approved 24h search-only pause accepting linked risk; REC .28, price216, photo/actions retain\"}],\"no_auto_return\":true,\"no_other_writes\":true,\"no_deposit\":true}")
+          c=Cache()
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          def allowed():return dt.datetime.fromisoformat(AUTH['at'])<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat(AUTH['expiry'])
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_REF')=='refs/heads/main' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1' and allowed()
+          if c.get(ROOT) is not None or c.get(ROOT+':started') is not None or not c.create(ROOT,AUTH):raise SystemExit('Existing scope, no replay')
+          for _ in range(6):
+           if c.get(ROOT)==AUTH:break
+           time.sleep(1)
+          else:raise SystemExit('Approval readback unavailable')
+          validate_identity(c,WB())
+          for _ in range(6):
+           previous=c.get('china_agent:owner_ad_once:search-three-dec27-1836:result')
+           if previous and previous['status']=='finished':break
+           time.sleep(2)
+          else:raise SystemExit('Previous package not reconciled')
+          assert all(d['status'] in ('verified','already_target','rejected_confirmed_no_change','blocked') and (d['status']!='blocked' or not d.get('request_at')) for d in previous['items']),'Previous write unresolved'
+          pp=c.get('china_agent:prices:v1')
+          pr=[x for x in pp['rows'] if x.get('nmID')==1473243818]
+          assert len(pr)==1 and pr[0]['currencyIsoCode4217']=='CNY' and {z['discountedPrice'] for z in pr[0]['sizes']}=={216}
+          assert c.create(ROOT+':started',{'at':stamp(),'approval':AUTH['owner']})
+          output={'status':'checking','approval':AUTH,'opened':stamp(),'wb_writes':0,'items':[]}
+          def save():
+           data=json.loads(json.dumps(output))
+           try:c.put(ROOT+':result',data)
+           except RuntimeError as err:
+            if str(err)!='State readback mismatch':raise
+            for _ in range(6):
+             time.sleep(1)
+             if c.get(ROOT+':result')==data:return
+            raise
+          def exact(i):return {'nms':[{'advert_id':i['campaign'],'nms':{'add':[],'delete':[i['nm']]}}]} if i['new'] is None else {'bids':[{'advert_id':i['campaign'],'nm_bids':[{'nm_id':i['nm'],'bid_kopecks':i['new'],'placement':i['zone']}]}]}
+          def req(method,path,params=None,body=None,domain='cn'):
+           if (method,path) not in {('GET','/api/advert/v2/adverts'),('GET','/api/advert/v3/adverts'),('GET','/api/advert/v1/config'),('POST','/api/advert/v1/bids/min'),('GET','/api/advert/v4/fullstats')}:
+            assert allowed() and c.get(ROOT)==AUTH and method=='PATCH' and ((path=='/api/advert/v1/bids' and domain=='cn' and body in [exact(i) for i in AUTH['scope'] if i['new'] is not None]) or (path=='/adv/v0/auction/nms' and domain=='ru' and body in [exact(i) for i in AUTH['scope'] if i['new'] is None]))
+           time.sleep(1.4)
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.'+domain+path,headers={'Authorization':os.environ['WB_TOKEN_3']},params=params,json=body,timeout=(8,35),allow_redirects=False)
+            try:j=r.json()
+            except ValueError:j=None
+            return r.status_code,j
+           except requests.RequestException:return 0,None
+          def read(method,path,params=None,body=None):
+           h,j=req(method,path,params,body)
+           if h!=200 or not isinstance(j,dict):raise RuntimeError('Read '+path+' HTTP '+str(h))
+           return j
+          def pair():
+           data={}
+           for v,k in [('v2','ids'),('v3','advertIds')]:
+            j=read('GET','/api/advert/'+v+'/adverts',{k:','.join(map(str,ids))})
+            if v=='v2':
+             data[v]={x['id']:{'members':{y['nm_id']:y['bids_kopecks']for y in x['nm_settings']},'status':x['status'],'currency':x['currency'],'settings':x['settings'],'bid_type':x.get('bid_type'),'t':x.get('timestamps')}for x in j['adverts']}
+            else:
+             data[v]={x['advertId']:{'members':{y['nmId']:{z['type']:z['value']for z in y['bids']}for y in x['nms']},'status':x['status'],'currency':x['currency'],'t':x.get('timestamps')}for x in j['adverts']}
+            assert set(data[v])==set(ids)
+           return data
+          def norm(p):return {v:{cid:{k:x for k,x in row.items()if k!='t'} for cid,row in groups.items()}for v,groups in p.items()}
+          def rates(p,i):
+           cid,nm,zone=i['campaign'],i['nm'],i['zone']
+           a,b=p['v2'][cid],p['v3'][cid]
+           assert a['status']==b['status']==9 and a['currency']==b['currency']=='CNY' and a['settings']['payment_type']=='cpc' and a['bid_type']=='manual'
+           assert a['settings']['placements']=={'search':zone=='search','recommendations':zone=='recommendations'} and set(a['members'])==set(b['members'])
+           for v in ('v2','v3'):
+            other={k:x['members'][nm] for k,x in p[v].items() if k!=cid and nm in x['members'] and x['status']==9}
+            if i['side'] is None:assert other=={},'Unexpected additional active membership'
+            else:
+             sc,sz,sb=i['side']
+             assert set(other)=={sc} and other[sc].get(sz)==sb,'Expected side bid missing/changed'
+           return [p[v][cid]['members'].get(nm,{}).get(zone) for v in ('v2','v3')]
+          # Record complete fresh statistics before the first bid write; no assumed post-pause source.
+          j=read('GET','/api/advert/v4/fullstats',{'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-20','endDate':'2026-12-27'})
+          rows=j.get('rows');obs=stamp()
+          assert isinstance(rows,list) and all(x.get('advertId') in ids and x.get('currency')=='CNY' for x in rows)
+          for cid in ids:c.put('china_agent:owner_read_typed_rec:2026-12-27-1839:'+str(cid),{'status':'complete','rows':[x for x in rows if x['advertId']==cid],'observed_at':obs,'period':['2026-12-20','2026-12-27'],'wb_writes':0})
+          c.put('china_agent:owner_read_typed_rec:2026-12-27-1839:result',{'status':'complete','http':200,'rows':len(rows),'observed_at':obs,'wb_writes':0})
+          for i in AUTH['scope']:
+           d=dict(i,status='checking')
+           output['items'].append(d)
+           try:
+            today=[x for x in rows if x['nmId']==i['nm'] and x['advertId']==i['campaign'] and x['date']=='2026-12-27']
+            assert today,'Missing target fresh statistics'
+            if i['new'] is None:assert sum(x['orders']-x['canceled'] for x in today)==0,'New target attribution, evaluate again'
+            if i['nm']==1473245494:assert sum(x['sum'] for x in today)>17.46,'Fresh expense not larger than one current lot q40 contribution; evaluate again'
+            d.update(typed_at=obs,today_target_orders=sum(x['orders']-x['canceled'] for x in today),baseline={k:sum(x.get(k,0) for x in today)for k in ('sum','views','clicks','atbs','orders','canceled','sumPrice')})
+            p=pair();d['before']=rates(p,i);d['count_before']=len(p['v2'][i['campaign']]['members'])
+            if d['before']==[i['new'],i['new']]:
+             d.update(status='already_target',after=d['before'],verified_at=stamp());save();continue
+            assert d['before']==[i['old'],i['old']],'Unexpected current bid'
+            vals=[None]
+            if i['new'] is not None:
+             cfg=read('GET','/api/advert/v1/config');assert cfg['currency']=='CNY' and i['new']%cfg['cpcStep']==0
+             kind='recommendation' if i['zone']=='recommendations' else 'search'
+             quote=read('POST','/api/advert/v1/bids/min',body={'advert_id':i['campaign'],'nm_ids':[i['nm']],'payment_type':'cpc','placement_types':[kind]})
+             vals=[x['value'] for a in quote['bids'] if a['nm_id']==i['nm'] for x in a['bids'] if x['type']==kind and x['currency']=='CNY']
+             assert len(vals)==1 and 0<vals[0]<=i['new'],'Approved rate below verified minimum'
+            q=pair();assert norm(q)==norm(p),'Concurrent setting change before send'
+            expected=copy.deepcopy(norm(p))
+            for v in ('v2','v3'):
+             if i['new'] is None:del expected[v][i['campaign']]['members'][i['nm']]
+             else:expected[v][i['campaign']]['members'][i['nm']][i['zone']]=i['new']
+            d.update(status='submitting',request_at=stamp(),minimum=vals[0])
+            assert allowed() and c.get(ROOT)==AUTH and c.create(ROOT+':bid:'+str(i['nm']),json.loads(json.dumps(d))),'Existing operation receipt, no replay'
+            output['wb_writes']+=1;save()
+            h,j=req('PATCH','/adv/v0/auction/nms',body=exact(i),domain='ru') if i['new'] is None else req('PATCH','/api/advert/v1/bids',body=exact(i))
+            d.update(http=h,status='requires_reconciliation',receipt_at=stamp());save()
+            for delay in (3,7,15,30):
+             time.sleep(delay)
+             try:q=pair()
+             except Exception:continue
+             d.update(after=rates(q,i),count_after=len(q['v2'][i['campaign']]['members']),peers_same=norm(q)==expected)
+             if h in (200,204) and d['after']==[i['new'],i['new']] and d['peers_same']:
+              d.update(status='verified',verified_at=stamp(),timestamp_v2=q['v2'][i['campaign']]['t'],timestamp_v3=q['v3'][i['campaign']]['t']);break
+             if h==400 and d['after']==d['before'] and norm(q)==norm(p):
+              d.update(status='rejected_confirmed_no_change',verified_at=stamp());break
+            save()
+            if d['status'] not in ('verified','rejected_confirmed_no_change'):break
+           except Exception as e:
+            d.update(status='unverified_do_not_repeat' if d.get('request_at') else 'blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__);save()
+            if d.get('request_at'):break
+          output.update(status='finished',checked_at=stamp());save()
+          print(json.dumps({'status':output['status'],'wb_writes':output['wb_writes'],'items':[{k:x.get(k)for k in ('nm','status','http','verified_at','error')}for x in output['items']]}))
+          PY
