@@ -1,0 +1,62 @@
+name: China read only FBS status audit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-fbs-dec27-1700.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only exact 165 China FBS statuses for Dec27 17:00'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt, os, requests, hashlib, json
+          from urllib.parse import urlparse
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert urlparse(os.environ['SUPABASE_URL']).hostname=='abxgjoqlddhtcmjcjwxw.supabase.co'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime(2026,12,27,14,55,tzinfo=dt.timezone.utc)
+          c=Cache()
+          key='china_agent:owner_readonly:v1:dec27-fbs1700'
+          source='china_agent:hourly_sales_api:v1:snapshot:2026-12-27T17:MSK'
+          validate_identity(c,WB())
+          rows=c.get(source)['orders']['0']['rows']
+          lo=dt.datetime.fromisoformat('2026-12-26T21:00:00+00:00')
+          hi=dt.datetime.fromisoformat('2026-12-27T14:00:00+00:00')
+          assert len(rows)==165
+          assert all(type(x.get('id')) is int and x.get('convertedCurrencyCode')==156 and not x.get('isZeroOrder',False) and lo<=dt.datetime.fromisoformat(x['createdAt'].replace('Z','+00:00'))<hi for x in rows)
+          ids=sorted({x['id'] for x in rows})
+          assert len(ids)==165 and ids[0]==6610027367 and ids[-1]==6614334721
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_309047ad98188191a6afc4efa3ed9eb5','wb_writes':0,'count':len(ids),'ids_sha256':hashlib.sha256(json.dumps(ids).encode()).hexdigest()}):raise SystemExit('Existing read')
+          def put(payload):
+              t=dt.datetime.now(dt.timezone.utc)
+              c.req('POST',{'on_conflict':'cache_key'},dict(cache_key=key+':result',payload=payload,updated_at=stamp(),expires_at=(t+dt.timedelta(days=7)).isoformat()),'resolution=merge-duplicates,return=representation')
+              assert c.get(key+':result')==payload
+          out={'observed_at':stamp(),'cutoff':hi.isoformat(),'requested_count':165,'source':source,'wb_writes':0}
+          try:
+              r=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'},json={'orders':ids},timeout=(12,60),allow_redirects=False)
+              out['http']=r.status_code
+              if r.status_code!=200:
+                  out.update(status='blocked',observed_at=stamp());put(out);raise SystemExit('Official read HTTP '+str(r.status_code))
+              raw=r.json().get('orders')
+              assert isinstance(raw,list)
+              got=[{k:x[k] for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x} for x in raw]
+              returned=[x['id'] for x in got]
+              assert len(returned)==len(set(returned)) and set(returned)<=set(ids)
+              out.update(rows=got,missing_ids=sorted(set(ids)-set(returned)),returned_count=len(returned),status='complete' if set(returned)==set(ids) else 'partial',observed_at=stamp())
+              put(out)
+              print('Official China FBS read complete; count',len(returned))
+          except requests.RequestException as e:
+              out.update(status='blocked',error=type(e).__name__,observed_at=stamp());put(out);raise SystemExit('Official read transport error')
+          PY
