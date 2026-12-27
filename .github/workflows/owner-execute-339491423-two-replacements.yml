@@ -1,7 +1,7 @@
-name: Execute approved China WB-GI-339491423 with two MS replacements
+name: Execute approved China WB-GI-340091749 with two MS replacements
 on:
   push:
-    branches: [owner/execute-339491423-two-replacements-20261226]
+    branches: [owner/execute-340091749-two-replacements-20261227]
     paths: [.github/workflows/owner-execute-339491423-two-replacements.yml]
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Execute only approved 206-unit chain with two SKU substitutions
+      - name: Execute only approved 178-unit chain with two SKU substitutions
         env:
           WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
           MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
