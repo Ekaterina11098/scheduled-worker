@@ -1,0 +1,95 @@
+name: Read Smolyuk sale preflight December28
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-smolyuk-preflight-20261228.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Smolyuk sale preflight December28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Read exact buyer warehouse products and duplicate checks
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SALE_TASK_ROOT: 'sale:smolyuk:20261228:256ba1017897:'
+        shell: python
+        run: |
+          import os,sys,re,collections,decimal,json
+          sys.path.insert(0,'scripts')
+          import fbs_document_chain as m
+          ROOT=os.environ['SALE_TASK_ROOT']
+          assert ROOT=='sale:smolyuk:20261228:256ba1017897:'
+          class ReadOnly(m.Transport):
+           def request(self,base,path,method='GET',body=None,params=None):
+            if base==m.WB or base==m.MS and method!='GET':raise m.Stop('Only MoySklad reads allowed')
+            return super().request(base,path,method,body,params)
+          t=ReadOnly();c=m.Cache(t);cfg=c.get(ROOT+'input')
+          def rows(path,params=None):
+           out=[];offset=0;size0=None
+           while True:
+            j=t.request(m.MS,path,params=dict(params or {},limit=1000,offset=offset));part=j['rows'];size=j['meta']['size']
+            assert size0 is None or size==size0,'Pagination changed'
+            size0=size;out+=part;offset+=len(part)
+            if offset==size:return out
+            assert part and offset<size and offset<50000,'Incomplete pagination'
+          def one(v,label):
+           assert len(v)==1,label+' missing or ambiguous: '+str(len(v))
+           return v[0]
+          def href(x):return m.href(x).split('?')[0]
+          out={'status':'running','at':m.now(),'business_writes':0}
+          try:
+           assert cfg and cfg['quantity']==49 and cfg['sum_rub']==78690 and cfg['sum_cny']==6557.5
+           stores=rows('entity/store');store=one([x for x in stores if x.get('name')==cfg['warehouse_name'] and not x.get('archived')],'warehouse')
+           org=t.request(m.MS,'entity/organization/'+cfg['organization_id']);assert org['name']==cfg['organization_name'] and not org.get('archived')
+           currency=t.request(m.MS,'entity/currency/'+cfg['currency_id']);assert currency['isoCode']=='CNY' and currency.get('default') is True
+           agents=rows('entity/counterparty',{'search':'Смолюк'})
+           active=[x for x in agents if not x.get('archived') and 'смолюк' in (x.get('name','')+' '+x.get('legalTitle','')).casefold()]
+           out.update(store=store,organization=org,currency=currency,counterparty_candidates=agents);c.put(ROOT+'preflight',out)
+           agent=one(active,'Smolyuk buyer')
+           products=rows('entity/product');mapped=[]
+           stockrows=rows('report/stock/all',{'filter':'store='+href(store)+';stockMode=all;quantityMode=all'})
+           stocks={href(x):x for x in stockrows}
+           grouped={}
+           for source in cfg['rows']:
+            num=source['number']
+            candidates=[p for p in products if not p.get('archived') and re.match(r'^'+re.escape(num)+r'(?=[^0-9]|$)',str(p.get('article','')))]
+            if len(candidates)!=1:
+             out.setdefault('mapping_conflicts',[]).append({'source':source,'candidates':[{'id':p['id'],'article':p.get('article'),'name':p.get('name')} for p in candidates]})
+             continue
+            p=candidates[0];z=grouped.setdefault(p['id'],{'product':m.meta(p),'article':p['article'],'name':p['name'],'quantity':0,'sum_rub':0,'sources':[]})
+            z['quantity']+=source['quantity'];z['sum_rub']+=source['sum_rub'];z['sources'].append(source)
+           if out.get('mapping_conflicts'):raise m.Stop('Product mapping needs review')
+           assert sum(x['quantity'] for x in grouped.values())==49 and sum(x['sum_rub'] for x in grouped.values())==78690
+           shortages=[]
+           for z in grouped.values():
+            s=stocks.get(href(z['product']));z['stock']=s.get('stock',0) if s else 0;z['reserve']=s.get('reserve',0) if s else 0
+            z['available']=z['stock']-z['reserve']
+            if z['available']<z['quantity']:shortages.append({'article':z['article'],'required':z['quantity'],'stock':z['stock'],'reserve':z['reserve']})
+           out['rows']=list(grouped.values());out['shortages']=shortages;c.put(ROOT+'preflight',out)
+           assert not shortages,'Insufficient warehouse stock'
+           units=[]
+           for z in grouped.values():
+            raw=decimal.Decimal(z['sum_rub'])*100/12/z['quantity'];floor=int(raw)
+            for n in range(z['quantity']):units.append({'id':z['product']['meta']['href'],'article':z['article'],'price':floor,'fraction':raw-floor,'n':n,'product':z['product']})
+           extra=655750-sum(x['price'] for x in units);assert 0<=extra<len(units)
+           for x in sorted(units,key=lambda x:(-x['fraction'],x['article'],x['n']))[:extra]:x['price']+=1
+           positions=[]
+           for (h,price),group in __import__('itertools').groupby(sorted(units,key=lambda x:(x['id'],x['price'])),key=lambda x:(x['id'],x['price'])):
+            g=list(group);positions.append({'assortment':g[0]['product'],'quantity':len(g),'price':price,'discount':0,'vat':0})
+           assert sum(p['quantity'] for p in positions)==49 and sum(p['quantity']*p['price'] for p in positions)==655750
+           filt='store='+href(store)+';agent='+href(agent)+';moment>=2026-12-28 00:00:00;moment<=2026-12-28 23:59:59'
+           existing={}
+           for kind in ('customerorder','demand'):
+            existing[kind]=[{'id':x['id'],'name':x['name'],'sum':x['sum'],'moment':x['moment'],'externalCode':x.get('externalCode'),'applicable':x.get('applicable')} for x in rows('entity/'+kind,{'filter':filt})]
+           plan={'status':'ready','at':m.now(),'source_sha256':cfg['source_sha256'],'source_name':cfg['source_name'],'moment':cfg['moment'],'store':m.meta(store),'store_name':store['name'],'organization':m.meta(org),'organization_name':org['name'],'currency':m.meta(currency),'agent':m.meta(agent),'agent_name':agent['name'],'rows':list(grouped.values()),'positions':positions,'quantity':49,'sum_rub':78690,'sum_minor':655750,'sum_cny':6557.5,'rounding':'Largest remainder allocated across 49 unit prices to CNY cents; exact total preserved','existing_same_day':existing,'external_code':'sale-smolyuk-20261228-'+cfg['source_sha256'][:12]}
+           c.put(ROOT+'plan',plan);out.update(status='ready',at=m.now(),agent_name=agent['name'],existing_same_day=existing,position_count=len(positions));c.put(ROOT+'preflight',out)
+           print('Preflight ready; private plan saved.')
+          except Exception as e:
+           out.update(status='blocked',error=str(e),at=m.now());c.put(ROOT+'preflight',out);print('Preflight blocked; see private result.');raise
+          
