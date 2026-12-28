@@ -1,0 +1,66 @@
+name: China promotion calendar read-only 28 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-promo-calendar-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-promo-calendar-read, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China promotion calendar and eligible regular items 28 Dec'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();w=WB()
+          key='china_agent:owner_readonly:v1:promo-calendar-dec28-0500'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T02:45:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_fe30f1dcc85081919cb2fbeb7fbce975','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          base='https://dp-calendar-api.wildberries.ru/api/v1/calendar/promotions'
+          hdr={'Authorization':w.token}
+          out={'wb_writes':0,'status':'partial','observed_at':stamp(),'checks':[]}
+          def get(path='',q=None):
+           r=requests.get(base+path,headers=hdr,params=q,timeout=(8,30),allow_redirects=False)
+           time.sleep(1)
+           return r.status_code,r.json() if r.ok else {},r.headers.get('Retry-After')
+          try:
+           now=dt.datetime.now(dt.timezone.utc)
+           a,j,retry=get(q={'startDateTime':'2026-12-28T00:00:00Z','endDateTime':'2027-01-11T00:00:00Z','allPromo':'true','limit':100,'offset':0})
+           out['calendar_http']=a;out['calendar_retry']=retry
+           promos=(j.get('data') or {}).get('promotions') or []
+           out['promotions']=promos
+           if a!=200:raise RuntimeError('calendar')
+           def parse(x):return dt.datetime.fromisoformat(x.replace('Z','+00:00'))
+           selected=[p for p in promos if parse(p['endDateTime'])>=now and parse(p['startDateTime'])<now+dt.timedelta(days=14)]
+           ids=[p['id'] for p in selected]
+           if ids:
+            a,j,retry=get('/details',{'promotionIDs':ids})
+            out['details_http']=a;out['details_retry']=retry;out['details']=j.get('data') or {}
+           for p in selected:
+            if p.get('type')!='regular' or not parse(p['startDateTime'])<=now<=parse(p['endDateTime']):continue
+            for active in ['true','false']:
+             for off in [0,1000]:
+              a,j,retry=get('/nomenclatures',{'promotionID':p['id'],'inAction':active,'limit':1000,'offset':off})
+              rows=(j.get('data') or {}).get('nomenclatures') or []
+              out['checks'].append({'id':p['id'],'inAction':active,'offset':off,'http':a,'retry':retry,'rows':rows})
+              if a!=200 or len(rows)<1000:break
+           out['status']='complete' if out.get('details_http')==200 and all(x['http']==200 for x in out['checks']) else 'partial'
+          except Exception as e:out['error_type']=type(e).__name__
+          out['observed_at']=stamp()
+          c.put(key+':result',out)
+          print('Read only calendar: '+str(out.get('status')))
+          PY
