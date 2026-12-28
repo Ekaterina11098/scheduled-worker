@@ -23,7 +23,7 @@ def patch_owner_holds(root):
  path=root/'stock_execution_fence.py'
  source=path.read_text(encoding='utf-8')
  anchor="EXPLICIT_HOLDS=frozenset(('122-zont-blue','titang-170ser','titang-170zel'))"
- replacement=anchor+" | frozenset(f'0-noelbag-green{i}' for i in range(1,41)) | frozenset(('658-fiorebag-brown',))"
+ replacement=anchor+" | frozenset(f'0-noelbag-green{i}' for i in range(1,41))"
  if replacement not in source:
   if source.count(anchor)!=1:raise ValueError('Owner holds source changed; review required')
   source=source.replace(anchor,replacement,1)
