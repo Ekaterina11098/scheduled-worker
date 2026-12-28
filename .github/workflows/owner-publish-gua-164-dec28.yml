@@ -1,0 +1,144 @@
+name: Owner publish164 Guangzhou one unit
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-publish-gua-164-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: bot-stock, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Publish owner approved Guangzhou164 one unit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: |
+            scripts
+            stock_deploy_support.py}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 'psycopg[binary]==3.2.9' cryptography --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts:. python - <<'PY'
+           as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_read_gua_164:2026-12-28-publish1'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T12:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_478e07dadf94819191fc91d432fa4536','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          from stock_deploy_support import runtime_db
+          db=runtime_db()
+          cur=db.cursor()
+          cur.execute("SELECT pg_try_advisory_lock(hashtext(%s))",('veschi-stock-owner-global-writer',))
+          assert cur.fetchone()[0] is True,'Other stock writer active'
+          db.commit()
+          result={'wb_writes':0,'moysklad_writes':0,'scope':['164-SamantaBag-darkred'],'observed_at':stamp()}
+          try:
+           ms=read_stock(['164-SamantaBag-darkred'],'guangzhou')
+           assert ms['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+           result['ms']=ms
+          except Exception as e:result['ms_error']=type(e).__name__+': '+str(e)[:200]
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.ru'
+          rows=[]
+          for wid in (2373413,2393088,2308581):
+           try:
+            r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':[3758068050]},timeout=(8,30),allow_redirects=False)
+            entry={'warehouse_id':wid,'http':r.status_code}
+            if r.status_code==200:
+             data=r.json().get('stocks')
+             assert isinstance(data,list) and all(x.get('chrtId') in (3758068050,) for x in data)
+             entry['stocks']=data
+            rows.append(entry)
+           except Exception as e:rows.append({'warehouse_id':wid,'error':type(e).__name__})
+          result['wb']=rows
+          cards=[]; prices=[]
+          for nm in (2129309887,):
+           try:
+            r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},timeout=(8,30),allow_redirects=False)
+            entry={'nm':nm,'http':r.status_code}
+            if r.status_code==200:
+             entry['cards']=[{'nmID':v.get('nmID'),'vendorCode':v.get('vendorCode'),'dimensions':v.get('dimensions'),'imtID':v.get('imtID'),'sizes':[s.get('chrtID') for s in v.get('sizes',[])]} for v in r.json().get('cards',[]) if v.get('nmID')==nm]
+            cards.append(entry)
+            p=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=h,params={'filterNmID':nm,'limit':100,'offset':0},timeout=(8,30),allow_redirects=False)
+            prices.append({'nm':nm,'http':p.status_code,'exact':[x for x in p.json().get('data',{}).get('listGoods',[]) if x.get('nmID')==nm] if p.status_code==200 else []})
+           except Exception as e: cards.append({'nm':nm,'error':type(e).__name__})
+          result['cards']=cards;result['prices']=prices
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v3/adverts',headers=h,params={'advertIds':','.join(map(str,ids))},timeout=(8,30),allow_redirects=False)
+           result['roster_http']=r.status_code
+           if r.status_code==200:
+            result['roster_count']=len(r.json().get('adverts',[]))
+            result['placements']=[{'rk':x['advertId'],'status':x['status'],'member':n} for x in r.json().get('adverts',[]) for n in x['nms'] if n['nmId'] in (2129309887,)]
+          except Exception as e:result['roster_error']=type(e).__name__
+          from china_hourly_sales_read import read_orders,select_rows,MSK
+          try:
+           finish=dt.datetime.now(dt.timezone.utc)
+           begin=finish-dt.timedelta(days=30)
+           def get(path,params=None):
+            assert path in ('/api/v3/orders','/api/v3/orders/new')
+            rr=requests.get(root+path,headers=h,params=params,timeout=(12,50),allow_redirects=False)
+            if rr.status_code!=200:raise RuntimeError('WB order read HTTP '+str(rr.status_code))
+            return rr.json()
+           raw=read_orders(get,begin,finish)
+           new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           raw.update({x['id']:x for x in new})
+           # Include any active new order even if older than 30 days.
+           mm={x['id']:x for x in raw.values() if x.get('nmId')==2129309887}
+           result['orders']=[{k:x[k] for k in ('id','nmId','article','createdAt','warehouseId','convertedCurrencyCode','isZeroOrder') if k in x} for x in mm.values()]
+           result['new_ids']=[x['id'] for x in new if x.get('nmId')==2129309887]
+           if mm:
+            rr=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=h,json={'orders':list(mm)},timeout=(12,60),allow_redirects=False)
+            result['status_http']=rr.status_code
+            if rr.status_code==200:
+             s=rr.json()['orders'];result['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus') if k in x} for x in s]
+             assert {x['id'] for x in s}==set(mm)
+           result['order_coverage']='complete' if not mm or result.get('status_http')==200 else 'partial'
+          except Exception as e:result['orders_error']=type(e).__name__+': '+str(e)[:200]
+          
+          assert result.get('order_coverage')=='complete' and not result.get('new_ids'),'Unknown or new orders'
+          assert all(x.get('supplierStatus')=='cancel' or x.get('wbStatus') in ('canceled','sold') for x in result.get('statuses',[])),'Outstanding order'
+          assert len(result['cards'])==1 and result['cards'][0].get('cards',[{}])[0].get('sizes')==[3758068050]
+          assert result['cards'][0]['cards'][0]['vendorCode']=='164-SamantaBag-darkred'
+          def stock(wid):
+           rr=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':[3758068050]},timeout=(8,30),allow_redirects=False)
+           assert rr.status_code==200
+           rows=rr.json()['stocks']
+           assert len(rows)==1 and rows[0].get('chrtId')==3758068050 and type(rows[0].get('amount'))is int
+           return rows[0]['amount']
+          assert stock(2393088)==0 and stock(2308581)==0,'Retired exposure exists'
+          before=stock(2373413)
+          assert before in (0,1),'Unexpected current amount'
+          fresh=read_stock(['164-SamantaBag-darkred'],'guangzhou')
+          assert fresh['coverage_complete'] is True and fresh['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+          assert len(fresh['rows'])==1 and fresh['rows'][0]['stock']>=1 and fresh['rows'][0]['reserve']==0
+          result['ms_final']=fresh
+          intent={'article':'164-SamantaBag-darkred','nmID':2129309887,'chrtId':3758068050,'warehouse':2373413,'before':before,'target':1,'observed_at':stamp(),'owner_command':'тогда выставь'}
+          if before==0:
+           assert c.create(key+':dispatch',intent),'Already dispatched: read only, never resend'
+           result['dispatch']=intent;c.put(key+':result',result)
+           rr=requests.put(root+'/api/v3/stocks/2373413',headers=h,json={'stocks':[{'chrtId':3758068050,'amount':1}]},timeout=(8,30),allow_redirects=False)
+           result['wb_writes']=1;result['write_http']=rr.status_code;c.put(key+':result',result)
+           assert rr.status_code in (200,204),'Write outcome requires readback; never resend'
+          import time
+          for delay in (0,5,15,30):
+           if delay:time.sleep(delay)
+           final=stock(2373413)
+           if final==1:break
+          result.update(final=final,complete=final==1,before=before,checked_at=stamp())
+          c.put(key+':result',result)
+          assert final==1,'Unconfirmed: readback only'
+          db.close()
+          result['checked_at']=stamp()
+          
+          c.put(key+':result',result)
+          print('Read only exact 164, MS coverage '+str(result.get('ms',{}).get('coverage_complete'))+', WB HTTP '+str([x.get('http') for x in rows]))
+          PY
