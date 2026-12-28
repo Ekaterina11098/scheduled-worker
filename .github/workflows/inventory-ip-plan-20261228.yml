@@ -1,0 +1,89 @@
+name: Prepare the requested inventory transaction plan
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-plan-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: inventory-ip-wbfbo-20261228
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Validate source quantities and cost attribution privately
+        shell: python
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,collections,decimal,traceback
+          sys.path.insert(0,"scripts")
+          import fbs_document_chain as m
+          ROOT="inventory:ip:wb-fbo:20261228:30ea31ccb627:"
+          t=m.Transport();db=m.Cache(t);D=decimal.Decimal
+          def norm(s):return str(s).strip().casefold()
+          def href(v):return m.href(v).split("?")[0]
+          def meta(v):return {"meta":{"href":href(v),"type":v["meta"]["type"],"mediaType":"application/json"}}
+          def minor(cny):return int((D(str(cny))*100).quantize(D("1"),rounding=decimal.ROUND_HALF_UP))
+          cfg=db.get(ROOT+"input:v1");pre=db.get(ROOT+"preflight:v1");review=db.get(ROOT+"cost_review:v1")
+          assert pre["status"]==review["status"]=="complete"
+          overrides=db.get(ROOT+"owner_costs:v1") or {}
+          allcat=db.get(ROOT+"catalog:v1");products=allcat["products"]+allcat["variants"]
+          by_id={href(p):p for p in products};by_article=collections.defaultdict(list)
+          for p in products:
+           if p.get("article"):by_article[norm(p["article"])].append(p)
+          src_article={norm(c["article"]):c for c in cfg["costs"] if c["article"]}
+          src_code={c["code"]:c for c in cfg["costs"]};assert len(src_code)==len(cfg["costs"])
+          msk={href(p):p for p in db.get(ROOT+"msk_costs:v1")["rows"]}
+          history={norm(r["article"]):r for r in review["rows"]}
+          bookrows=db.get(ROOT+"stock_before:v1")["rows"]
+          book={href(r):r for r in bookrows if r.get("stock",0)!=0}
+          desired=collections.Counter();origins=collections.defaultdict(list);exceptions=[]
+          for f in cfg["facts"]:
+           if f["quantity"]==0:continue
+           candidates=by_article[norm(f["article"])]
+           if len(candidates)>1 and norm(f["article"]) in src_article:
+            wanted=src_article[norm(f["article"])]["code"];candidates=[p for p in candidates if p.get("code")==wanted]
+           if len(candidates)!=1:
+            exceptions.append({"type":"ambiguous_product","source":f,"candidates":[{"id":p["id"],"code":p.get("code")} for p in candidates]});continue
+           p=candidates[0];desired[href(p)]+=f["quantity"];origins[href(p)].append(f)
+          assert sum(desired.values())==cfg["expected_total"]
+          rows=[];missing=[]
+          for ph in sorted(set(book)|set(desired)):
+           p=by_id[ph];b=D(str(book.get(ph,{}).get("stock",0)));q=D(str(desired.get(ph,0)))
+           source=src_code.get(p.get("code"));cost_minor=None;cost_source=None;cost_ref=None
+           if source:
+            cost_minor=minor(source["cost_cny"]);cost_source="MS_export";cost_ref={"row":source["source_row"],"cost_cny":source["cost_cny"]}
+           elif msk.get(ph,{}).get("price",0)>0:
+            raw=D(str(msk[ph]["price"]));cost_minor=int(raw.quantize(D("1"),rounding=decimal.ROUND_HALF_UP));cost_source="MSK_current";cost_ref={"raw_cost_minor":str(raw)}
+           else:
+            h=history.get(norm(p.get("article","")),{})
+            positive=[r for r in h.get("stock_all",[]) if r.get("price",0)>0]
+            last=h.get("last_cost_row")
+            if positive:
+             raw=D(str(positive[0]["price"]));cost_minor=int(raw.quantize(D("1"),rounding=decimal.ROUND_HALF_UP));cost_source="MSK_current";cost_ref={"raw_cost_minor":str(raw)}
+            elif last:
+             raw=abs(D(str(last["cost"])));cost_minor=int(raw.quantize(D("1"),rounding=decimal.ROUND_HALF_UP));cost_source="MSK_last_accounted_cost";cost_ref={"raw_cost_minor":str(raw),"operation":last["operation"]}
+            elif norm(p.get("article","")) in overrides:
+             own=overrides[norm(p["article"])];cost_minor=minor(own["cost_cny"]);cost_source="owner";cost_ref=own
+           if cost_minor is None or cost_minor<0:
+            missing.append({"article":p.get("article"),"code":p.get("code"),"quantity":float(q),"product":meta(p)})
+           rows.append({"article":p.get("article") or "","code":p.get("code"),"name":p["name"],"product":meta(p),"fact":float(q),"book":float(b),"difference":float(q-b),"price_minor":cost_minor,"cost_source":cost_source,"cost_reference":cost_ref,"source_facts":origins.get(ph,[])})
+          currency=[c for c in pre["currencies"] if c.get("default")]
+          assert len(currency)==1 and currency[0]["isoCode"]==cfg["currency_iso"] and currency[0]["rate"]==1
+          assert sum(r["fact"] for r in rows)==cfg["expected_total"]
+          assert sum(r["book"] for r in rows)==pre["current_stock_units"]
+          summary={"fact_units":sum(r["fact"] for r in rows),"book_units":sum(r["book"] for r in rows),"positions":len(rows),"fact_positions":sum(r["fact"]>0 for r in rows),"enter_units":sum(r["difference"] for r in rows if r["difference"]>0),"enter_positions":sum(r["difference"]>0 for r in rows),"loss_units":-sum(r["difference"] for r in rows if r["difference"]<0),"loss_positions":sum(r["difference"]<0 for r in rows),"cost_sources":dict(collections.Counter(r["cost_source"] or "missing" for r in rows))}
+          if not missing:
+           summary.update(fact_value_minor=sum(r["fact"]*r["price_minor"] for r in rows),enter_value_minor=sum(r["difference"]*r["price_minor"] for r in rows if r["difference"]>0),loss_value_minor=-sum(r["difference"]*r["price_minor"] for r in rows if r["difference"]<0))
+          plan={"status":"ready" if not missing and not exceptions else "blocked","at":m.now(),"rows":rows,"missing_costs":missing,"exceptions":exceptions,"summary":summary,"store":meta(pre["store"]),"organization":meta(pre["organization"]),"currency":meta(currency[0]),"currency_iso":"CNY","external_code":cfg["external_code"],"source_hash":cfg["source_hash"],"ms_writes":0}
+          assert summary["book_units"]+summary["enter_units"]-summary["loss_units"]==summary["fact_units"]
+          db.put(ROOT+"plan:v1",plan)
+          print("Requested inventory plan prepared; source details saved privately.")
