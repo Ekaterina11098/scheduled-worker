@@ -1,0 +1,84 @@
+name: Complete the reconciled inventory adjustment
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-finish-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock-and-commands
+  cancel-in-progress: false
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Post the existing reconciled loss and verify every final quantity
+        shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          INVENTORY_TASK_ROOT: 'inventory:ip:wb-fbo:20261228:30ea31ccb627:'
+        run: |
+          import sys,hashlib,json,time,traceback
+          sys.path.insert(0,"scripts")
+          import owner_inventory_ip_20261228 as e
+          def wait_stock(expected,stage):
+           for attempt in range(12):
+            actual=e.stock()
+            if actual==expected:return actual
+            diffs=[{"product":k,"expected":float(expected.get(k,0)),"actual":float(actual.get(k,0))} for k in set(expected)|set(actual) if expected.get(k,0)!=actual.get(k,0)]
+            e.save("execution_status:v1",{"status":"waiting_for_stock_report","stage":stage,"attempt":attempt+1,"at":e.m.now(),"expected_units":float(sum(expected.values())),"actual_units":float(sum(actual.values())),"differences":diffs})
+            if attempt<11:time.sleep(10)
+           raise e.m.Stop("Final stock report has not reconciled; no posting repeated")
+          try:
+           cfg=e.db.get(e.ROOT+"input:v1");plan=e.db.get(e.ROOT+"plan:v1")
+           snapshot=e.db.get(e.ROOT+"execution_snapshot:v1")
+           fingerprint=hashlib.sha256(json.dumps(plan["rows"],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+           assert plan["status"]=="ready" and fingerprint==snapshot["plan_hash"]
+           assert cfg["authorized"] and plan["source_hash"]==cfg["source_hash"]
+           assert plan["summary"]["fact_units"]==cfg["expected_total"]
+           e.t.plan=plan
+           inv=e.find("inventory",plan["external_code"]);assert inv
+           e.t.inventory_id=inv["id"]
+           docs={}
+           for kind in ("inventory","enter","loss"):
+            doc=e.find(kind,plan["external_code"]+("-"+kind if kind!="inventory" else ""));assert doc
+            full,rows=e.read_document(kind,doc["id"]);e.validate_document(kind,full,rows)
+            docs[kind]=full
+           assert docs["enter"]["applicable"] is True
+           current={e.href(r["product"]):e.D(str(r["book"])) for r in plan["rows"] if e.D(str(r["book"]))!=0}
+           for kind in ("enter","loss"):
+            if docs[kind]["applicable"]:
+             for ph,(q,price) in e.expected_positions(kind).items():
+              current[ph]=current.get(ph,e.D(0))+(q if kind=="enter" else -q)
+              if current[ph]==0:del current[ph]
+           wait_stock(current,"before_remaining_post")
+           e.save("execution_status:v1",{"status":"posting_existing_loss","at":e.m.now(),"inventory_id":inv["id"]})
+           docs["loss"]=e.apply("loss",docs["loss"])
+           desired={e.href(r["product"]):e.D(str(r["fact"])) for r in plan["rows"] if e.D(str(r["fact"]))!=0}
+           actual=wait_stock(desired,"final")
+           assert sum(actual.values())==cfg["expected_total"]
+           for kind in ("inventory","enter","loss"):
+            full,rows=e.read_document(kind,docs[kind]["id"]);e.validate_document(kind,full,rows,expected_applied=True if kind!="inventory" else None)
+            docs[kind]=full
+           for kind,field in (("enter","enters"),("loss","losses")):
+            assert e.href(docs[kind]) in {e.href(x) for x in docs["inventory"].get(field,[])}
+           currencies=e.w.ms_rows("entity/currency")
+           assert currencies==snapshot["currency_before"],"Currency settings changed"
+           def brief(kind,doc):
+            return {"id":doc["id"],"name":doc["name"],"url":"https://online.moysklad.ru/app/#"+kind+"/edit?id="+doc["id"],"sum_cny":doc["sum"]/100,"applicable":doc.get("applicable")}
+           result={"status":"complete","at":e.m.now(),"inventory":brief("inventory",docs["inventory"]),"adjustments":{k:brief(k,docs[k]) for k in ("enter","loss")},"summary":plan["summary"],"stock_after_units":float(sum(actual.values())),"stock_after_positions":len(actual),"all_sku_quantities_verified":True,"currency_iso":"CNY","currency_settings_unchanged":True,"warehouse_id":cfg["warehouse_id"],"organization_id":cfg["organization_id"],"source_hash":cfg["source_hash"],"stock_report_delay_reconciled":True,"no_creation_repeated":True}
+           e.save("stock_after:v1",{"at":e.m.now(),"quantities":{k:float(v) for k,v in actual.items()}})
+           e.save("result:v1",result)
+           e.save("execution_status:v1",{"status":"complete","at":e.m.now(),"stock_after_units":cfg["expected_total"],"inventory_id":inv["id"]})
+           print("Requested inventory completed; existing linked adjustments and every final quantity verified.")
+          except Exception as exc:
+           e.save("execution_status:v1",{"status":"stopped","at":e.m.now(),"error":str(exc),"type":type(exc).__name__,"trace":traceback.format_exc()})
+           print("Completion stopped; private evidence saved. No document creation was repeated.")
+           raise SystemExit(1)
