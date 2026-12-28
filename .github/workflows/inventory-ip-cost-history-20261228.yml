@@ -1,0 +1,69 @@
+name: Read remaining inventory cost references
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-cost-history-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: inventory-ip-wbfbo-20261228
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read zero-balance cost history without changing MS
+        shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,collections,traceback,datetime
+          sys.path.insert(0,"scripts")
+          import fbs_document_chain as m
+          ROOT="inventory:ip:wb-fbo:20261228:30ea31ccb627:"
+          class ReadOnly(m.Transport):
+           def request(self,base,path,method="GET",body=None,params=None):
+            if base==m.MS and method!="GET":raise m.Stop("MS changes prohibited during cost review")
+            if base==m.WB:raise m.Stop("WB outside scope")
+            return super().request(base,path,method,body,params)
+          t=ReadOnly();db=m.Cache(t);w=m.Worker(t,db,{})
+          cfg=db.get(ROOT+"input:v1");p=db.get(ROOT+"preflight:v1");catalog=db.get(ROOT+"catalog:v1")
+          source={r["article"].strip().casefold():r for r in cfg["costs"] if r["article"]}
+          costs=db.get(ROOT+"msk_costs:v1")["rows"]
+          costmap={m.href(r).split("?")[0]:r for r in costs}
+          byarticle=collections.defaultdict(list)
+          for r in catalog["products"]+catalog["variants"]:
+           if r.get("article"):byarticle[r["article"].strip().casefold()].append(r)
+          at=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).strftime("%Y-%m-%d %H:%M:%S")
+          db.put(ROOT+"cost_review_status:v1",{"status":"reading","at":m.now(),"ms_writes":0})
+          try:
+           found=[]
+           for f in cfg["facts"]:
+            k=f["article"].strip().casefold()
+            if f["quantity"]<=0 or k in source:continue
+            pp=byarticle[k]
+            assert len(pp)==1
+            product=pp[0];href=m.href(product)
+            if costmap.get(href,{}).get("price",0)>0:continue
+            proper=w.ms_rows("report/stock/all",{"filter":"store="+m.href(p["cost_store"])+";product="+href+";stockMode=all"})
+            history=w.ms_rows("report/turnover/byoperations",{"filter":"store="+m.href(p["cost_store"])+";product="+href,"momentFrom":"2000-01-01 00:00:00","momentTo":at})
+            last=sorted([r for r in history if abs(r.get("cost",0))>0],key=lambda r:r.get("operation",{}).get("moment",""),reverse=True)
+            record={"article":f["article"],"quantity":f["quantity"],"product":m.meta(product),"stock_all":proper,"turnover":history,"last_cost_row":last[0] if last else None}
+            found.append(record)
+            db.put(ROOT+"cost_review_partial:v1",{"status":"reading","at":m.now(),"rows":found,"ms_writes":0})
+           inv=p["recent_documents"]["inventory"][0]
+           sample={"document":inv,"positions":w.ms_rows("entity/inventory/"+inv["id"]+"/positions")}
+           db.put(ROOT+"inventory_sample:v1",sample)
+           db.put(ROOT+"cost_review:v1",{"status":"complete","at":m.now(),"rows":found,"ms_writes":0})
+           db.put(ROOT+"cost_review_status:v1",{"status":"complete","at":m.now(),"rows":len(found),"ms_writes":0})
+           print("Remaining cost review complete; private evidence saved.")
+          except Exception as e:
+           db.put(ROOT+"cost_review_status:v1",{"status":"failed","at":m.now(),"error":str(e),"type":type(e).__name__,"trace":traceback.format_exc(),"ms_writes":0})
+           raise RuntimeError("Cost review stopped; private evidence saved") from None
