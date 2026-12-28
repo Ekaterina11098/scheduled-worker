@@ -1,0 +1,63 @@
+name: Read exact 372 Leonie Guangzhou stock only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-372-dec28-0900.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only exact 372 Leonie Guangzhou stock and card'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_read_372_stock:2026-12-28-0900'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T06:25:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_69c967ad11e08191997bc7d9938bff29','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          result={'wb_writes':0,'moysklad_writes':0,'scope':'372-LeonieBag-black','observed_at':stamp()}
+          try:
+           ms=read_stock(['372-LeonieBag-black'],'guangzhou')
+           assert ms['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+           result['ms']=ms
+          except Exception as e:result['ms_error']=type(e).__name__+': '+str(e)[:200]
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.ru'
+          rows=[]
+          for wid in (2373413,2393088,2308581):
+           try:
+            r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':[4207629834]},timeout=(8,30),allow_redirects=False)
+            entry={'warehouse_id':wid,'http':r.status_code}
+            if r.status_code==200:
+             data=r.json().get('stocks')
+             assert isinstance(data,list) and all(x.get('chrtId')==4207629834 for x in data)
+             entry['stocks']=data
+            rows.append(entry)
+           except Exception as e:rows.append({'warehouse_id':wid,'error':type(e).__name__})
+          result['wb']=rows
+          try:
+           r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':'2361543301','withPhoto':-1}}},timeout=(8,30),allow_redirects=False)
+           result['card_http']=r.status_code
+           if r.status_code==200:
+            result['card']=[{'nmID':v.get('nmID'),'vendorCode':v.get('vendorCode'),'dimensions':v.get('dimensions'),'sizes':[s.get('chrtID') for s in v.get('sizes',[])]} for v in r.json().get('cards',[]) if v.get('nmID')==2361543301]
+          except Exception as e:result['card_error']=type(e).__name__
+          result['checked_at']=stamp()
+          c.put(key+':result',result)
+          print('Read only exact 357, MS coverage '+str(result.get('ms',{}).get('coverage_complete'))+', WB HTTP '+str([x.get('http') for x in rows]))
+          PY
