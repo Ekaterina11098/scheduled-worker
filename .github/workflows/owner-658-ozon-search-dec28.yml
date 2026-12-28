@@ -1,0 +1,84 @@
+name: Search658 Ozon all offers and barcodes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-658-ozon-search-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Search658 Ozon by number and barcodes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,json,re,requests,datetime as dt
+          from china_cloud_cost_control import Cache,stamp
+          from china_moysklad_read import Reader
+          c=Cache();key='owner658_ozon_search:20261228'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T00:00:00+00:00')
+          assert c.create(key+':started',{'observed_at':stamp(),'writes':0})
+          out=dict(phase='catalog',lists={},matches=[],complete=False,writes=0,started=stamp())
+          def save():c.put(key+':result',out)
+          save()
+          products=Reader().pages('/entity/product',{'filter':'article=658-FioreBag-brown'})
+          assert len(products)==1
+          bars={'2048823913563'}|{str(v) for item in products[0].get('barcodes',[]) for v in item.values()}
+          out['ms_barcodes']=sorted(bars);save()
+          def oz(path,body):
+           for attempt in range(4):
+            try:
+             rr=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(8,55),allow_redirects=False)
+             if rr.status_code in (502,503,504) and attempt<3:time.sleep(3);continue
+             assert rr.status_code==200,(path,rr.status_code)
+             j=rr.json()
+             if j.get('upstream_status')==429 and attempt<3:time.sleep(max(3,min(60,int(j.get('retry_after') or 5))));continue
+             assert j.get('upstream_status')==200,(path,j.get('upstream_status'),str(j.get('data'))[:250])
+             return j['data']
+            except (requests.ConnectionError,requests.Timeout):
+             if attempt==3:raise
+             time.sleep(3)
+           raise RuntimeError('Read attempts exhausted')
+          try:
+           ids=set()
+           for visibility in ('ALL','ARCHIVED'):
+            last='';seen=set();count=0
+            while True:
+             j=oz('/v3/product/list',{'filter':{'visibility':visibility},'last_id':last,'limit':100})
+             block=j.get('result',j);items=block['items'];assert isinstance(items,list)
+             ids.update(x['product_id'] for x in items);count+=len(items)
+             if len(items)<100 or count>=block.get('total',10**9):break
+             last=block['last_id'];assert last and last not in seen;seen.add(last)
+            out['lists'][visibility]={'count':count,'complete':True};save()
+           out['total_unique']=len(ids);out['checked']=0;save()
+           covered=set()
+           for start in range(0,len(ids),50):
+            part=sorted(ids)[start:start+50]
+            j=oz('/v3/product/info/list',{'product_id':part});items=j.get('items',j.get('result',{}).get('items'))
+            assert isinstance(items,list) and {x['id'] for x in items}==set(part)
+            for x in items:
+             offer=str(x.get('offer_id',''));barset=set(map(str,x.get('barcodes') or []))
+             reasons=[]
+             if re.search(r'(^|[^0-9])658([^0-9]|$)',offer):reasons.append('number658')
+             if bars&barset:reasons.append('barcode')
+             if 'fiore' in (offer+' '+str(x.get('name',''))).casefold():reasons.append('model_name')
+             if reasons:out['matches'].append({k:x.get(k) for k in ('id','offer_id','name','sku','barcodes','is_archived','is_autoarchived','stocks','statuses')}|{'match_reasons':reasons})
+            covered.update(x['id'] for x in items);out['checked']=len(covered);save()
+           assert covered==ids
+           out.update(complete=True,phase='complete',finished=stamp());save()
+           print('Ozon catalog complete:',len(ids),'matches',len(out['matches']))
+          except Exception as ex:
+           out.update(phase='blocked',error=str(ex),finished=stamp());save();raise
+          
+          PY
