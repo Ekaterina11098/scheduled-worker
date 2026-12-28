@@ -1,0 +1,74 @@
+name: Read requested inventory preparation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-preflight-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: inventory-ip-wbfbo-20261228
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read current inventory references and quantities privately
+        shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,collections,traceback
+          sys.path.insert(0,"scripts")
+          import fbs_document_chain as m
+          ROOT="inventory:ip:wb-fbo:20261228:30ea31ccb627:"
+          class ReadOnly(m.Transport):
+           def request(self,base,path,method="GET",body=None,params=None):
+            if base==m.MS and method!="GET":raise m.Stop("MS writes prohibited in preparation")
+            if base==m.WB:raise m.Stop("WB outside scope")
+            return super().request(base,path,method,body,params)
+          t=ReadOnly();db=m.Cache(t);worker=m.Worker(t,db,{})
+          cfg=db.get(ROOT+"input:v1")
+          assert cfg["authorized"] and cfg["expected_total"]==sum(r["quantity"] for r in cfg["facts"])
+          db.put(ROOT+"preflight_status:v1",{"status":"reading","at":m.now(),"ms_writes":0,"run_id":__import__("os").environ["GITHUB_RUN_ID"]})
+          try:
+           stores=worker.ms_rows("entity/store")
+           wh=next(s for s in stores if s["id"]==cfg["warehouse_id"])
+           assert wh["name"]==cfg["warehouse_name"]
+           main=next(s for s in stores if s["name"]==cfg["cost_fallback_store_name"])
+           org=t.request(m.MS,"entity/organization/"+cfg["organization_id"])
+           assert "Лазарев" in org["name"]
+           currencies=worker.ms_rows("entity/currency")
+           products=worker.ms_rows("entity/product")
+           variants=worker.ms_rows("entity/variant")
+           db.put(ROOT+"catalog:v1",{"at":m.now(),"products":products,"variants":variants})
+           current=worker.ms_rows("report/stock/all",{"filter":"store="+m.href(wh)})
+           cost=worker.ms_rows("report/stock/all",{"filter":"store="+m.href(main),"stockMode":"all"})
+           db.put(ROOT+"stock_before:v1",{"at":m.now(),"rows":current})
+           db.put(ROOT+"msk_costs:v1",{"at":m.now(),"rows":cost})
+           byarticle=collections.defaultdict(list)
+           for p in products+variants:
+            if p.get("article"):byarticle[p["article"].strip().casefold()].append(p)
+           matches=[];exceptions=[]
+           for f in cfg["facts"]:
+            found=byarticle[f["article"].strip().casefold()]
+            record={"source":f,"candidates":[{"id":p["id"],"article":p.get("article"),"code":p.get("code"),"name":p.get("name"),"archived":p.get("archived"),"meta":p["meta"],"product":p.get("product"),"barcodes":p.get("barcodes",[])} for p in found]}
+            if len(found)==1:matches.append(record)
+            elif f["quantity"]>0:exceptions.append(record)
+           recent={}
+           for typ in ("inventory","enter","loss"):
+            docs=t.request(m.MS,"entity/"+typ,params={"order":"moment,desc","limit":3})["rows"]
+            recent[typ]=docs
+           result={"status":"complete","at":m.now(),"store":wh,"cost_store":main,"organization":org,"currencies":currencies,"matches":matches,"exceptions":exceptions,"current_stock_rows":len(current),"current_stock_units":sum(r.get("stock",0) for r in current),"cost_rows":len(cost),"recent_documents":recent,"ms_writes":0}
+           db.put(ROOT+"preflight:v1",result)
+           db.put(ROOT+"preflight_status:v1",{"status":"complete","at":m.now(),"ms_writes":0,"exceptions":len(exceptions)})
+           print("Requested preparation read complete; private evidence saved.")
+          except Exception as e:
+           db.put(ROOT+"preflight_status:v1",{"status":"failed","at":m.now(),"error":str(e),"type":type(e).__name__,"trace":traceback.format_exc(),"ms_writes":0})
+           raise RuntimeError("Preparation stopped; private evidence saved") from None
