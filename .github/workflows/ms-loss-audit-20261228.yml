@@ -45,7 +45,7 @@ jobs:
           def put(suffix,payload):
            return call(SB+"?on_conflict=cache_key",sh,"POST",{"cache_key":KEY+suffix,"payload":payload,"updated_at":now(),"expires_at":"2027-02-01T00:00:00Z"})
           def get(path,params=None):
-           if not path.startswith("entity/") or ".." in path:raise ValueError("Invalid read")
+           if not (path.startswith("entity/") or path=="report/turnover/byoperations") or ".." in path:raise ValueError("Invalid read")
            return call(MS+path+("?" + urllib.parse.urlencode(params) if params else ""),mh,"GET")
           def rows(path,params=None):
            result=[];offset=0
@@ -68,6 +68,10 @@ jobs:
            related=[{"id":r["meta"]["href"].rstrip("/").split("/")[-1]} for r in order["document"].get("demands",[])]
            unique={d["id"]:d for d in ds+related}
            result={"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"],"order":order,"demands":[document("demand",d["id"]) for d in unique.values()]}
+           p=next(x["assortment"] for x in order["positions"] if x["assortment"].get("article")==inp["trace_article"])
+           filt="product="+p["meta"]["href"]+";store="+order["document"]["store"]["meta"]["href"]
+           result["trace_movements"]=rows("report/turnover/byoperations",{"filter":filt,"momentFrom":"2000-01-01 00:00:00","momentTo":datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3))).strftime("%Y-%m-%d %H:%M:%S")})
+           result["trace_at"]=now()
            put("result:v1",result);put("status:v1",{"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"]})
            print("Read-only verification complete; evidence saved privately.")
           except Exception as e:
