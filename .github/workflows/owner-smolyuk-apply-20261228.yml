@@ -1,0 +1,23 @@
+name: Apply owner Smolyuk buyer order and shipment
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-smolyuk-apply-20261228.yml']
+permissions: {contents: read}
+concurrency:
+  group: bot-stock-and-commands
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Apply authorized Smolyuk sale 49 units December28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Create exact buyer order and post linked shipment
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: python scripts/owner_smolyuk_sale_20261228.py
