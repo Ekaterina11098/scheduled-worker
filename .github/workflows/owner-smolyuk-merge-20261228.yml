@@ -1,0 +1,129 @@
+name: Merge duplicates in owner Smolyuk sale documents
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-smolyuk-merge-20261228.yml']
+permissions: {contents: read}
+concurrency:
+  group: bot-stock-and-commands
+  cancel-in-progress: false
+jobs:
+  merge:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Merge duplicate positions in Smolyuk order and shipment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Merge only duplicate positions in the two verified documents
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,sys,copy,json,collections,decimal,hashlib,time
+          sys.path.insert(0,'scripts')
+          import fbs_document_chain as m
+          ROOT='sale:smolyuk:20261228:256ba1017897:'
+          D=decimal.Decimal
+          def href(x):return m.href(x).split('?')[0]
+          def comp(rs):
+           q=collections.Counter()
+           for r in rs:q[(href(r['assortment']),D(str(r['price'])),D(str(r.get('discount',0))),r.get('vat',0))]+=D(str(r['quantity']))
+           return q
+          def by_product(rs):
+           out={}
+           for r in rs:
+            h=href(r['assortment']);q=D(str(r['quantity']));p=D(str(r['price']));assert r.get('discount',0)==0
+            z=out.setdefault(h,[D(0),D(0)]);z[0]+=q;z[1]+=q*p
+           return out
+          class OnlyMerge(m.Transport):
+           allowed={}
+           def request(self,base,path,method='GET',body=None,params=None):
+            if base==m.WB:raise m.Stop('WB outside merge')
+            if base==m.MS and method!='GET':
+             assert method=='PUT' and path in self.allowed and body==self.allowed[path],'Only verified positions replacement permitted'
+             assert set(body)=={'positions'} and len(body['positions'])==30
+             assert sum(D(str(r['quantity'])) for r in body['positions'])==49
+             assert sum(D(str(r['quantity']))*D(str(r['price'])) for r in body['positions'])==655750
+             assert len({href(r['assortment']) for r in body['positions']})==30
+            return super().request(base,path,method,body,params)
+          t=OnlyMerge();c=m.Cache(t);plan=c.get(ROOT+'plan');receipt=c.get(ROOT+'result')
+          assert plan['status']=='ready' and receipt['status']=='complete'
+          assert receipt['warehouse_id']=='e80a0377-6ef4-11f1-0a80-15100046ec16' and receipt['quantity']==49 and receipt['sum_cny']==6557.5
+          def save(k,x):c.put(ROOT+k,x)
+          def rows(path,params=None):
+           out=[];offset=0
+           while True:
+            j=t.request(m.MS,path,params=dict(params or {},limit=1000,offset=offset));part=j['rows'];size=j['meta']['size']
+            out+=part;offset+=len(part)
+            if offset==size:return out
+            assert part and offset<size and offset<50000
+          def read(kind):
+           id=receipt['documents'][kind]['id'];path='entity/'+kind+'/'+id
+           return t.request(m.MS,path),rows(path+'/positions')
+          def stock():
+           rs=rows('report/stock/all',{'filter':'store='+href(plan['store'])+';stockMode=all;quantityMode=all'})
+           return {href(r):{'stock':r['stock'],'reserve':r['reserve']} for r in rs if r.get('stock') or r.get('reserve')}
+          def header(d):return {k:v for k,v in d.items() if k not in ('updated','meta','positions')}
+          def basic(kind,d,rs):
+           assert d['id']==receipt['documents'][kind]['id'] and d['applicable'] is True
+           for field in ('store','organization','agent'):assert href(d[field])==href(plan[field])
+           assert href(d['rate']['currency'])==href(plan['currency']) and D(str(d['rate'].get('value',1)))==1
+           assert D(str(d['sum']))==655750 and by_product(rs)==by_product(plan['positions'])
+           assert sum(D(str(r['quantity'])) for r in rs)==49
+           if kind=='demand':assert href(d['customerOrder'])==m.MS+'entity/customerorder/'+receipt['documents']['customerorder']['id']
+          def make_target(rs):
+           grouped=collections.OrderedDict()
+           for r in rs:grouped.setdefault(href(r['assortment']),[]).append(r)
+           assert len(grouped)==30
+           result=[]
+           for h,g in grouped.items():
+            qty=sum(D(str(r['quantity'])) for r in g);amount=sum(D(str(r['quantity']))*D(str(r['price'])) for r in g)
+            price=amount/qty
+            assert qty*price==amount and price.as_tuple().exponent>=-4,'Average price needs unsupported precision'
+            if len(g)>1:
+             assert h in [href(x['product']) for x in plan['rows'] if x['article']=='449-AngelaBag-chocolate']
+             assert qty==2 and amount==31333
+             assert all(not r.get(k) for r in g for k in ('trackingCodes','trackingCodes_1162','things','pack'))
+            p={k:copy.deepcopy(g[0][k]) for k in ('id','assortment','discount','vat','vatEnabled','reserve','pack','trackingCodes','trackingCodes_1162') if k in g[0]}
+            p['quantity']=float(qty);p['price']=float(price);result.append(p)
+           return result
+          try:
+           frozen=c.get(ROOT+'merge_snapshot')
+           if not frozen:
+            docs={}
+            for kind in ('customerorder','demand'):
+             d,rs=read(kind);basic(kind,d,rs);assert comp(rs)==comp(plan['positions']),'Live document edited since creation'
+             docs[kind]={'document':d,'positions':rs,'target':make_target(rs)}
+            assert comp(docs['customerorder']['target'])==comp(docs['demand']['target'])
+            frozen={'at':m.now(),'documents':docs,'stock_before':stock()};save('merge_snapshot',frozen)
+           changes={}
+           for kind in ('customerorder','demand'):
+            snap=frozen['documents'][kind];before=snap['document'];target=snap['target']
+            d,rs=read(kind);basic(kind,d,rs)
+            assert header(d)==header(before),'Document header changed'
+            desired=comp(target)
+            if comp(rs)!=desired or len(rs)!=30:
+             assert comp(rs)==comp(snap['positions']) and len(rs)==31,'Unexpected live composition'
+             path='entity/'+kind+'/'+d['id'];body={'positions':target};t.allowed[path]=body
+             assert not c.get(ROOT+'merge_intent:'+kind),'Uncertain prior merge: reconcile before retry'
+             assert c.claim(ROOT+'merge_intent:'+kind,{'at':m.now(),'id':d['id'],'from_lines':31,'to_lines':30})
+             t.request(m.MS,path,'PUT',body)
+            d,rs=read(kind);basic(kind,d,rs)
+            assert len(rs)==30 and len({href(r['assortment']) for r in rs})==30 and comp(rs)==desired
+            assert header(d)==header(before),'Unexpected header change after merge'
+            save('merge_document:'+kind,{'id':d['id'],'name':d['name'],'positions':rs,'header':d,'at':m.now()})
+            changes[kind]={'id':d['id'],'name':d['name'],'url':receipt['documents'][kind]['url'],'lines':len(rs),'quantity':49,'sum_cny':6557.5,'applicable':d['applicable']}
+           for attempt in range(12):
+            after=stock()
+            if after==frozen['stock_before']:break
+            save('merge_status',{'status':'waiting_for_stock_report','at':m.now(),'attempt':attempt+1})
+            if attempt==11:raise m.Stop('Stock report not reconciled; merge not repeated')
+            time.sleep(10)
+           out={'status':'complete','at':m.now(),'documents':changes,'warehouse':plan['store_name'],'stock_unchanged':True,'quantity':49,'sum_cny':6557.5,'unique_products':30,'duplicate_products':0,'merged_article':'449-AngelaBag-chocolate','merged_quantity':2,'merged_sum_cny':313.33,'merged_unit_price_cny':156.665}
+           save('merge_result',out);save('merge_status',{'status':'complete','at':m.now()});print('Duplicate positions merged in both existing documents; all totals and stock verified.')
+          except Exception as e:
+           save('merge_status',{'status':'blocked','error':str(e),'at':m.now()});print('Merge stopped; inspect private checkpoint.');raise
+          
