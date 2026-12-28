@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify confirmed Smolyuk VI warehouse sale December28'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify bag-only mapping for owner Smolyuk sale'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -59,7 +59,7 @@ jobs:
            grouped={}
            for source in cfg['rows']:
             num=source['number']
-            candidates=[p for p in products if not p.get('archived') and re.match(r'^'+re.escape(num)+r'(?=[^0-9]|$)',str(p.get('article','')))]
+            candidates=[p for p in products if not p.get('archived') and re.fullmatch(r'[0-9]+-[A-Za-z]+Bag-[A-Za-z]+',str(p.get('article',''))) and re.match(r'^'+re.escape(num)+r'(?=[^0-9]|$)',str(p.get('article','')))]
             if len(candidates)!=1:
              out.setdefault('mapping_conflicts',[]).append({'source':source,'candidates':[{'id':p['id'],'article':p.get('article'),'name':p.get('name')} for p in candidates]})
              continue
