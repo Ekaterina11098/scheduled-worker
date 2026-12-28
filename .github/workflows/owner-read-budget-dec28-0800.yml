@@ -1,0 +1,47 @@
+name: China read only morning campaign budget verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-budget-dec28-0800.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China campaign budgets Dec28 morning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB()
+          key='china_agent:owner_readonly:v1:dec28-morning-budget'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T05:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          out={'wb_writes':0,'status':'checking'}
+          headers={'Authorization':os.environ['WB_TOKEN_3']}
+          for k,method,p,params,body in [('roster','GET','/api/advert/v3/adverts',{'advertIds':','.join(map(str,ids))},None),('budgets','POST','/api/advert/v2/budget',None,{'advertIds':ids}),('balance','GET','/adv/v1/balance',None,None)]:
+           try:
+            r=requests.request(method,'https://advert-api.wildberries.cn'+p,headers=headers,params=params,json=body,timeout=(10,30),allow_redirects=False)
+            out[k]={'http':r.status_code,'observed_at':stamp()}
+            if r.status_code==200:
+             j=r.json()
+             if k=='roster':out[k]['data']=[{'advertId':x['advertId'],'currency':x['currency'],'status':x['status'],'nms':x['nms']} for x in j['adverts']]
+             else:out[k]['data']=j
+           except requests.RequestException:out[k]={'http':0,'observed_at':stamp()}
+          out['status']='complete' if all(out[k]['http']==200 for k in ('roster','budgets','balance')) else 'partial';out['observed_at']=stamp()
+          c.put(key+':result',out)
+          print('Read only '+out['status'])
+          PY
