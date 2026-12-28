@@ -1,0 +1,50 @@
+name: Reconcile the requested inventory after posting
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-reconcile-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock-and-commands
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read current documents and warehouse evidence without repeating writes
+        shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          INVENTORY_TASK_ROOT: 'inventory:ip:wb-fbo:20261228:30ea31ccb627:'
+        run: |
+          import sys
+          sys.path.insert(0,"scripts")
+          import owner_inventory_ip_20261228 as e
+          e.t.plan=e.db.get(e.ROOT+"plan:v1")
+          inventory=e.find("inventory",e.t.plan["external_code"])
+          e.t.inventory_id=inventory["id"]
+          docs={}
+          for kind in ("inventory","enter","loss"):
+           doc=e.find(kind,e.t.plan["external_code"]+("-"+kind if kind!="inventory" else ""))
+           full,rows=e.read_document(kind,doc["id"])
+           e.validate_document(kind,full,rows)
+           docs[kind]={"document":full,"positions":rows}
+          expected={e.href(r["product"]):e.D(str(r["book"])) for r in e.t.plan["rows"] if e.D(str(r["book"]))!=0}
+          for kind in ("enter","loss"):
+           if docs[kind]["document"]["applicable"]:
+            for ph,(q,price) in e.expected_positions(kind).items():
+             expected[ph]=expected.get(ph,e.D(0))+(q if kind=="enter" else -q)
+             if expected[ph]==0:del expected[ph]
+          actual=e.stock()
+          names={e.href(r["product"]):{"article":r["article"],"code":r["code"]} for r in e.t.plan["rows"]}
+          differences=[{"product":k,**names.get(k,{}),"expected":float(expected.get(k,0)),"actual":float(actual.get(k,0))} for k in set(expected)|set(actual) if expected.get(k,0)!=actual.get(k,0)]
+          e.save("reconciliation:v1",{"at":e.m.now(),"status":"matched" if not differences else "quantity_difference","documents":docs,"expected_units":float(sum(expected.values())),"actual_units":float(sum(actual.values())),"differences":differences,"expected":{k:float(v) for k,v in expected.items()},"actual":{k:float(v) for k,v in actual.items()},"ms_writes":0})
+          print("Requested warehouse reconciliation read complete; private evidence saved. No MS write was repeated.")
