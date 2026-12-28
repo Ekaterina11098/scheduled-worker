@@ -1,0 +1,82 @@
+name: Read current Ozon inventory for owner
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ozon-stock-20261228.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read current Ozon warehouse balances for owner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,json,time,collections,datetime as dt,requests
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();key='owner_ozon_stock:20261228:v1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T00:00:00+00:00')
+          assert c.create(key+':started',{'at':stamp(),'read_only':True})
+          out={'status':'running','started':stamp(),'marketplace_writes':0,'catalog':{},'sources':{},'pages':{}}
+          def save():c.put(key+':result',out)
+          def oz(path,body):
+           assert path in {'/v3/product/list','/v4/product/info/stocks','/v1/warehouse/list','/v2/warehouse/list'}
+           for attempt in range(4):
+            try:
+             r=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(8,55),allow_redirects=False)
+             if r.status_code in (502,503,504) and attempt<3:time.sleep(3);continue
+             assert r.status_code==200,('gateway',r.status_code)
+             j=r.json()
+             if j.get('upstream_status')==429 and attempt<3:time.sleep(min(30,max(3,int(j.get('retry_after') or 5))));continue
+             assert j.get('upstream_status')==200,(path,j.get('upstream_status'),str(j.get('data',{}))[:200])
+             return j['data']
+            except (requests.Timeout,requests.ConnectionError):
+             if attempt==3:raise
+             time.sleep(3)
+          try:
+           save();catalog={}
+           for visibility in ('ALL','ARCHIVED'):
+            last='';seen=set();count=0
+            while True:
+             b=oz('/v3/product/list',{'filter':{'visibility':visibility},'last_id':last,'limit':1000})
+             b=b.get('result',b);items=b['items'];assert isinstance(items,list)
+             for x in items:catalog[str(x['product_id'])]=x
+             count+=len(items)
+             if len(items)<1000 or count>=int(b.get('total',10**9)):break
+             nxt=b.get('last_id');assert nxt and nxt!=last and nxt not in seen;seen.add(nxt);last=nxt
+            out['catalog'][visibility]={'count':count,'complete':True};save()
+           stocks={};vis_counts={}
+           for visibility in ('ALL','ARCHIVED'):
+            cursor='';seen=set();count=0
+            while True:
+             b=oz('/v4/product/info/stocks',{'filter':{'visibility':visibility},'cursor':cursor,'limit':1000})
+             b=b.get('result',b);items=b['items'];assert isinstance(items,list)
+             for x in items:stocks[str(x['product_id'])]=x
+             count+=len(items)
+             if len(items)<1000 or b.get('total') is not None and count>=int(b['total']):break
+             nxt=b.get('cursor') or b.get('last_id');assert nxt and nxt!=cursor and nxt not in seen;seen.add(nxt);cursor=nxt
+            vis_counts[visibility]={'count':count,'complete':True};out['pages']=vis_counts;save()
+           missing=sorted(set(catalog)-set(stocks))
+           assert not missing,('Missing catalog products in stock response',len(missing))
+           summary={};positive=set()
+           for pid,x in stocks.items():
+            for s in x.get('stocks',[]):
+             typ=s['type'];p=s['present'];r=s['reserved']
+             assert isinstance(p,(int,float)) and isinstance(r,(int,float)) and p>=0 and r>=0
+             if p or r:positive.add(pid)
+             z=summary.setdefault(typ,{'present':0,'reserved':0,'available':0,'products_with_present':0})
+             z['present']+=p;z['reserved']+=r;z['available']+=p-r;z['products_with_present']+=int(p>0)
+           c.put(key+':stock_rows',{'observed_at':stamp(),'items':list(stocks.values()),'catalog':list(catalog.values())})
+           out.update(status='complete',finished=stamp(),catalog_unique=len(catalog),stock_unique=len(stocks),positive_products=len(positive),summary=summary,missing_products=missing,stock_semantics='present includes reserved; available=present-reserved; transit and returns in transit not included')
+           save();print('Read-only stock review complete; private result stored.')
+          except Exception as e:
+           out.update(status='blocked',finished=stamp(),error=str(e));save();raise
+          PY
