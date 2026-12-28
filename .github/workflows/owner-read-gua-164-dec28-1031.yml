@@ -1,0 +1,101 @@
+name: Read only 164 Guangzhou available stock and WB obligations
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-164-dec28-1031.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Guangzhou 164 stock and outstanding orders'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_read_gua_164:2026-12-28-1031'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T08:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_478e07dadf94819191fc91d432fa4536','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          result={'wb_writes':0,'moysklad_writes':0,'scope':['164-SamantaBag-darkred'],'observed_at':stamp()}
+          try:
+           ms=read_stock(['164-SamantaBag-darkred'],'guangzhou')
+           assert ms['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+           result['ms']=ms
+          except Exception as e:result['ms_error']=type(e).__name__+': '+str(e)[:200]
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.ru'
+          rows=[]
+          for wid in (2373413,2393088,2308581):
+           try:
+            r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':[3758068050]},timeout=(8,30),allow_redirects=False)
+            entry={'warehouse_id':wid,'http':r.status_code}
+            if r.status_code==200:
+             data=r.json().get('stocks')
+             assert isinstance(data,list) and all(x.get('chrtId') in (3758068050,) for x in data)
+             entry['stocks']=data
+            rows.append(entry)
+           except Exception as e:rows.append({'warehouse_id':wid,'error':type(e).__name__})
+          result['wb']=rows
+          cards=[]; prices=[]
+          for nm in (2129309887,):
+           try:
+            r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},timeout=(8,30),allow_redirects=False)
+            entry={'nm':nm,'http':r.status_code}
+            if r.status_code==200:
+             entry['cards']=[{'nmID':v.get('nmID'),'vendorCode':v.get('vendorCode'),'dimensions':v.get('dimensions'),'imtID':v.get('imtID'),'sizes':[s.get('chrtID') for s in v.get('sizes',[])]} for v in r.json().get('cards',[]) if v.get('nmID')==nm]
+            cards.append(entry)
+            p=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=h,params={'filterNmID':nm,'limit':100,'offset':0},timeout=(8,30),allow_redirects=False)
+            prices.append({'nm':nm,'http':p.status_code,'exact':[x for x in p.json().get('data',{}).get('listGoods',[]) if x.get('nmID')==nm] if p.status_code==200 else []})
+           except Exception as e: cards.append({'nm':nm,'error':type(e).__name__})
+          result['cards']=cards;result['prices']=prices
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v3/adverts',headers=h,params={'advertIds':','.join(map(str,ids))},timeout=(8,30),allow_redirects=False)
+           result['roster_http']=r.status_code
+           if r.status_code==200:
+            result['roster_count']=len(r.json().get('adverts',[]))
+            result['placements']=[{'rk':x['advertId'],'status':x['status'],'member':n} for x in r.json().get('adverts',[]) for n in x['nms'] if n['nmId'] in (2129309887,)]
+          except Exception as e:result['roster_error']=type(e).__name__
+          from china_hourly_sales_read import read_orders,select_rows,MSK
+          try:
+           finish=dt.datetime.now(dt.timezone.utc)
+           begin=finish-dt.timedelta(days=30)
+           def get(path,params=None):
+            assert path in ('/api/v3/orders','/api/v3/orders/new')
+            rr=requests.get(root+path,headers=h,params=params,timeout=(12,50),allow_redirects=False)
+            if rr.status_code!=200:raise RuntimeError('WB order read HTTP '+str(rr.status_code))
+            return rr.json()
+           raw=read_orders(get,begin,finish)
+           new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           raw.update({x['id']:x for x in new})
+           # Include any active new order even if older than 30 days.
+           mm={x['id']:x for x in raw.values() if x.get('nmId')==2129309887}
+           result['orders']=[{k:x[k] for k in ('id','nmId','article','createdAt','warehouseId','convertedCurrencyCode','isZeroOrder') if k in x} for x in mm.values()]
+           result['new_ids']=[x['id'] for x in new if x.get('nmId')==2129309887]
+           if mm:
+            rr=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=h,json={'orders':list(mm)},timeout=(12,60),allow_redirects=False)
+            result['status_http']=rr.status_code
+            if rr.status_code==200:
+             s=rr.json()['orders'];result['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus') if k in x} for x in s]
+             assert {x['id'] for x in s}==set(mm)
+           result['order_coverage']='complete' if not mm or result.get('status_http')==200 else 'partial'
+          except Exception as e:result['orders_error']=type(e).__name__+': '+str(e)[:200]
+          result['checked_at']=stamp()
+          c.put(key+':result',result)
+          print('Read only exact 164, MS coverage '+str(result.get('ms',{}).get('coverage_complete'))+', WB HTTP '+str([x.get('http') for x in rows]))
+          PY
