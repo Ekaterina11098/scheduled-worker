@@ -1,0 +1,67 @@
+name: China read-only exact settlement UTD
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-dec28-329449482.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China settlement UTD 329449482 only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,base64,io,zipfile,tempfile,subprocess,shutil
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:dec28-finance-utd329449482'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert dt.datetime.fromisoformat('2026-12-28T11:00:00+00:00')<=now<dt.datetime.fromisoformat('2026-12-28T11:30:00+00:00')
+          listed=c.get('china_agent:owner_readonly:v1:dec28-finance-support-docs:result')
+          assert listed['http']==200 and any(d.get('serviceName')=='upd-329449482' and 'zip' in d.get('extensions',[]) for d in listed['data'])
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          access='weekly_report_review:china:documents_batch_download_access:v1'
+          g=c.get(access) or {}
+          if g.get('next_allowed_at') and dt.datetime.fromisoformat(g['next_allowed_at'])>now:
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Documents cooldown active')
+          nxt=now+dt.timedelta(days=1,seconds=5)
+          c.put(access,{'at':stamp(),'status':'requesting','next_allowed_at':nxt.isoformat(),'task':key})
+          try:
+           r=requests.post('https://documents-api.wildberries.cn/api/v1/documents/download/all',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'params':[{'serviceName':'upd-329449482','extension':'zip'}]},timeout=(12,105),allow_redirects=False)
+           if r.status_code!=200:
+            c.put(key+':result',{'status':'unavailable','http':r.status_code,'observed_at':stamp(),'wb_writes':0});raise SystemExit('Source inaccessible')
+           raw=base64.b64decode(r.json()['data']['document']);files=[]
+           def readzip(data,depth=0):
+            assert depth<5
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+             assert sum(x.file_size for x in z.infolist())<25_000_000
+             for info in z.infolist():
+              if info.is_dir():continue
+              v=z.read(info)
+              if info.filename.lower().endswith('.zip'):readzip(v,depth+1);continue
+              if info.filename.lower().endswith('.xml'):
+               try:t=v.decode('utf-8-sig')
+               except UnicodeDecodeError:t=v.decode('windows-1251')
+               files.append({'name':info.filename,'text':t[:30000]})
+              elif info.filename.lower().endswith('.pdf') and shutil.which('pdftotext'):
+               with tempfile.NamedTemporaryFile(suffix='.pdf') as f:
+                f.write(v);f.flush();t=subprocess.check_output(['pdftotext','-layout',f.name,'-'],timeout=30).decode()
+               files.append({'name':info.filename,'text':t[:30000]})
+           readzip(raw)
+           c.put(key+':result',{'status':'complete','http':200,'files':files,'observed_at':stamp(),'wb_writes':0})
+           c.put(access,{'at':stamp(),'status':'read','http':200,'next_allowed_at':nxt.isoformat(),'task':key})
+          except Exception as e:
+           c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
