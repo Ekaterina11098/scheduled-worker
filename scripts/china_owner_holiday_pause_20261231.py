@@ -68,19 +68,21 @@ def main(mode):
     claims=json.loads(base64.urlsafe_b64decode(raw+'='*(-len(raw)%4)))
     exp_ok=claims.get('exp',0)>DEADLINE.timestamp()
     scope=int(claims.get('s',0))
-    write_eligible=bool(scope & (1<<5)) and not bool(scope & (1<<30))
+    write_eligible=bool(scope & (1<<6)) and not bool(scope & (1<<30))
+    token_type=claims.get('acc')
+    rapid_eligible=token_type in (3,4)
     if mode=='preflight':
         if now()>=TARGET: raise RuntimeError('Preflight only before target')
         before=snapshot(w)
-        result=dict(status='ready' if exp_ok and write_eligible else 'blocked',observed_at=stamp(),approval=APPROVAL,
-                    target=TARGET.isoformat(),token_valid_through_target=exp_ok,advertising_write_scope=write_eligible,
+        result=dict(status='ready' if exp_ok and write_eligible and rapid_eligible else 'blocked',observed_at=stamp(),approval=APPROVAL,
+                    target=TARGET.isoformat(),token_valid_through_target=exp_ok,advertising_write_scope=write_eligible,token_type=token_type,rapid_pause_rate_eligible=rapid_eligible,
                     inventory=before['inventory'],active=before['active'],budgets=before['budgets'],wb_writes=0,local_pc_required=False,workflow_run=os.environ.get('GITHUB_RUN_ID'))
         c.put(KEY+':preflight',result)
         print('Read-only preflight status:',result['status'],'active:',len(before['active']))
         return
     if mode!='execute': raise RuntimeError('Invalid mode')
     pre=c.get(KEY+':preflight') or {}
-    if pre.get('status')!='ready' or pre.get('approval')!=APPROVAL or not exp_ok or not write_eligible: raise RuntimeError('Verified preflight or authorization missing')
+    if pre.get('status')!='ready' or pre.get('approval')!=APPROVAL or not exp_ok or not write_eligible or not rapid_eligible: raise RuntimeError('Verified preflight or authorization missing')
     if now()<TARGET-dt.timedelta(minutes=8) or now()>=DEADLINE: raise RuntimeError('Outside approved time window')
     # Prepare the connection before the precise boundary when possible. No mutating operation before TARGET.
     if now()<TARGET: time.sleep(max(0,(TARGET-now()).total_seconds()))
