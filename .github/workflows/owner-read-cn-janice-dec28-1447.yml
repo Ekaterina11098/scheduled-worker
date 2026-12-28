@@ -1,0 +1,49 @@
+name: China read-only Janice receipt verification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-janice-dec28-1447.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Verify exact Janice pause receipt read only Dec28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:dec28-janice-rec-1447'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-28T11:46:50+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T12:15:00+00:00')
+          assert c.get('china_agent:owner_ad_once:29-janice-rec-dec28-1445:result')['wb_writes']==1
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']};ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          out={'wb_writes':0,'observed_at':stamp()}
+          for v,param in [('v2','ids'),('v3','advertIds')]:
+           try:
+            r=requests.get('https://advert-api.wildberries.cn/api/advert/'+v+'/adverts',headers=hdr,params={param:','.join(map(str,ids))},timeout=(12,45),allow_redirects=False)
+            out[v+'_http']=r.status_code
+            if r.status_code==200:
+             arr=r.json()['adverts'];assert all(x.get('currency')=='CNY' for x in arr);out[v]=arr
+           except requests.RequestException as e:out[v+'_error']=type(e).__name__
+          try:
+           r=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=hdr,params={'filterNmID':1473242753,'limit':5},timeout=(12,35),allow_redirects=False)
+           out['price_http']=r.status_code
+           if r.status_code==200:
+            arr=r.json().get('data',{}).get('listGoods',[]);out['price']=[{'nmID':d.get('nmID'),'currency':d.get('currencyIsoCode4217'),'sizes':d.get('sizes')} for d in arr if d.get('nmID')==1473242753]
+          except requests.RequestException as e:out['price_error']=type(e).__name__
+          out['observed_at']=stamp();out['status']='complete' if out.get('v2_http')==out.get('v3_http')==200 else 'partial';c.put(key+':result',out)
+          PY
