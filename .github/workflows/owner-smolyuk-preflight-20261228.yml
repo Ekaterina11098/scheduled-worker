@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Smolyuk sale preflight December28'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Smolyuk warehouse name December28'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -45,7 +45,8 @@ jobs:
           out={'status':'running','at':m.now(),'business_writes':0}
           try:
            assert cfg and cfg['quantity']==49 and cfg['sum_rub']==78690 and cfg['sum_cny']==6557.5
-           stores=rows('entity/store');store=one([x for x in stores if x.get('name')==cfg['warehouse_name'] and not x.get('archived')],'warehouse')
+           stores=rows('entity/store');out['warehouse_candidates']=[{'id':x['id'],'name':x['name'],'archived':x.get('archived')} for x in stores if 'смол' in x.get('name','').casefold()];c.put(ROOT+'preflight',out)
+           store=one([x for x in stores if x.get('name','').casefold()==cfg['warehouse_name'].casefold() and not x.get('archived')],'warehouse')
            org=t.request(m.MS,'entity/organization/'+cfg['organization_id']);assert org['name']==cfg['organization_name'] and not org.get('archived')
            currency=t.request(m.MS,'entity/currency/'+cfg['currency_id']);assert currency['isoCode']=='CNY' and currency.get('default') is True
            agents=rows('entity/counterparty',{'search':'Смолюк'})
