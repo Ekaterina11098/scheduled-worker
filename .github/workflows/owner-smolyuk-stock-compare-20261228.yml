@@ -1,0 +1,75 @@
+name: Compare Smolyuk PDF closing stock with live MoySklad
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-smolyuk-stock-compare-20261228.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Compare owner Smolyuk closing stock December28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - name: Read current warehouse stock and compare closing quantity by article
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        shell: python
+        run: |
+          import os,sys,re,collections
+          sys.path.insert(0,'scripts')
+          import fbs_document_chain as m
+          ROOT='reconcile:smolyuk:20261228:256ba1017897:'
+          class ReadOnly(m.Transport):
+           def request(self,base,path,method='GET',body=None,params=None):
+            if base==m.WB or base==m.MS and method!='GET':raise m.Stop('Reconciliation allows only MoySklad reads')
+            return super().request(base,path,method,body,params)
+          t=ReadOnly();c=m.Cache(t);cfg=c.get(ROOT+'input')
+          def href(x):return m.href(x).split('?')[0]
+          def rows(path,params=None):
+           out=[];offset=0;size0=None
+           while True:
+            j=t.request(m.MS,path,params=dict(params or {},limit=1000,offset=offset));part=j['rows'];size=j['meta']['size']
+            assert size0 is None or size==size0,'Pagination changed'
+            size0=size;out+=part;offset+=len(part)
+            if offset==size:return out
+            assert part and offset<size and offset<50000,'Incomplete pagination'
+          out={'status':'running','started_at':m.now(),'business_writes':0}
+          try:
+           assert cfg['warehouse_id']=='e80a0377-6ef4-11f1-0a80-15100046ec16' and len(cfg['rows'])==80 and sum(x['final_stock'] for x in cfg['rows'])==116
+           store=t.request(m.MS,'entity/store/'+cfg['warehouse_id']);assert store['name']==cfg['warehouse_name']
+           out['stage']='catalog';c.put(ROOT+'status',out)
+           products=rows('entity/product');byhref={href(p):p for p in products};grouped={};conflicts=[]
+           for source in cfg['rows']:
+            num=source['number']
+            candidates=[p for p in products if not p.get('archived') and re.fullmatch(r'[0-9]+-[A-Za-z]+Bag-[A-Za-z]+',str(p.get('article',''))) and re.match(r'^'+re.escape(num)+r'(?=[^0-9]|$)',str(p.get('article','')))]
+            if len(candidates)!=1:
+             conflicts.append({'source':source,'candidates':[{'id':p['id'],'article':p.get('article'),'name':p.get('name')} for p in candidates]});continue
+            p=candidates[0];h=href(p);z=grouped.setdefault(h,{'article':p['article'],'name':p['name'],'product_id':p['id'],'product_href':h,'pdf_stock':0,'source_rows':[]})
+            z['pdf_stock']+=source['final_stock'];z['source_rows'].append(source)
+           assert not conflicts,'Product mapping incomplete'
+           out['stage']='warehouse_stock';c.put(ROOT+'status',out)
+           stockrows=rows('report/stock/all',{'filter':'store='+href(store)+';stockMode=all;quantityMode=all'})
+           stocks={}
+           for x in stockrows:
+            h=href(x);assert h not in stocks,'Duplicate stock row';stocks[h]=x
+           for h,z in grouped.items():
+            sr=stocks.get(h);z['ms_stock']=sr['stock'] if sr else 0;z['ms_reserve']=sr.get('reserve',0) if sr else 0;z['stock_report_row_present']=sr is not None
+            z['difference']=z['ms_stock']-z['pdf_stock'];z['status']='Совпадает' if z['difference']==0 else 'Расхождение'
+           extras=[]
+           for h,sr in stocks.items():
+            if h not in grouped and sr.get('stock',0)!=0:
+             p=byhref.get(h,{})
+             extras.append({'article':sr.get('article') or p.get('article') or '', 'name':sr.get('name') or p.get('name') or '', 'product_href':h,'product_id':p.get('id'),'pdf_stock':0,'ms_stock':sr['stock'],'ms_reserve':sr.get('reserve',0),'difference':sr['stock'],'status':'Только МС','source_rows':[]})
+           resultrows=sorted(list(grouped.values())+extras,key=lambda x:(int(re.match(r'\d+',x['article']).group()) if re.match(r'\d+',x['article']) else 99999,x['article']))
+           diffs=[r for r in resultrows if r['difference']!=0]
+           total_pdf=sum(r['pdf_stock'] for r in resultrows);total_ms=sum(r.get('stock',0) for r in stockrows)
+           assert total_pdf==116 and sum(r['ms_stock'] for r in resultrows)==total_ms
+           result={'status':'complete','observed_at':m.now(),'source_name':cfg['source_name'],'source_sha256':cfg['source_sha256'],'warehouse':store['name'],'warehouse_id':store['id'],'source_rows':len(cfg['rows']),'source_unique_products':len(grouped),'source_positive_products':sum(r['pdf_stock']>0 for r in grouped.values()),'stock_report_rows':len(stockrows),'stock_report_coverage_complete':True,'pdf_total':total_pdf,'ms_total':total_ms,'difference_total':total_ms-total_pdf,'matching_products':sum(r['difference']==0 for r in resultrows),'difference_products':len(diffs),'extra_ms_products':len(extras),'rows':resultrows,'differences':diffs,'business_writes':0,'matched_zero_rows_missing_in_report':[r['article'] for r in grouped.values() if not r['stock_report_row_present'] and r['pdf_stock']==0]}
+           c.put(ROOT+'result',result);out.update(status='complete',at=m.now(),difference_products=len(diffs));c.put(ROOT+'status',out);print('Read-only stock comparison complete; private result saved.')
+          except Exception as e:
+           out.update(status='blocked',error=str(e),at=m.now(),conflicts=locals().get('conflicts',[]));c.put(ROOT+'status',out);print('Read-only comparison stopped; inspect private result.');raise
+          
