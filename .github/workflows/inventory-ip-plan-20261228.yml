@@ -87,3 +87,5 @@ jobs:
           assert summary["book_units"]+summary["enter_units"]-summary["loss_units"]==summary["fact_units"]
           db.put(ROOT+"plan:v1",plan)
           print("Requested inventory plan prepared; source details saved privately.")
+
+# Revalidate the inventory plan after the owner supplied the final unit cost.
