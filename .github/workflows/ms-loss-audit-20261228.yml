@@ -65,7 +65,7 @@ jobs:
            assert inp["read_only"] is True
            order=document("customerorder",inp["order_id"])
            ds=rows("entity/demand",{"filter":"name="+inp["demand_name"]})
-           related=rows("entity/demand",{"filter":"customerOrder="+MS+"entity/customerorder/"+inp["order_id"]})
+           related=[{"id":r["meta"]["href"].rstrip("/").split("/")[-1]} for r in order["document"].get("demands",[])]
            unique={d["id"]:d for d in ds+related}
            result={"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"],"order":order,"demands":[document("demand",d["id"]) for d in unique.values()]}
            put("result:v1",result);put("status:v1",{"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"]})
