@@ -1,0 +1,47 @@
+name: Read Samanta model sizes and names
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-samanta-models-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read Samanta model naming and dimensions'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests,datetime as dt
+          from china_cloud_cost_control import Cache,stamp
+          from china_moysklad_read import Reader
+          c=Cache();key='owner_samanta_models:20261228'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T00:00:00+00:00')
+          assert c.create(key+':started',{'observed_at':stamp(),'wb_writes':0})
+          r=Reader();goods=r.pages('/entity/product',{'search':'Samanta'})
+          out={'ms':[dict(id=x.get('id'),article=x.get('article'),code=x.get('code'),name=x.get('name'),description=x.get('description'),attributes=x.get('attributes'),archived=x.get('archived'),barcodes=x.get('barcodes')) for x in goods if 'samanta' in str(x.get('article','')).casefold() or 'samanta' in str(x.get('name','')).casefold()],'wb':[],'writes':0}
+          c.put(key+':result',out)
+          cursor={'limit':100};seen=set()
+          while True:
+           rr=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}},timeout=(12,50),allow_redirects=False)
+           assert rr.status_code==200
+           d=rr.json();page=d['cards']
+           for x in page:
+            if 'samanta' in str(x.get('vendorCode','')).casefold():out['wb'].append({k:x.get(k) for k in ('nmID','vendorCode','title','description','characteristics','dimensions','sizes','photos')})
+           if len(page)<100:break
+           m=(d['cursor']['updatedAt'],d['cursor']['nmID']);assert m not in seen;seen.add(m);cursor=dict(limit=100,updatedAt=m[0],nmID=m[1]);time.sleep(.7)
+          out['complete']=True;out['observed_at']=stamp();c.put(key+':result',out)
+          print('Samanta naming read complete; writes0.')
+          
+          PY
