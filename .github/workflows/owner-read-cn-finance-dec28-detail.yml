@@ -1,0 +1,48 @@
+name: China read-only exact weekly settlement detail
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-dec28-detail.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China weekly settlement report 2001598524 detail only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:dec28-finance-weekly-detail'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-28T11:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T11:30:00+00:00')
+          prior=c.get('china_agent:owner_readonly:v1:dec28-finance-weekly-list:result')
+          assert prior['http']==200 and len(prior['data'])==1 and prior['data'][0]['reportId']==2001598524 and prior['data'][0]['sellerFinanceName']=='VESCHI LIMITED' and prior['data'][0]['currency']=='CNY'
+          time.sleep(max(0,65-(dt.datetime.now(dt.timezone.utc)-dt.datetime.fromisoformat(prior['observed_at'])).total_seconds()))
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          g=c.get('finance:request_guard:token_3:v1')
+          if g and float(g.get('until',0))>dt.datetime.now(dt.timezone.utc).timestamp():
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Finance guard active')
+          fields=['rrdId','reportId','nmId','vendorCode','currency','docTypeName','sellerOperName','quantity','retailPrice','retailPriceWithDisc','retailAmount','commissionPercent','kvwBase','kvw','forPay','ppvzSalesCommission','vw','vwNds','acquiringFee','acquiringPercent','paymentProcessing','deliveryAmount','returnAmount','deliveryService','rebillLogisticCost','paidStorage','deduction','paidAcceptance','penalty','additionalPayment','cashbackAmount','cashbackDiscount','cashbackCommissionChange','installmentCofinancingAmount','deliveryMethod','saleDt','orderDt','rrDate','srid','officeName','spp','reportType']
+          try:
+           r=requests.post('https://finance-api.wildberries.cn/api/finance/v1/sales-reports/detailed/2001598524',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'limit':100000,'rrdId':0,'fields':fields},timeout=(12,120),allow_redirects=False)
+           if r.status_code!=200:
+            c.put(key+':result',{'status':'unavailable','http':r.status_code,'observed_at':stamp(),'retry_after':r.headers.get('Retry-After'),'wb_writes':0});raise SystemExit('Detail read unavailable')
+           rows=r.json();assert isinstance(rows,list) and len(rows)<100000 and len(set(x['rrdId']for x in rows))==len(rows) and all(x['currency']=='CNY' and x['reportId']==2001598524 for x in rows)
+           for i in range(0,len(rows),350):c.put(key+':'+str(i//350),{'rows':rows[i:i+350],'observed_at':stamp(),'wb_writes':0})
+           c.put(key+':result',{'status':'complete','http':200,'count':len(rows),'reportId':2001598524,'observed_at':stamp(),'wb_writes':0})
+          except Exception as e:
+           c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
