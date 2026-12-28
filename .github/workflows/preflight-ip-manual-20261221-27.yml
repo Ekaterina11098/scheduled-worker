@@ -1,10 +1,5 @@
 name: Preflight authorized IP weekly report 21-27 December
 'on':
-  push:
-    branches:
-    - main
-    paths:
-    - .github/workflows/preflight-ip-manual-20261221-27.yml
   workflow_dispatch: null
 permissions:
   contents: read
@@ -77,7 +72,7 @@ jobs:
         \ assert dict(selected)==sales and list(selected)==order and all(p['quantity']==1\
         \ for p in plan['selected']+plan['orange'])\n assert len({p['rrdId'] for p\
         \ in plan['selected']+plan['orange']})==plan['sales_units']+plan['return_units']\n\
-        \ assert plan['report_ids']==['945384565','945384564'];prefix='weekly-ip-'+'-'.join(plan['report_ids'])+'-'\n\
+        \ assert len(plan['report_ids'])==2;prefix='weekly-ip-'+'-'.join(plan['report_ids'])+'-'\n\
         \ assert req['external_ms_cost_rub_factor']==12\n previous=db.get(req['previous_scope_key']);assert\
         \ previous\n prep={'status':'reading','at':m.now(),'source_sha256':plan['sha256'],'sales_units':sum(sales.values()),'unique_articles':len(order),'return_units':sum(returns.values()),'products':{},'stock_exceptions':[],'duplicates':[],'basis':{},'return_values':{},'article_order':order,'return_order':return_order}\n\
         \ progress('reading_live_scope_and_base_currency')\n for k in ('organization','agent','store'):\n\
@@ -181,9 +176,9 @@ jobs:
         \  if not bad:break\n  time.sleep(2)\n result['valuation_positions']=valuation;save();assert\
         \ not bad,'Missing posted shipment valuation'\n total=sum(Decimal(p['unit_minor_floor'])*Decimal(p['quantity'])\
         \ for p in valuation)/100\n ret=sum(Decimal(prep['return_values'][a]['unit_rub'])*q\
-        \ for a,q in returns.items());assert ret==Decimal('1705.68')\n comment='Опт:\
-        \ '+money(total)+' руб − рыжие возвраты '+money(ret)+' руб = '+money(total-ret)+'\
-        \ руб'\n authorization()\n t.request(m.MS,'entity/demand/'+demand['id'],'PUT',{'description':comment});result['wholesale_rub']=str(total);result['returns_rub']=str(ret);result['net_rub']=str(total-ret);result['demand_comment']=comment;save()\n\
+        \ for a,q in returns.items());assert ret==sum(Decimal(str(x['CP']))*Decimal(str(req['return_cost_rub_factor']))\
+        \ for x in plan['orange'])\n comment='Опт: '+money(total)+' руб − рыжие возвраты\
+        \ '+money(ret)+' руб = '+money(total-ret)+' руб'\n authorization()\n t.request(m.MS,'entity/demand/'+demand['id'],'PUT',{'description':comment});result['wholesale_rub']=str(total);result['returns_rub']=str(ret);result['net_rub']=str(total-ret);result['demand_comment']=comment;save()\n\
         \ groups={}\n for a in return_order:groups.setdefault(prep['basis'][a]['id'],{})[a]=returns[a]\n\
         \ progress('posting_orange_returns')\n for ident,items in groups.items():\n\
         \  already_posted=rows('entity/salesreturn',{'filter':'externalCode='+prefix+'return-'+ident});assert\
