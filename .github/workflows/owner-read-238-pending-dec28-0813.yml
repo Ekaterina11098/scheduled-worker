@@ -1,0 +1,59 @@
+name: Private read 238 stock and accepted orders only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-238-pending-dec28-0813.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read exact 238 pending statuses and stock only Dec28'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T05:30:00+00:00')
+          c=Cache();key='china_agent:owner_read_238_pending:2026-12-28-0813'
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0,'moysklad_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          ids=[6604209493,6604772277,6604800054,6607354496,6607504493,6608575867,6609752867,6610315646,6610633691,6610998872,6611096255,6611308034,6611440457,6616688853,6617800977]
+          out={'observed_at':stamp(),'wb_writes':0,'ms_writes':0,'order_scope':ids,'errors':{}}
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.cn'
+          try:
+            r=requests.post(root+'/api/v3/orders/status',headers=h,json={'orders':ids},timeout=(8,30),allow_redirects=False)
+            if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code))
+            rows=r.json()['orders']
+            assert {x['id'] for x in rows}==set(ids)
+            out['statuses']=[{k:x.get(k) for k in ('id','wbStatus','supplierStatus')} for x in rows]
+            out['statuses_at']=stamp()
+          except Exception as e:out['errors']['statuses']=str(e)[:100]
+          try:
+            ms=read_stock(['238-KendraBag-ginger'],'msk')
+            assert ms['warehouse_id']=='3c67619d-f25d-11ee-0a80-0c6f000a027a'
+            out['ms']=ms
+          except Exception as e:out['errors']['ms']=str(e)[:100]
+          try:
+            r=requests.post(root+'/api/v3/stocks/2126188',headers=h,json={'chrtIds':[2205269278]},timeout=(8,30),allow_redirects=False)
+            if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code))
+            rows=r.json()['stocks']
+            assert all(x['chrtId']==2205269278 for x in rows)
+            out['fbs']=rows;out['fbs_at']=stamp()
+          except Exception as e:out['errors']['fbs']=str(e)[:100]
+          out['checked_at']=stamp();c.put(key+':result',out)
+          PY
