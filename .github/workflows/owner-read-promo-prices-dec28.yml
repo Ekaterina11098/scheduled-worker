@@ -1,0 +1,44 @@
+name: China seller price verification 28 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-promo-prices-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-promo-calendar-read, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China seller prices for promotion drift 28 Dec'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();w=WB()
+          key='china_agent:owner_readonly:v1:promo-prices-dec28-0500'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T02:45:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_fe30f1dcc85081919cb2fbeb7fbce975','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          rows=[];status='complete';http=[]
+          for off in [0,1000,2000]:
+           r=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers={'Authorization':w.token},params={'limit':1000,'offset':off},timeout=(8,30),allow_redirects=False)
+           http.append(r.status_code)
+           if not r.ok:status='partial';break
+           batch=(r.json().get('data') or {}).get('listGoods') or []
+           rows.extend(batch)
+           if len(batch)<1000:break
+          assert all(x.get('currencyIsoCode4217')=='CNY' for x in rows)
+          c.put(key+':result',{'status':status,'http':http,'observed_at':stamp(),'rows':rows,'wb_writes':0})
+          print('Read only seller price count: '+str(len(rows)))
+          PY
