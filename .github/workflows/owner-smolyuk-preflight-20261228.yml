@@ -6,7 +6,7 @@ on:
 permissions: {contents: read}
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read exact Smolyuk warehouse name December28'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Verify confirmed Smolyuk VI warehouse sale December28'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
