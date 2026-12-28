@@ -1,0 +1,82 @@
+name: Weekly Guangzhou stock and card read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-weekly-dec28-1010.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Guangzhou weekly 19 stock and card cohort'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_read_gua_weekly:2026-12-28-1010'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T07:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_50ededd1f68c8191b56b6816726b8b83','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          result={'wb_writes':0,'moysklad_writes':0,'scope':["026-MadisonBag-zcoffee","143-ReginaBag-black","164-SamantaBag-darkred","30-CristineBag-zblack","31-CristineBag-zcoffee","338-CristineBag-ebony","343-ColetteBag-black","354-OdetteBag-black","355-OdetteBag-coffee","356-NoemiBag-black","357-NoemiBag-coffee","366-SamantaBag-black","367-SamantaBag-coffee","368-SamantaBag-darkred","369-PamelaBag-black","370-PamelaBag-coffee","371-PamelaBag-darkred","372-LeonieBag-black","69-JackieBag-coffee"],'observed_at':stamp()}
+          try:
+           ms=read_stock(["026-MadisonBag-zcoffee","143-ReginaBag-black","164-SamantaBag-darkred","30-CristineBag-zblack","31-CristineBag-zcoffee","338-CristineBag-ebony","343-ColetteBag-black","354-OdetteBag-black","355-OdetteBag-coffee","356-NoemiBag-black","357-NoemiBag-coffee","366-SamantaBag-black","367-SamantaBag-coffee","368-SamantaBag-darkred","369-PamelaBag-black","370-PamelaBag-coffee","371-PamelaBag-darkred","372-LeonieBag-black","69-JackieBag-coffee"],'guangzhou')
+           assert ms['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+           result['ms']=ms
+          except Exception as e:result['ms_error']=type(e).__name__+': '+str(e)[:200]
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://marketplace-api.wildberries.ru'
+          ids_sku=[2128836687,1473245494,2129309887,2128972258,2128990207,2245828178,2245828151,2245828190,2245828159,2245828209,2245828150,2361542982,2361543285,2361543194,2361543691,2361542914,2361543016,2361543301,2129199358]
+          rows=[]
+          for wid in ():
+           try:
+            r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':[3756286791,3755448733]},timeout=(8,30),allow_redirects=False)
+            entry={'warehouse_id':wid,'http':r.status_code}
+            if r.status_code==200:
+             data=r.json().get('stocks')
+             assert isinstance(data,list) and all(x.get('chrtId') in (3756286791,3755448733) for x in data)
+             entry['stocks']=data
+            rows.append(entry)
+           except Exception as e:rows.append({'warehouse_id':wid,'error':type(e).__name__})
+          result['wb']=rows
+          cards=[]; prices=[]
+          for nm in ids_sku:
+           try:
+            r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},timeout=(8,30),allow_redirects=False)
+            entry={'nm':nm,'http':r.status_code}
+            if r.status_code==200:
+             entry['cards']=[{'nmID':v.get('nmID'),'vendorCode':v.get('vendorCode'),'dimensions':v.get('dimensions'),'imtID':v.get('imtID'),'sizes':[s.get('chrtID') for s in v.get('sizes',[])]} for v in r.json().get('cards',[]) if v.get('nmID')==nm]
+            cards.append(entry)
+            p=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=h,params={'filterNmID':nm,'limit':100,'offset':0},timeout=(8,30),allow_redirects=False)
+            prices.append({'nm':nm,'http':p.status_code,'exact':[x for x in p.json().get('data',{}).get('listGoods',[]) if x.get('nmID')==nm] if p.status_code==200 else []})
+           except Exception as e: cards.append({'nm':nm,'error':type(e).__name__})
+          result['cards']=cards;result['prices']=prices
+          cht=[ch for entry in cards for card in entry.get('cards',[]) for ch in card.get('sizes',[])]
+          if cht:
+           r=requests.post(root+'/api/v3/stocks/2373413',headers=h,json={'chrtIds':cht},timeout=(8,30),allow_redirects=False)
+           result['wb']=[{'warehouse_id':2373413,'http':r.status_code,'stocks':r.json().get('stocks',[]) if r.status_code==200 else []}]
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v3/adverts',headers=h,params={'advertIds':','.join(map(str,ids))},timeout=(8,30),allow_redirects=False)
+           result['roster_http']=r.status_code
+           if r.status_code==200:
+            result['roster_count']=len(r.json().get('adverts',[]))
+            result['placements']=[{'rk':x['advertId'],'status':x['status'],'member':n} for x in r.json().get('adverts',[]) for n in x['nms'] if n['nmId'] in ids_sku]
+          except Exception as e:result['roster_error']=type(e).__name__
+          result['checked_at']=stamp()
+          c.put(key+':result',result)
+          print('Read only GUA 19, MS coverage '+str(result.get('ms',{}).get('coverage_complete'))+', WB HTTP '+str([x.get('http') for x in rows]))
+          PY
