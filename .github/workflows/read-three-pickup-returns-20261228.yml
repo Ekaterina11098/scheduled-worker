@@ -36,7 +36,10 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
            def redirect_request(self,*args,**kwargs):raise RuntimeError("Redirect blocked")
           def readcab(cab):
-           cache=db();allrows=[];offset=0;expected=None;headers={};started=m.now()
+           cache=db()
+           previous=cache.get(ROOT+cab+":result:v1")
+           if previous and previous.get("status")=="complete":return {"cabinet":cab,"status":"complete"}
+           allrows=[];offset=0;expected=None;headers={};started=m.now()
            status={"status":"reading","cabinet":cab,"started_at":started,"run_id":os.environ["GITHUB_RUN_ID"],"wb_writes":0,"ms_writes":0}
            cache.put(ROOT+cab+":status:v1",status)
            token=os.environ["WB_TOKEN_"+{"ip":"2","ooo":"1","china":"3"}[cab]].strip()
@@ -47,10 +50,17 @@ jobs:
              url="https://seller-analytics-api.wildberries.ru/api/analytics/v1/item-returns?"+urllib.parse.urlencode(params)
              req=urllib.request.Request(url,method="GET",headers={"Authorization":token,"Accept":"application/json","Accept-Encoding":"gzip"})
              try:
-              with opener.open(req,timeout=90) as r:
-               raw=r.read();headers={k.lower():v for k,v in r.headers.items() if k.lower().startswith(("x-ratelimit","retry-after"))}
-               if r.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
-               data=json.loads(raw) if raw else {"count":0,"report":[]}
+              for attempt in range(3):
+               try:
+                with opener.open(req,timeout=90) as r:
+                 raw=r.read();headers={k.lower():v for k,v in r.headers.items() if k.lower().startswith(("x-ratelimit","retry-after"))}
+                 if r.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+                 data=json.loads(raw) if raw else {"count":0,"report":[]}
+                break
+               except urllib.error.HTTPError as transient:
+                if transient.code in (500,502,503,504) and attempt<2:
+                 time.sleep(5*(attempt+1));continue
+                raise
              except urllib.error.HTTPError as e:
               status.update(status="source_error",http=e.code,at=m.now(),offset=offset,rate_headers={k:v for k,v in e.headers.items() if k.lower().startswith(("x-ratelimit","retry-after"))})
               cache.put(ROOT+cab+":status:v1",status)
