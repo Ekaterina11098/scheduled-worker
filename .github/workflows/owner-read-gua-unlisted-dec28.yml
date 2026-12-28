@@ -1,0 +1,103 @@
+name: Read all Guangzhou unlisted free stock
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-unlisted-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read all Guangzhou unlisted stock and orders'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,requests,datetime as dt
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          from china_moysklad_read import Reader,BASE
+          from moysklad_warehouses import select_store
+          from china_hourly_sales_read import read_orders
+          c=Cache();key='china_agent:owner_gua_unlisted:2026-12-28'
+          assert os.environ['GITHUB_RUN_ATTEMPT']=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T00:00:00+00:00')
+          assert c.create(key+':started',{'observed_at':stamp(),'wb_writes':0})
+          validate_identity(c,WB())
+          out={'wb_writes':0,'ms_writes':0,'started':stamp(),'errors':[]}
+          def save():c.put(key+':result',out)
+          r=Reader();st=select_store(r.pages('/entity/store',{}),'guangzhou')
+          report=r.pages('/report/stock/all',{'filter':'store='+st['meta']['href']+';stockMode=all;quantityMode=all'})
+          positive=[x for x in report if isinstance(x.get('stock'),(int,float)) and x['stock']>0]
+          assert all(isinstance(x.get('reserve'),(int,float)) and x['reserve']>=0 for x in positive)
+          out['ms_observed_at']=stamp();out['positive_count']=len(positive);save()
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://marketplace-api.wildberries.ru'
+          def post(url,body):
+           rr=requests.post(url,headers=h,json=body,timeout=(12,50),allow_redirects=False);assert rr.status_code==200,(rr.status_code,url);return rr.json()
+          cards=[];cursor={'limit':100};seen=set()
+          while True:
+           data=post('https://content-api.wildberries.ru/content/v2/get/cards/list',{'settings':{'cursor':cursor,'filter':{'withPhoto':-1}}})
+           page=data['cards'];cards+=page
+           if len(page)<100:break
+           marker=(data['cursor']['updatedAt'],data['cursor']['nmID']);assert marker not in seen;seen.add(marker)
+           cursor=dict(limit=100,updatedAt=marker[0],nmID=marker[1]);time.sleep(.7)
+          mapping={}
+          for v in cards:mapping.setdefault(str(v.get('vendorCode','')).strip().casefold(),[]).append(v)
+          scope={str(x.get('article','')).strip().casefold() for x in positive}
+          ids=sorted({s['chrtID'] for a in scope for v in mapping.get(a,[]) for s in v.get('sizes',[])})
+          stocks={}
+          for wh in (2373413,2393088,2308581):
+           amounts={}
+           for start in range(0,len(ids),1000):
+            part=ids[start:start+1000];data=post(root+'/api/v3/stocks/'+str(wh),{'chrtIds':part})
+            assert isinstance(data['stocks'],list)
+            for x in data['stocks']:
+             assert x['chrtId'] in part and x['chrtId'] not in amounts and type(x['amount'])is int and x['amount']>=0
+             amounts[x['chrtId']]=x['amount']
+           stocks[wh]=amounts
+          rows=[]
+          for x in positive:
+           a=str(x.get('article','')).strip().casefold();found=mapping.get(a,[]);sizes=sorted({s['chrtID'] for v in found for s in v.get('sizes',[])})
+           quantities={str(w):sum(q.get(i,0) for i in sizes) for w,q in stocks.items()}
+           rows.append(dict(article=x.get('article'),name=x.get('name'),physical=x['stock'],native_reserved=x['reserve'],free_native=max(0,x['stock']-x['reserve']),cards=[v['nmID'] for v in found],sizes=sizes,wb=quantities,missing_stock_rows={str(w):[i for i in sizes if i not in q] for w,q in stocks.items()}))
+          out['rows']=rows;out['phase']='stock_complete';save()
+          candidates=[x for x in rows if x['free_native']>0 and not any(x['wb'].values())]
+          nms={n for x in candidates for n in x['cards']}
+          def get(path,params=None):
+           rr=requests.get(root+path,headers=h,params=params,timeout=(12,50),allow_redirects=False)
+           assert rr.status_code==200,('order read',rr.status_code)
+           return rr.json()
+          end=dt.datetime.now(dt.timezone.utc)
+          orders=read_orders(get,end-dt.timedelta(days=90),end)
+          new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+          orders.update({x['id']:x for x in new})
+          matches={i:x for i,x in orders.items() if x.get('nmId') in nms}
+          statuses={}
+          wanted=list(matches)
+          for offset in range(0,len(wanted),1000):
+           chunk=wanted[offset:offset+1000];response=post('https://marketplace-api.wildberries.cn/api/v3/orders/status',{'orders':chunk})['orders']
+           assert {x['id'] for x in response}==set(chunk)
+           statuses.update({x['id']:x for x in response})
+          active=[]
+          for i,x in matches.items():
+           s=statuses[i]
+           if s.get('supplierStatus')=='cancel' or s.get('wbStatus') in ('canceled','sold') or s.get('supplierStatus')=='complete':continue
+           active.append({k:x.get(k) for k in ('id','nmId','article','warehouseId','createdAt')}|{'supplierStatus':s.get('supplierStatus'),'wbStatus':s.get('wbStatus')})
+          for x in candidates:
+           x['active_orders']=[v for v in active if v['nmId'] in x['cards']]
+           x['free_after_orders']=max(0,x['free_native']-len(x['active_orders']))
+           x['held_category']='furcoat' in x['article'].casefold()
+          out.update(candidates=candidates,active_orders=active,order_coverage='complete90days_and_all_new',phase='complete',finished=stamp())
+          save()
+          print('Read only Guangzhou audit complete, candidates',len(candidates),'business writes0.')
+          
+          PY
