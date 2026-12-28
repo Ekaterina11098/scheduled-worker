@@ -1,0 +1,74 @@
+name: Recheck existing loss documents read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/ms-loss-audit-20261228.yml']
+permissions: {}
+concurrency:
+  group: ms-loss-audit-20261228
+  cancel-in-progress: false
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Read existing documents and save private evidence
+        shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import os,json,gzip,urllib.request,urllib.error,urllib.parse,datetime,time
+          MS="https://api.moysklad.ru/api/remap/1.2/"
+          SB=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
+          KEY="ms_loss_audit:20261228:"
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):raise RuntimeError("Redirect blocked")
+          op=urllib.request.build_opener(NoRedirect)
+          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
+          if not os.environ["SUPABASE_SECRET_KEY"].startswith("sb_secret_"):
+           sh["Authorization"]="Bearer "+os.environ["SUPABASE_SECRET_KEY"]
+          mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Accept":"application/json;charset=utf-8"}
+          def call(url,headers,method="GET",body=None):
+           for attempt in range(4):
+            try:
+             req=urllib.request.Request(url,headers=headers,method=method,data=None if body is None else json.dumps(body).encode())
+             with op.open(req,timeout=60) as r:
+              raw=r.read()
+              return json.loads(gzip.decompress(raw) if r.headers.get("Content-Encoding")=="gzip" else raw) if raw else None
+            except urllib.error.HTTPError as e:
+             if e.code==429 and attempt<3:time.sleep(3);continue
+             raise RuntimeError("Remote HTTP "+str(e.code)) from None
+          def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
+          def put(suffix,payload):
+           return call(SB+"?on_conflict=cache_key",sh,"POST",{"cache_key":KEY+suffix,"payload":payload,"updated_at":now(),"expires_at":"2027-02-01T00:00:00Z"})
+          def get(path,params=None):
+           if not path.startswith("entity/") or ".." in path:raise ValueError("Invalid read")
+           return call(MS+path+("?" + urllib.parse.urlencode(params) if params else ""),mh,"GET")
+          def rows(path,params=None):
+           result=[];offset=0
+           while True:
+            page=get(path,{**(params or {}),"limit":1000,"offset":offset})
+            part=page["rows"];result.extend(part);offset+=len(part)
+            if offset>=page["meta"]["size"]:break
+            if not part or offset>10000:raise RuntimeError("Pagination failed")
+           return result
+          def document(kind,ident):
+           d=get("entity/"+kind+"/"+ident,{"expand":"store,organization,customerOrder"})
+           ps=rows("entity/"+kind+"/"+ident+"/positions",{"expand":"assortment"})
+           return {"document":d,"positions":ps,"read_at":now()}
+          put("status:v1",{"status":"reading","at":now(),"run_id":os.environ["GITHUB_RUN_ID"],"ms_writes":0})
+          try:
+           inp=call(SB+"?"+urllib.parse.urlencode({"cache_key":"eq."+KEY+"input:v1","select":"payload"}),sh)[0]["payload"]
+           assert inp["read_only"] is True
+           order=document("customerorder",inp["order_id"])
+           ds=rows("entity/demand",{"filter":"name="+inp["demand_name"]})
+           related=rows("entity/demand",{"filter":"customerOrder="+MS+"entity/customerorder/"+inp["order_id"]})
+           unique={d["id"]:d for d in ds+related}
+           result={"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"],"order":order,"demands":[document("demand",d["id"]) for d in unique.values()]}
+           put("result:v1",result);put("status:v1",{"status":"complete","at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"]})
+           print("Read-only verification complete; evidence saved privately.")
+          except Exception as e:
+           put("status:v1",{"status":"failed","error":type(e).__name__+": "+str(e),"at":now(),"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"]})
+           raise RuntimeError("Read-only verification failed; private status saved") from None
