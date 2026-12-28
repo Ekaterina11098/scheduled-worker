@@ -1,0 +1,26 @@
+name: Apply the owner-requested warehouse inventory
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ip-apply-20261228.yml']
+permissions:
+  contents: read
+concurrency:
+  group: bot-stock-and-commands
+  cancel-in-progress: false
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Apply only the validated inventory and its linked adjustments
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          INVENTORY_TASK_ROOT: 'inventory:ip:wb-fbo:20261228:30ea31ccb627:'
+        run: python scripts/owner_inventory_ip_20261228.py
