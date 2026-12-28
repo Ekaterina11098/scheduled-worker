@@ -1,0 +1,47 @@
+name: China read-only settlement documents
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-dec28-documents.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China settlement supporting documents 27-28 December only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:dec28-finance-support-docs'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert dt.datetime.fromisoformat('2026-12-28T11:00:00+00:00')<=now<dt.datetime.fromisoformat('2026-12-28T11:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          access='weekly_report_review:china:documents_list_access:v1'
+          g=c.get(access) or {}
+          if g.get('next_allowed_at') and dt.datetime.fromisoformat(g['next_allowed_at'])>now:
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Documents cooldown active')
+          nxt=now+dt.timedelta(days=1,seconds=5)
+          c.put(access,{'at':stamp(),'status':'requesting','next_allowed_at':nxt.isoformat(),'task':key})
+          try:
+           r=requests.get('https://documents-api.wildberries.cn/api/v1/documents/list',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'locale':'ru','beginTime':'2026-12-27','endTime':'2026-12-28','sort':'date','order':'desc','limit':50,'offset':0},timeout=(12,60),allow_redirects=False)
+           d=r.json() if r.status_code==200 else {}
+           rows=d.get('data',{}).get('documents',[])
+           c.put(key+':result',{'status':'complete' if r.status_code==200 else 'unavailable','http':r.status_code,'data':rows,'truncated':len(rows)>=50,'observed_at':stamp(),'wb_writes':0})
+           c.put(access,{'at':stamp(),'status':'read','http':r.status_code,'next_allowed_at':nxt.isoformat(),'task':key})
+          except Exception as e:
+           c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
