@@ -1,0 +1,53 @@
+name: China read regular promo 2766 28 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-regular-2766-dec28.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-promo-calendar-read, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read exact China regular promotion 2766 28 Dec'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();w=WB();key='china_agent:owner_readonly:v1:promo-2766-dec28-0500'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-28T02:45:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_fe30f1dcc85081919cb2fbeb7fbce975','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          base='https://dp-calendar-api.wildberries.ru/api/v1/calendar/promotions'
+          hdr={'Authorization':w.token}
+          out={'wb_writes':0,'status':'partial','observed_at':stamp(),'checks':[]}
+          def get(path,q):
+           r=requests.get(base+path,headers=hdr,params=q,timeout=(8,30),allow_redirects=False)
+           time.sleep(1)
+           return r.status_code,r.json() if r.ok else {},r.headers.get('Retry-After')
+          try:
+           a,j,retry=get('/details',{'promotionIDs':[2766]})
+           out['details_http']=a;out['details']=j.get('data') or {}
+           promos=(out['details']).get('promotions') or []
+           if a==200 and len(promos)==1 and promos[0].get('id')==2766 and promos[0].get('type')=='regular':
+            for active in ['true','false']:
+             for off in [0,1000]:
+              a,j,retry=get('/nomenclatures',{'promotionID':2766,'inAction':active,'limit':1000,'offset':off})
+              rows=(j.get('data') or {}).get('nomenclatures') or []
+              out['checks'].append({'inAction':active,'offset':off,'http':a,'retry':retry,'rows':rows})
+              if a!=200 or len(rows)<1000:break
+            out['status']='complete' if all(x['http']==200 for x in out['checks']) else 'partial'
+          except Exception as e:out['error_type']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
