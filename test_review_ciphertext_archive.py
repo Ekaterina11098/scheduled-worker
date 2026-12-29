@@ -69,26 +69,26 @@ class SegmentedArchiveTests(unittest.TestCase):
   self.assertGreater(len(parts),1);self.assertEqual(reconstruct_segmented(manifest,parts),data)
   name=next(iter(parts));parts[name]=b'bad'
   with self.assertRaises(ValueError):reconstruct_segmented(manifest,parts)
- def test_one_atomic_nonforce_commit_and_unknown_ref_readback(self):
+ def test_manifest_written_after_parts_and_uncertain_part_reconciled(self):
   data=raw();directory,manifest,parts=segmented_manifest(data,'123')
   contents=dict(parts,**{'manifest.json':manifest})
-  expected=[{'name':name,'sha':blob_sha(value),'size':len(value)} for name,value in contents.items()]
-  state={'head':'a'*40,'committed':False};calls=[]
+  expected={name:{'name':name,'sha':blob_sha(value),'size':len(value)} for name,value in contents.items()}
+  saved={};writes=[]
   def request(method,url,body):
-   calls.append((method,url))
-   if url.endswith('/git/ref/heads/'+ARCHIVE_BRANCH):return 200,{'ref':'refs/heads/'+ARCHIVE_BRANCH,'object':{'sha':state['head']}}
-   if '/contents/'+directory in url:return (200,expected) if state['committed'] else (404,{})
-   if url.endswith('/git/blobs'):return 201,{'sha':blob_sha(base64.b64decode(body['content']))}
-   if '/git/commits/' in url:return 200,{'tree':{'sha':'b'*40}}
-   if url.endswith('/git/trees'):return 201,{'sha':'c'*40}
-   if url.endswith('/git/commits'):return 201,{'sha':'d'*40}
-   if method=='PATCH':
-    self.assertFalse(body['force']);state.update(head='d'*40,committed=True);raise TimeoutError()
+   if url.endswith('/git/ref/heads/'+ARCHIVE_BRANCH):return 200,{'ref':'refs/heads/'+ARCHIVE_BRANCH,'object':{'sha':'a'*40}}
+   if '/contents/'+directory in url and method=='GET':return (200,list(saved.values())) if saved else (404,{})
+   if method=='PUT':
+    name=url.rsplit('/',1)[1]
+    self.assertEqual(body['branch'],ARCHIVE_BRANCH);self.assertEqual(base64.b64decode(body['content']),contents[name])
+    self.assertNotIn(name,saved)
+    if name=='manifest.json':self.assertEqual(set(saved),set(parts))
+    writes.append(name);saved[name]=expected[name]
+    if len(writes)==1:raise TimeoutError()
+    return 201,{}
    raise AssertionError((method,url))
   result=archive_segmented(data,'owner/repo','123',request,sleep=lambda _:None)
   self.assertEqual(result['status'],'confirmed');self.assertEqual(result['storage'],'segmented_git_branch')
-  self.assertTrue(result['already_present'])
-  self.assertEqual(sum(m=='PATCH' for m,u in calls),1)
+  self.assertEqual(writes,list(contents))
  def test_mismatching_readback_does_not_overwrite(self):
   def request(method,url,body):
    if '/git/ref/' in url:return 200,{'ref':'refs/heads/'+ARCHIVE_BRANCH,'object':{'sha':'a'*40}}

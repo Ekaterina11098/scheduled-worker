@@ -86,8 +86,8 @@ def archive(raw,repository,run_id,request,sleep=time.sleep,attempts=6,clock=time
     raise AssertionError('Unreachable')
 # Contents API rejects large JSON/base64 uploads.
 LARGE_ARCHIVE_BYTES=32*1024*1024
-# Large backups are split only at the encrypted byte layer. All parts and the
-# manifest enter one non-force commit on a dedicated branch; main remains clean.
+# Large backups are split only at the encrypted byte layer. Parts are verified
+# on a dedicated branch before the completion manifest is committed; main stays clean.
 ARCHIVE_BRANCH='encrypted-review-archive'
 def segmented_manifest(raw,run_id,part_size=6*1024*1024):
     validate_ciphertext(raw)
@@ -116,63 +116,50 @@ def archive_segmented(raw,repository,run_id,request,sleep=time.sleep,attempts=4,
     directory,manifest,parts=segmented_manifest(raw,run_id)
     content=dict(parts,**{'manifest.json':manifest})
     base='https://api.github.com/repos/'+repository
-    ref_url=base+'/git/ref/heads/'+ARCHIVE_BRANCH
+    branch_ref=base+'/git/ref/heads/'+ARCHIVE_BRANCH
+    folder=base+'/contents/'+directory
     deadline=clock()+700
     expected={name:(blob_sha(data),len(data)) for name,data in content.items()}
-    def checked(method,url,body=None,allowed=(200,201)):
-        status,value=request(method,url,body)
-        if status not in allowed:raise ArchiveTransient('Segmented archive HTTP '+str(status))
-        return value
-    def sha(obj):
-        value=obj.get('sha')
-        if not isinstance(value,str) or not re.fullmatch('[0-9a-f]{40}',value):raise RuntimeError('Invalid Git object SHA')
-        return value
-    def branch():
-        status,ref=request('GET',ref_url,None)
-        if status==404:
-            main=checked('GET',base+'/git/ref/heads/main')
-            checked('POST',base+'/git/refs',{'ref':'refs/heads/'+ARCHIVE_BRANCH,'sha':sha(main['object'])})
-            ref=checked('GET',ref_url)
-        elif status!=200:raise ArchiveTransient('Archive branch unavailable')
-        if ref.get('ref')!='refs/heads/'+ARCHIVE_BRANCH:raise RuntimeError('Archive branch identity mismatch')
-        return sha(ref['object'])
     def observed():
-        status,rows=request('GET',base+'/contents/'+directory+'?ref='+ARCHIVE_BRANCH,None)
-        if status==404:return False
+        status,rows=request('GET',folder+'?ref='+ARCHIVE_BRANCH,None)
+        if status==404:return {}
         if status!=200 or not isinstance(rows,list):raise ArchiveTransient('Segmented archive metadata unavailable')
         found={row.get('name'):(row.get('sha'),row.get('size')) for row in rows}
-        if len(rows)!=len(expected) or found!=expected:raise RuntimeError('Segmented archive collision or incomplete manifest')
-        return True
+        if len(found)!=len(rows) or any(expected.get(name)!=value for name,value in found.items()):raise RuntimeError('Segmented archive content collision')
+        if 'manifest.json' in found and found!=expected:raise RuntimeError('Published manifest missing encrypted parts')
+        return found
     def receipt(already):
         return {'status':'confirmed','storage':'segmented_git_branch','branch':ARCHIVE_BRANCH,'path':directory+'/manifest.json',
             'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'parts':len(parts),'already_present':already}
-    uploaded={}
+    # The branch is provisioned explicitly during deployment. Never fall back to
+    # main, and never overwrite a file. Manifest is written only after every part
+    # has been read back. A partial mirror is safely resumable but not confirmed.
+    status,ref=request('GET',branch_ref,None)
+    if status!=200 or ref.get('ref')!='refs/heads/'+ARCHIVE_BRANCH:raise RuntimeError('Dedicated archive branch not verified')
+    attempted=False
     for attempt in range(attempts):
-        stage='branch'
+        stage='part_lookup'
         try:
-            head=branch()
-            if observed():return receipt(True)
-            stage='blobs'
+            found=observed()
+            if found==expected:return receipt(not attempted)
             for name,data in content.items():
-                if name in uploaded:continue
-                obj=checked('POST',base+'/git/blobs',{'content':base64.b64encode(data).decode(),'encoding':'base64'})
-                if sha(obj)!=expected[name][0]:raise RuntimeError('Segmented archive blob checksum mismatch')
-                uploaded[name]=sha(obj)
-            stage='tree'
-            git_commit=checked('GET',base+'/git/commits/'+head)
-            tree=checked('POST',base+'/git/trees',{'base_tree':sha(git_commit['tree']),
-                'tree':[{'path':directory+'/'+name,'mode':'100644','type':'blob','sha':value} for name,value in uploaded.items()]})
-            commit=checked('POST',base+'/git/commits',{'message':'Preserve encrypted review supplement '+str(run_id),
-                'tree':sha(tree),'parents':[head]})
-            stage='ref_update'
-            checked('PATCH',base+'/git/refs/heads/'+ARCHIVE_BRANCH,{'sha':sha(commit),'force':False})
-            stage='readback'
-            if observed():return receipt(False)
-            raise ArchiveTransient('Segmented archive readback unavailable')
+                if name in found:continue
+                stage='manifest_write' if name=='manifest.json' else 'part_write'
+                if name=='manifest.json' and set(found)!=set(parts):raise RuntimeError('Encrypted parts incomplete before manifest')
+                payload={'message':'Preserve encrypted review supplement '+str(run_id)+' '+name,'branch':ARCHIVE_BRANCH,
+                    'content':base64.b64encode(data).decode()}
+                attempted=True
+                status,value=request('PUT',folder+'/'+name,payload)
+                if status not in (200,201):raise ArchiveTransient('Segmented archive write HTTP '+str(status))
+                stage='readback'
+                found=observed()
+                if found.get(name)!=expected[name]:raise ArchiveTransient('Segmented archive readback unavailable')
+            if found==expected:return receipt(False)
+            raise ArchiveTransient('Segmented archive manifest unavailable')
         except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError) as exc:
             wait=max(5*(attempt+1),getattr(exc,'retry_after',0))
-            if attempt+1==attempts or clock()+wait+150>deadline:
-                diagnostic=str(exc) if isinstance(exc,ArchiveTransient) and re.fullmatch(r'(?:Archive HTTP [0-9]{3} [a-z_]+(?: method=(?:GET|PUT|POST|PATCH))?(?: request_id=[A-Fa-f0-9:]{1,100})?|Segmented archive HTTP [0-9]{3})',str(exc)) else type(exc).__name__
+            if attempt+1==attempts or clock()+wait+90>deadline:
+                diagnostic=str(exc) if isinstance(exc,ArchiveTransient) and re.fullmatch(r'(?:Archive HTTP [0-9]{3} [a-z_]+(?: method=(?:GET|PUT|POST|PATCH))?(?: request_id=[A-Fa-f0-9:]{1,100})?|Segmented archive write HTTP [0-9]{3})',str(exc)) else type(exc).__name__
                 print(json.dumps({'archive_segmented_stage':stage,'diagnostic':diagnostic}))
                 raise ArchiveTransient('Segmented ciphertext archive deferred',wait) from None
             sleep(wait)
@@ -207,7 +194,7 @@ def main():
             raise error from None
     try:
         # Keep the existing format for small envelopes; large encrypted payloads
-        # use one atomic segmented commit on a dedicated non-main branch.
+        # use verified encrypted parts and a completion manifest on a dedicated branch.
         fn=archive_segmented if len(raw)>LARGE_ARCHIVE_BYTES else archive
         result=fn(raw,os.environ['GITHUB_REPOSITORY'],source_run,request)
     except Exception as exc:
