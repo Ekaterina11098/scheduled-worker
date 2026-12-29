@@ -73,6 +73,10 @@ jobs:
            for f in cfg["facts"]:
             if f["quantity"]==0:continue
             pp=by_article[norm(f["article"])]
+            override=cfg.get("product_overrides",{}).get(f["article"])
+            if override:
+             pp=[r for r in products if r["id"]==override["product_id"]]
+             assert len(pp)==1 and pp[0].get("code")==override["code"] and norm(pp[0].get("article"))==norm(override["ms_article"])
             if len(pp)>1 and norm(f["article"]) in cost_by_article:
              code=cost_by_article[norm(f["article"])]["code"];pp=[r for r in pp if r.get("code")==code]
             if len(pp)!=1:
@@ -93,7 +97,7 @@ jobs:
               price=int(D(str(cr["price"])).quantize(D("1"),rounding=decimal.ROUND_HALF_UP));cost_source="MSK_current";src=cr
             if price is None:missing.append({"article":product.get("article"),"code":product.get("code"),"quantity":float(q)})
             rows.append({"article":product.get("article") or "","code":product.get("code"),"name":product["name"],"product":meta(product),"fact":float(q),"book":float(b),"difference":float(q-b),"price_minor":price,"cost_source":cost_source,"cost_reference":src,"source_facts":origins.get(ph,[])})
-           summary={"positions":len(rows),"fact_units":sum(r["fact"] for r in rows),"book_units":sum(r["book"] for r in rows),"fact_positions":sum(r["fact"]>0 for r in rows),"enter_units":sum(r["difference"] for r in rows if r["difference"]>0),"enter_positions":sum(r["difference"]>0 for r in rows),"loss_units":-sum(r["difference"] for r in rows if r["difference"]<0),"loss_positions":sum(r["difference"]<0 for r in rows),"cost_sources":{"MS_export":sum(r["price_minor"] is not None for r in rows)}}
+           summary={"positions":len(rows),"fact_units":sum(r["fact"] for r in rows),"book_units":sum(r["book"] for r in rows),"fact_positions":sum(r["fact"]>0 for r in rows),"enter_units":sum(r["difference"] for r in rows if r["difference"]>0),"enter_positions":sum(r["difference"]>0 for r in rows),"loss_units":-sum(r["difference"] for r in rows if r["difference"]<0),"loss_positions":sum(r["difference"]<0 for r in rows),"cost_sources":dict(collections.Counter(r["cost_source"] for r in rows))}
            if not missing:
             summary.update(fact_value_minor=sum(r["fact"]*r["price_minor"] for r in rows),enter_value_minor=sum(r["difference"]*r["price_minor"] for r in rows if r["difference"]>0),loss_value_minor=-sum(r["difference"]*r["price_minor"] for r in rows if r["difference"]<0))
            assert summary["fact_units"]==cfg["expected_total"] and summary["book_units"]+summary["enter_units"]-summary["loss_units"]==summary["fact_units"]
