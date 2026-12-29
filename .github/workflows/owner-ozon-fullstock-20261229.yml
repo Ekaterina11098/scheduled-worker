@@ -1,0 +1,91 @@
+name: Read complete Ozon warehouse and transit stock
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ozon-fullstock-20261229.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner all Ozon inventory and transit December29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,json,datetime as dt,collections,requests
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();K='owner_ozon_fullstock:20261229:v1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T00:00:00+00:00')
+          assert c.create(K+':started',{'at':stamp(),'read_only':True})
+          out={'status':'running','stage':'catalog','started':stamp(),'marketplace_writes':0,'catalog_lists':{},'sources':{}}
+          def save():c.put(K+':result',out)
+          def oz(path,body):
+           assert path in {'/v3/product/list','/v3/product/info/list','/v4/product/info/stocks','/v1/analytics/stocks','/v1/product/info/stocks-by-warehouse/fbo','/v4/posting/fbs/list','/v2/posting/fbo/list','/v3/posting/fbo/list'}
+           for n in range(4):
+            try:
+             r=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(8,55),allow_redirects=False)
+             if r.status_code in (502,503,504) and n<3:time.sleep(3);continue
+             assert r.status_code==200,('gateway',r.status_code)
+             j=r.json()
+             if j.get('upstream_status') in (429,500,502,503,504) and n<3:time.sleep(max(3,min(60,int(j.get('retry_after') or 5))));continue
+             return j
+            except (requests.Timeout,requests.ConnectionError):
+             if n==3:raise
+             time.sleep(3)
+          def read(path,body):
+           j=oz(path,body);assert j.get('upstream_status')==200,(path,j.get('upstream_status'),str(j.get('data',{}))[:200])
+           return j['data']
+          try:
+           save();catalog={}
+           for vis in ('ALL','ARCHIVED'):
+            last='';seen=set();count=0
+            while True:
+             b=read('/v3/product/list',{'filter':{'visibility':vis},'last_id':last,'limit':1000});b=b.get('result',b);items=b['items']
+             for p in items:catalog[str(p['product_id'])]=p
+             count+=len(items)
+             if len(items)<1000 or count>=int(b.get('total_items',b.get('total',10**9))):break
+             nxt=b.get('last_id');assert nxt and nxt!=last and nxt not in seen;seen.add(nxt);last=nxt
+            out['catalog_lists'][vis]={'count':count,'complete':True};save()
+           products=[];ids=sorted(map(int,catalog))
+           for start in range(0,len(ids),100):
+            b=read('/v3/product/info/list',{'product_id':ids[start:start+100]});part=b.get('items',b.get('result',{}).get('items'))
+            assert isinstance(part,list) and {p['id'] for p in part}==set(ids[start:start+100])
+            products+=part
+           skus=sorted({int(v) for p in products for v in [p.get('sku')]+[s.get('sku') for s in p.get('sources',[])]+[s.get('sku') for s in (p.get('stocks') or {}).get('stocks',[])] if v})
+           c.put(K+':catalog',{'at':stamp(),'items':products,'skus':skus});out.update(stage='analytics_stock',products=len(products),skus=len(skus));save()
+           probe=oz('/v1/analytics/stocks',{'skus':skus[:1]})
+           c.put(K+':analytics_probe',{'at':stamp(),'request':{'skus':skus[:1]},'response':probe})
+           if probe.get('upstream_status')==200:
+            allitems=[]
+            for start in range(0,len(skus),100):
+             body={'skus':skus[start:start+100]};j=read('/v1/analytics/stocks',body)
+             c.put(K+':analytics_batch:'+str(start),{'at':stamp(),'request':body,'response':j})
+             items=j.get('items');assert isinstance(items,list),'Unexpected analytics stock schema';allitems+=items
+            c.put(K+':analytics_all',{'at':stamp(),'items':allitems,'requested_skus':skus,'complete':True})
+            out['sources']['analytics_stock']={'status':'complete','rows':len(allitems),'keys':sorted({k for x in allitems for k in x})};save()
+           else:out['sources']['analytics_stock']={'status':'unavailable','http':probe.get('upstream_status'),'data':probe.get('data')};save()
+           stocks={}
+           for vis in ('ALL','ARCHIVED'):
+            cursor='';seen=set();count=0
+            while True:
+             b=read('/v4/product/info/stocks',{'filter':{'visibility':vis},'cursor':cursor,'limit':1000});b=b.get('result',b);part=b['items']
+             for p in part:stocks[str(p['product_id'])]=p
+             count+=len(part)
+             if len(part)<1000 or count>=int(b.get('total_items',b.get('total',10**9))):break
+             nxt=b.get('cursor') or b.get('last_id');assert nxt and nxt!=cursor and nxt not in seen;seen.add(nxt);cursor=nxt
+           assert set(catalog)<=set(stocks),'Basic stock coverage incomplete'
+           c.put(K+':basic_stocks',{'at':stamp(),'items':list(stocks.values()),'complete':True})
+           out['sources']['basic_stock']={'status':'complete','products':len(stocks)}
+           out.update(status='read_complete',stage='awaiting_classification',finished=stamp());save();print('Inventory sources read; private snapshot saved.')
+          except Exception as e:
+           out.update(status='blocked',error=str(e),finished=stamp());save();print('Inventory read stopped; private checkpoint retained.');raise
+          
+          PY
