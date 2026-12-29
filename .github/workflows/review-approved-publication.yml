@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
   actions: write
-concurrency:
-  group: review-approved-publication
-  cancel-in-progress: false
 jobs:
   approved-replies:
+    concurrency:
+      group: review-approved-publication-${{ matrix.cabinet }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -132,4 +132,4 @@ jobs:
 
 # Activate explicit owner-authorized rejected-write reconciliation after fresh empty read.
 
-# Reserve the next low-quota slot for a still-fresh approved write.
+# Cabinets restart independently; an exited IP process never waits on other cabinets.
