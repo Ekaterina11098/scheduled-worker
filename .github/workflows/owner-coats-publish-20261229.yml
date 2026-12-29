@@ -65,3 +65,5 @@ jobs:
           python warehouse_id_patch.py private-source
           python -m py_compile owner_coats_publish_20261229.py owner_coats_publish_20261229.py
           python owner_coats_publish_20261229.py
+
+# Fresh owner-only coat reconciliation; prior attempt dispatched no stocks.
