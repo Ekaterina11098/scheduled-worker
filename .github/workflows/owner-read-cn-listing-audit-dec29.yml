@@ -1,0 +1,64 @@
+name: China read only full listing quality audit 29 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-listing-audit-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read-only China full listing quality audit 29 Dec 0901'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T06:35:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_readonly:v1:dec29-listing-audit0901'
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_0da243f2d2288191820b6fee0ed5fe44','wb_writes':0}):raise SystemExit('Existing request')
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          url='https://content-api.wildberries.ru/content/v2/get/cards/list'
+          cursor={'limit':100};seen=set();subjects=set();pages=[];summary=[]
+          try:
+           for i in range(1,21):
+            r=requests.post(url,headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'withPhoto':-1},'cursor':cursor}},timeout=(15,55),allow_redirects=False)
+            if r.status_code!=200:raise RuntimeError('Content API HTTP '+str(r.status_code))
+            j=r.json();cards=j.get('cards');cur=j.get('cursor')
+            assert isinstance(cards,list) and isinstance(cur,dict) and cur.get('total')==len(cards)
+            ids={x['nmID'] for x in cards}
+            assert len(ids)==len(cards) and not seen.intersection(ids),'Duplicate cards'
+            seen.update(ids);subjects.update(x['subjectID'] for x in cards)
+            # Retain exact relevant listing fields and photo/size metadata for a guarded audit.
+            fields=('nmID','imtID','nmUUID','subjectID','subjectName','vendorCode','brand','title','description','needKiz','photos','video','dimensions','characteristics','sizes','tags','createdAt','updatedAt')
+            rows=[{k:x[k] for k in fields if k in x} for x in cards]
+            c.put(key+':page:'+str(i),{'observed_at':stamp(),'rows':rows,'cursor':cur,'wb_writes':0})
+            pages.append({'page':i,'count':len(rows),'cursor':cur})
+            if len(cards)<100:break
+            cursor={'limit':100,'updatedAt':cur['updatedAt'],'nmID':cur['nmID']}
+            time.sleep(.8)
+           else:raise RuntimeError('Pagination limit')
+           for sid in sorted(subjects):
+            time.sleep(.8)
+            r=requests.get('https://content-api.wildberries.ru/content/v2/object/charcs/'+str(sid),headers=h,timeout=(15,40),allow_redirects=False)
+            if r.status_code==200:
+             j=r.json();c.put(key+':subject:'+str(sid),{'observed_at':stamp(),'data':j.get('data',[]),'http':200,'wb_writes':0});summary.append({'subject':sid,'http':200,'count':len(j.get('data',[]))})
+            else:summary.append({'subject':sid,'http':r.status_code})
+           c.put(key+':result',{'status':'complete','observed_at':stamp(),'count':len(seen),'pages':pages,'subjects':summary,'wb_writes':0,'approval':'Sentinel_0da243f2d2288191820b6fee0ed5fe44'})
+           print('Read only listing count',len(seen),'subjects',len(subjects))
+          except Exception as e:
+           c.put(key+':result',{'status':'partial','observed_at':stamp(),'count':len(seen),'pages':pages,'subjects':summary,'error':str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError)) else type(e).__name__,'wb_writes':0})
+           raise
+          PY
