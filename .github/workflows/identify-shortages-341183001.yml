@@ -1,0 +1,29 @@
+name: Identify eight missing China supply product articles 2026-12-28
+on:
+  push:
+    branches: [audit/identify-shortages-341183001-20261229]
+    paths: [.github/workflows/identify-shortages-341183001.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read exact 8 MoySklad product names
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request,urllib.error,gzip
+          ids=["bbeea148-de94-11f1-0a80-1cfb00b3151a","bf21db2f-de94-11f1-0a80-1cfb00b315c0","179672c4-e8b5-11f1-0a80-0d75002799a0","2fc3da82-e8b5-11f1-0a80-21550024a80a","3c17e2a5-e8b5-11f1-0a80-1ccf002590fc","46fe40a5-e8b5-11f1-0a80-0b45002603ea","5bd98a21-e8b5-11f1-0a80-1eeb002776ab","c5059abc-0d63-11f1-0a80-0334001b8e0b"]
+          h={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Accept-Encoding":"gzip"}
+          for i in ids:
+           req=urllib.request.Request("https://api.moysklad.ru/api/remap/1.2/entity/product/"+i,headers=h,method="GET")
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:
+             b=r.read()
+             d=json.loads(gzip.decompress(b) if r.headers.get("Content-Encoding")=="gzip" else b)
+             print(json.dumps({"product_id":i,"article":d.get("article"),"name":d.get("name")},ensure_ascii=False),flush=True)
+           except urllib.error.HTTPError as ex:print(json.dumps({"product_id":i,"error_http":ex.code}),flush=True)
+          PY
