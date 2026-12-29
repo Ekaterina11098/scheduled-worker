@@ -137,16 +137,33 @@ def normalize_funnel(products,selected,past,source_id):
   result.append(dict(nm_id=nm,article=p['vendorCode'],feedback_rating=p.get('feedbackRating'),product_rating=p.get('productRating'),**periods))
  return result
 
+def verified_stock_costs(w,stock):
+ # Current source must explicitly confirm valuation currency. Do not reuse
+ # unlabeled pre-migration cache values as RUB.
+ currency=stock.get('cost_currency')
+ by_article={}
+ if currency in ('CNY','RUB'):
+  for r in stock.get('rows',[]):
+   if r.get('cost_currency',currency)!=currency:continue
+   value=r.get('cost_cny' if currency=='CNY' else 'cost_rub')
+   if value is not None:by_article[r['article'].casefold()]=dict(value=value,currency=currency) if currency=='CNY' else value
+ return {int(nm):by_article.get(article.casefold()) for nm,article in w.catalog()}
+
 def own_costs(w,stock,finance_rows,first,last):
  """Zero-stock COGS: nearest earlier positive-stock average, never product buyPrice."""
  import requests
- by_article={r['article'].casefold():r.get('cost_rub') for r in stock.get('rows',[])}
- catalogue={int(nm):article for nm,article in w.catalog()};costs={nm:by_article.get(article.casefold()) for nm,article in catalogue.items()}
+ catalogue={int(nm):article for nm,article in w.catalog()};costs=verified_stock_costs(w,stock)
  required={int(r['nmId']) for r in finance_rows if first<=str(r.get('rrDate',''))[:10]<=last and r.get('sellerOperName') in SALE|RETURN}
  evidence=[]
  for nm in sorted(required):
   if costs.get(nm) is not None or nm not in catalogue:continue
-  key=ROOT+'moysklad_historical_cost:v2:'+str(nm)+':'+first;saved=w.get(key)
+  # Historical cache records had an assumed RUB currency. During currency
+  # migration, do not claim a historical COGS whose original denomination
+  # is not verified. Current confirmed CNY costs above still calculate.
+  if stock.get('cost_currency')!='RUB':
+   evidence.append(dict(nm_id=nm,article=catalogue[nm],status='historical_currency_unverified',cost_rub=None,cost_cny=None))
+   continue
+  key=ROOT+'moysklad_historical_cost:v3:'+str(nm)+':'+first;saved=w.get(key)
   if saved and (now()-datetime.fromisoformat(saved['observed_at'])).total_seconds()<21600:
    if saved.get('cost_rub') is not None:costs[nm]=saved['cost_rub']
    evidence.append(saved);continue
@@ -232,7 +249,13 @@ def settlement(state,first,last,ids=None,costs=None,fx=12,tax_rate=.05,ads=None)
     q=int(r['quantity']);units[nm]=units.get(nm,0)+sign*q
     if tax_rate is not None:parts['tax']+=sign*q*money(r.get('retailPriceWithDisc'))*money(tax_rate)
     if nm not in costs or costs[nm] is None:missing.add('Missing own COGS for nm '+str(nm))
-    else:parts['cogs']+=sign*q*money(costs[nm])/money(fx)
+    else:
+     cost=costs[nm]
+     if isinstance(cost,dict):
+      if cost.get('currency') not in ('CNY','RUB'):raise ValueError('Unknown COGS currency')
+      amount=money(cost.get('value'))
+      parts['cogs']+=sign*q*(amount if cost['currency']=='CNY' else amount/money(fx))
+     else:parts['cogs']+=sign*q*money(cost)/money(fx)
    if 'wb promotion' in str(r.get('bonusTypeName','')).lower():shared_ad+=money(r.get('deduction'))
   except (ValueError,KeyError,TypeError):missing.add('Missing/invalid monetary inputs in Finance operation')
  if currencies and currencies!={'CNY'}:raise ValueError('Finance currencies cannot be mixed')
@@ -271,9 +294,9 @@ def context(w,ids,first,last,costs=None):
  if costs is None:
   try:
    from china_analytic_dialog import Analyst
-   stock=Analyst(w,{},[]).live('stock',ids,first,last);by_article={r['article'].casefold():r.get('cost_rub') for r in stock.get('rows',[])}
-   costs={int(nm):by_article.get(article.casefold()) for nm,article in w.catalog()}
-   out['cogs_source']={k:stock.get(k) for k in ['source','source_key','observed_at']}
+   stock=Analyst(w,{},[]).live('stock',ids,first,last)
+   costs=verified_stock_costs(w,stock)
+   out['cogs_source']={k:stock.get(k) for k in ['source','source_key','observed_at','cost_currency']}
   except Exception as ex:out['cogs_missing']=type(ex).__name__
  for name in ['funnel','finance']:
   try:

@@ -191,7 +191,7 @@ class Analyst:
    self.fresh_reads+=1
    return scoped(self,topic,nm_ids,first,last,600 if topic=='stock' else 900 if topic=='prices' else 3600)
   shared=topic in ['products','stock','prices']
-  args=dict(topic=topic,nm_ids=[] if shared else sorted(nm_ids),date_from=str(first),date_to=str(last));key='china_agent:analytic_read:v1:'+hashlib.sha256(json.dumps(args,sort_keys=True).encode()).hexdigest()
+  args=dict(topic=topic,nm_ids=[] if shared else sorted(nm_ids),date_from=str(first),date_to=str(last));key=('china_agent:analytic_read:v2:' if topic=='stock' else 'china_agent:analytic_read:v1:')+hashlib.sha256(json.dumps(args,sort_keys=True).encode()).hexdigest()
   def project(value):
    if not shared or not nm_ids:return value
    articles={a.casefold() for n,a in self.w.catalog() if int(n) in nm_ids}
@@ -216,7 +216,15 @@ class Analyst:
    from china_moysklad_read import read_stock
    articles=list(dict.fromkeys(a for nm,a in self.w.catalog() if not ids or int(nm) in ids))
    result=read_stock(articles)
-   return dict(source='МойСклад / МСК',stock_observed_at=result['observed_at'],coverage_complete=result['coverage_complete'],missing_articles=result['missing_articles'],read_attempts=result['read_attempts'],rows=[dict(article=r['article'],stock=r.get('stock'),reserve=r.get('reserve'),available=r['stock']-r['reserve'] if type(r.get('stock')) in (int,float) and type(r.get('reserve')) in (int,float) else None,cost_rub=r['price']/100 if type(r.get('price')) in (int,float) and r['price']>0 else None) for r in result['rows']],note='available=stock-reserve; отсутствие строки не ноль. Точные товары, ограниченные повторы только GET; COGS текущая, не историческая стоимость каждой продажи.')
+   currency=result.get('cost_currency')
+   if currency not in ('CNY','RUB'):raise ValueError('MoySklad stock valuation currency unverified')
+   rows=[]
+   for r in result['rows']:
+    cost=r['price']/100 if type(r.get('price')) in (int,float) and r['price']>0 else None
+    rows.append(dict(article=r['article'],stock=r.get('stock'),reserve=r.get('reserve'),
+     available=r['stock']-r['reserve'] if type(r.get('stock')) in (int,float) and type(r.get('reserve')) in (int,float) else None,
+     cost_value=cost,cost_currency=currency,cost_cny=cost if currency=='CNY' else None,cost_rub=cost if currency=='RUB' else None))
+   return dict(source='МойСклад / МСК',stock_observed_at=result['observed_at'],coverage_complete=result['coverage_complete'],missing_articles=result['missing_articles'],read_attempts=result['read_attempts'],cost_currency=currency,rows=rows,note='available=stock-reserve; отсутствие строки не ноль. Себестоимость в подтверждённой валюте МойСклад; CNY повторно не конвертировать. COGS текущая, не историческая стоимость каждой продажи.')
   if topic=='prices':
    from china_product_current import read_prices
    return read_prices(get,ids)
@@ -498,7 +506,3 @@ def copy_summary(value):
   return v
  result=compact(result)
  return result
-
-
-
-

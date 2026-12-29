@@ -8,7 +8,7 @@ from unittest.mock import patch
 class CreatedWindowTests(unittest.TestCase):
  def run_case(self,created):
   tree=ast.parse(Path(__file__).with_name('china_advertising_v2.py').read_text(encoding='utf-8'))
-  nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef)and n.name in('collect','event_time','save')]
+  nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef)and n.name in('collect','event_time','save','stats_rows')]
   state={'status':'complete','period_from':'2026-11-12','period_to':'2026-11-18','batches':{'0':{'stats':[],'campaigns':{'adverts':[dict(id=123,status=9,timestamps={}if created is None else dict(created=created))]}}}}
   key='china_agent:advertising_source:2026-11-19:v2';data={key:state,'format':{'status':'approved','version':'v'}};calls=[]
   class IO:
@@ -36,4 +36,3 @@ class CreatedWindowTests(unittest.TestCase):
   result,calls=self.run_case(None)
   self.assertEqual(len(calls),1);self.assertIn('beginDate=2026-11-12&endDate=2026-11-18',calls[0])
 if __name__=='__main__':unittest.main()
-

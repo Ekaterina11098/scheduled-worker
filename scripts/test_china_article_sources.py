@@ -48,8 +48,10 @@ class ReadPlanTests(unittest.TestCase):
    ok=True;status_code=200
    def __init__(self,p):self.p=p
    def json(self):return self.p
+  currency=['RUB']
   def get(url,params,headers,timeout,allow_redirects):
    self.assertEqual(headers['Accept-Encoding'],'gzip');self.assertFalse(allow_redirects);self.assertEqual(params['limit'],100)
+   if url.endswith('/entity/currency'):return R(dict(meta=dict(size=1),rows=[dict(default=True,isoCode=currency[0])]))
    if url.endswith('/entity/store'):return R(dict(meta=dict(size=1),rows=[dict(id=STORE_IDS['msk'],name='Переименованный тестовый склад',meta=dict(href=store),archived=False)]))
    if url.endswith('/entity/product'):
     self.assertEqual(params['filter'],'article=test-bag')
@@ -59,6 +61,12 @@ class ReadPlanTests(unittest.TestCase):
   with patch.dict(os.environ,{'MOYSKLAD_API_TOKEN':'synthetic'}),patch.object(requests,'get',get):
    result=an.collect('stock',[100],None,None)
   self.assertEqual(result['rows'][0]['available'],3);self.assertEqual(result['rows'][0]['cost_rub'],600);self.assertTrue(result['coverage_complete'])
+  self.assertEqual(result['cost_currency'],'RUB');self.assertIsNone(result['rows'][0]['cost_cny'])
+  currency[0]='CNY'
+  with patch.dict(os.environ,{'MOYSKLAD_API_TOKEN':'synthetic'}),patch.object(requests,'get',get):
+   cny=an.collect('stock',[100],None,None)
+  self.assertEqual(cny['cost_currency'],'CNY');self.assertEqual(cny['rows'][0]['cost_cny'],600);self.assertIsNone(cny['rows'][0]['cost_rub'])
+  self.assertEqual(cny['rows'][0]['available'],3)
  def test_stock_page_without_total_is_not_complete(self):
   w=worker();an=analyst(w)
   class R:
@@ -67,4 +75,3 @@ class ReadPlanTests(unittest.TestCase):
   with patch.dict(os.environ,{'MOYSKLAD_API_TOKEN':'synthetic'}),patch.object(requests,'get',lambda *a,**k:R()):
    with self.assertRaisesRegex(ValueError,'completeness unknown'):an.collect('stock',[100],None,None)
 if __name__=='__main__':unittest.main()
-

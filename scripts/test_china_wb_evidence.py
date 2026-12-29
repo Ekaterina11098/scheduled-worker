@@ -62,15 +62,28 @@ class Tests(unittest.TestCase):
    return types.SimpleNamespace(ok=True,json=lambda:data)
   transport=types.SimpleNamespace(get=get)
   with patch.dict(sys.modules,{'requests':transport}),patch.dict(os.environ,{'MOYSKLAD_API_TOKEN':'synthetic'}):
-   costs,evidence=own_costs(w,{'rows':[]},[row()],'2026-10-21','2026-10-21')
+   costs,evidence=own_costs(w,{'rows':[],'cost_currency':'RUB'},[row()],'2026-10-21','2026-10-21')
   self.assertEqual(costs[10],240);self.assertEqual(evidence[0]['basis'],'Historical positive-stock average');self.assertIn('moment=2026-10-20 23:59:59',calls[-1]['filter'])
  def test_ambiguous_moysklad_product_not_guessed(self):
   w=Worker();w.catalog=lambda:[('10','synthetic')]
   raw={'rows':[{'article':'synthetic'},{'article':'synthetic'}]}
   transport=types.SimpleNamespace(get=lambda *a,**kw:types.SimpleNamespace(ok=True,json=lambda:raw))
   with patch.dict(sys.modules,{'requests':transport}),patch.dict(os.environ,{'MOYSKLAD_API_TOKEN':'synthetic'}):
-   costs,_=own_costs(w,{'rows':[]},[row()],'2026-10-21','2026-10-21')
+   costs,_=own_costs(w,{'rows':[],'cost_currency':'RUB'},[row()],'2026-10-21','2026-10-21')
   self.assertIsNone(costs[10])
+ def test_cny_cogs_is_not_divided_by_fx_again(self):
+  r=settlement(state(row()),'2026-10-21','2026-10-21',costs={10:dict(value=120,currency='CNY')})
+  self.assertEqual(r['parts_cny']['cogs'],120)
+  w=Worker();w.catalog=lambda:[('10','synthetic')]
+  stock=dict(cost_currency='CNY',rows=[dict(article='synthetic',cost_cny=120,cost_rub=None,cost_currency='CNY')])
+  costs,evidence=own_costs(w,stock,[row()],'2026-10-21','2026-10-21')
+  self.assertEqual(costs,{10:dict(value=120,currency='CNY')})
+  self.assertEqual(evidence,[])
+ def test_unverified_historical_currency_does_not_invent_rub(self):
+  w=Worker();w.catalog=lambda:[('10','synthetic')]
+  costs,evidence=own_costs(w,dict(cost_currency='CNY',rows=[]),[row()],'2026-10-21','2026-10-21')
+  self.assertIsNone(costs[10])
+  self.assertEqual(evidence[0]['status'],'historical_currency_unverified')
  def test_short_page_needs_204_and_cursor(self):
   w=Worker();responses=iter([Response(200,[row()]),Response(204,[])]);calls=[]
   def send(url,**kw):calls.append(kw['json']);return next(responses)
@@ -88,4 +101,3 @@ class Tests(unittest.TestCase):
   rows=normalize_funnel([dict(product={'nmId':10,'vendorCode':'synthetic'},statistic={'selected':s,'past':dict(s,period=past)})],p,past,'source')
   self.assertEqual(rows[0]['selected']['clicks'],100);self.assertIsNone(rows[0]['selected']['total_impressions']);self.assertEqual(rows[0]['selected']['click_order_pct'],2)
 if __name__=='__main__':unittest.main()
-

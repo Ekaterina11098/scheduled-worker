@@ -34,7 +34,7 @@ def scoped(analyst,topic,ids,first,last,ttl=900):
  """A fixed diagnostic budget is independent of model turns' three-read allowance."""
  from china_analytic_dialog import reading
  args=[topic,sorted(ids),str(first),str(last)]
- key='china_agent:article_inputs:v2:'+hashlib.sha256(json.dumps(args).encode()).hexdigest()
+ key=('china_agent:article_inputs:v3:' if topic=='stock' else 'china_agent:article_inputs:v2:')+hashlib.sha256(json.dumps(args).encode()).hexdigest()
  value=analyst.w.get(key)
  def project(source):
   if not ids or not isinstance(source.get('rows'),list):return source
