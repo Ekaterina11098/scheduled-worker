@@ -1,0 +1,57 @@
+name: Guangzhou exact original order statuses read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-gua-five-status-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Guangzhou five exact original orders and 366 Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders
+          c=Cache();key='china_agent:owner_readonly:v1:dec29-gua-original-status1030'
+          start=dt.datetime.fromisoformat('2026-12-15T00:00:00+03:00')
+          end=dt.datetime.fromisoformat('2026-12-24T00:00:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T08:20:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'approved Guangzhou original sample buyout control','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          srids={'eB4.icdb8117def9a322e2b7d57eb09408da5.0.0','ebi.i3d8c7395fe724468a3b30ca584259e12.0.0','ed.rd4188e55c447422493882ade2a20d95b.0.0','eBT.r853ff49352ab468f8a12a830819babb2.0.0','eBT.r779b5f704d4f4012b2a9136eae050fa0.0.0'}
+          targets={2245828190,2361543194,2361543691,2361542982}
+          out={'wb_writes':0,'observed_at':stamp(),'start':start.isoformat(),'cutoff':end.isoformat(),'scope':'WB China exact original sample orders'}
+          def get(path,params=None):
+           assert path in ('/api/v3/orders','/api/v3/orders/new')
+           r=requests.get('https://marketplace-api.wildberries.ru'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,start,end)
+           rows=[{k:x[k] for k in ('id','nmId','article','rid','srid','createdAt','convertedPrice','warehouseId') if k in x} for x in raw.values() if x.get('nmId') in targets or x.get('id')==6581534730]
+           exact=[x for x in rows if x.get('rid') in srids or x.get('srid') in srids or x.get('id')==6581534730]
+           ids=sorted({x['id'] for x in exact}|{6581534730})
+           h=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids},timeout=(12,60),allow_redirects=False)
+           out.update(rows=rows,exact=exact,requested_count=len(ids),status_http=h.status_code)
+           if h.status_code==200:
+            arr=h.json()['orders'];assert len(arr)==len(set(x['id']for x in arr)) and {x['id']for x in arr}<=set(ids)
+            out['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x} for x in arr]
+            out['returned_count']=len(arr);out['status']='complete' if len(arr)==len(ids) else 'partial';out['missing_ids']=sorted(set(ids)-{x['id']for x in arr})
+           else:out['status']='blocked'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only original FBS '+str(out.get('status'))+' '+str(out.get('returned_count')))
+          PY
