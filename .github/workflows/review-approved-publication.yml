@@ -133,3 +133,5 @@ jobs:
 # Activate explicit owner-authorized rejected-write reconciliation after fresh empty read.
 
 # Cabinets restart independently; an exited IP process never waits on other cabinets.
+
+# Protect approved delivery from ingress outages and reconcile one owner-authorized unknown write.

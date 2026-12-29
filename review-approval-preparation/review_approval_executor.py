@@ -96,7 +96,10 @@ class Executor:
         # This branch is reached only after a fresh successful empty WB read.
         key='owner-rejected-write-recovery:'+intent['id']
         auth=self.repo.get('events',key) or {}
-        if (auth.get('enabled') is True and auth.get('rejected_http_status')==401
+        if (auth.get('enabled') is True and (auth.get('rejected_http_status')==401 or
+                (auth.get('unknown_outcome_retry_authorized') is True and
+                 str(auth.get('authorized_by_owner'))==str(intent['owner_id']) and
+                 self.a.clock()<=auth.get('expires_at',0)))
             and auth.get('intent_id')==intent['id']
             and auth.get('answer_sha256')==intent['answer_sha256']
             and auth.get('source_sha256')==intent['source_sha256']

@@ -90,6 +90,25 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.repo.get('events','owner-rejected-write-recovery:i')['consumed_at'])
         self.assertEqual(self.e.run('i')['status'],'confirmed')
         self.assertEqual(len(self.posts),1)
+    def test_owner_unknown_recovery_requires_fresh_empty_read_and_exact_binding(self):
+        self.recovery_auth()
+        auth=self.repo.get('events','owner-rejected-write-recovery:i')
+        auth.pop('rejected_http_status')
+        auth.update(unknown_outcome_retry_authorized=True,authorized_by_owner='owner',expires_at=2000)
+        self.repo.put('events','owner-rejected-write-recovery:i',auth);self.conn.commit()
+        self.assertEqual(self.e.run('i')['status'],'awaiting_preflight')
+        self.assertEqual(len(self.reads),1);self.assertEqual(self.posts,[])
+        self.assertEqual(self.e.run('i')['status'],'confirmed')
+        self.assertEqual(len(self.posts),1)
+    def test_expired_or_wrong_owner_unknown_recovery_never_posts(self):
+        for field,value in [('authorized_by_owner','other'),('expires_at',999)]:
+            self.recovery_auth()
+            auth=self.repo.get('events','owner-rejected-write-recovery:i')
+            auth.pop('rejected_http_status')
+            auth.update(unknown_outcome_retry_authorized=True,authorized_by_owner='owner',expires_at=2000)
+            auth[field]=value
+            self.repo.put('events','owner-rejected-write-recovery:i',auth);self.conn.commit()
+            self.assertEqual(self.e.run('i')['status'],'verify');self.assertEqual(self.posts,[])
     def test_owner_recovery_existing_answer_never_resends(self):
         self.recovery_auth();self.actual='approved'
         self.assertEqual(self.e.run('i')['status'],'confirmed');self.assertEqual(self.posts,[])

@@ -117,6 +117,10 @@ def main():
                     try:
                         from review_approval_inbox import drain
                         report['inbox']=drain(app,bridge,TelegramTransport(os.environ['TELEGRAM_BOT_TOKEN']),app.secret,preserve=preserve,new_notices_enabled=cfg.get('new_notices_enabled') is True,cutover=cfg['cutover'])
+                    except Exception as exc:
+                        # Telegram ingress/cleanup must not stop an already approved WB answer.
+                        report['inbox']={'error_type':type(exc).__name__}
+                        with repo.transaction():repo.put('events','approved-worker:inbox-error:'+str(worker_cabinet),dict(checked_at=time.time(),error_type=type(exc).__name__,http_status=getattr(getattr(exc,'response',None),'status_code',None)))
                     finally:conn.execute("SELECT pg_advisory_unlock(hashtextextended('review-approval-process-ui-v1',0))")
                 # Library maintenance is independent of WB publication and cannot undo approval.
                 try:
@@ -150,7 +154,7 @@ def main():
                         with repo.transaction():
                             saved=repo.get('intents',intent['id'],lock=True)
                             failures=saved.get('worker_failures',0)+1
-                            saved.update(worker_failures=failures,worker_retry_at=time.time()+min(300,10*2**min(failures,5)),worker_error_type=type(exc).__name__)
+                            saved.update(worker_failures=failures,worker_retry_at=time.time()+min(300,10*2**min(failures,5)),worker_error_type=type(exc).__name__,worker_http_status=getattr(getattr(exc,'response',None),'status_code',None))
                             repo.put('intents',intent['id'],saved)
                         preserve()
                     finally:
