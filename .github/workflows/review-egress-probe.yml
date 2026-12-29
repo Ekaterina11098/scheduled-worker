@@ -19,8 +19,19 @@ jobs:
             /review-approval-preparation/
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
-      - run: pip install 'psycopg[binary]==3.2.10'
-      - name: Measure original and unchanged incremental backup reads
+      - run: pip install 'psycopg[binary]==3.2.10' cryptography==46.0.2
+      - id: backup-key
+        run: echo "hour=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+      - name: Restore existing encrypted cache without saving a new one
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/review-approval-ui-cache
+          key: review-backup-v1-approval-ui-${{ steps.backup-key.outputs.hour }}
+          restore-keys: review-backup-v1-approval-ui-
+      - name: Measure warm incremental read, no full-read baseline query
         env:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          REVIEW_APPROVAL_DSN: ${{ secrets.REVIEW_APPROVAL_DSN }}
+          REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-approval-ui-cache/state.aes
         run: python review_egress_probe.py
