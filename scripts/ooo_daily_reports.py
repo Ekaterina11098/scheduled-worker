@@ -205,14 +205,24 @@ def arm_ready_report(slot,now):
 def run():
  if os.environ.get('OOO_REPORT_VERIFY_ONLY')=='1':
   db=DB();results={};today=datetime.datetime.now(MSK).date()
+  # A release-time offline rendering test is not a claim that today's data exists.
+  # Project only state flags from the DB, then retrieve one complete dated cache.
+  dates=[(today-datetime.timedelta(days=i)).isoformat() for i in range(15)]
+  labels=('campaign_list','prices','moysklad','funnel14','advertising14','configurations','budgets','cohort')
+  morning_keys={day:'ooo_agent:morning:'+day+':evidence' for day in dates}
+  midday_keys={day:'ooo_agent:midday:'+day+':1500:read' for day in dates}
+  def meta(keys,projection):
+   rows=db.api('GET','telegram_api_cache',{'cache_key':'in.('+','.join(keys.values())+')','select':'cache_key,status:payload->>status'+projection})
+   return {row['cache_key']:row for row in rows}
+  mornings=meta(morning_keys,''.join(','+label+':payload->sources->'+label+'->>status' for label in labels))
+  middays=meta(midday_keys,'')
+  complete={day for day in dates if mornings.get(morning_keys[day],{}).get('status')=='finished' and all(mornings[morning_keys[day]].get(label)=='complete' for label in labels)}
   for slot in('morning','midday'):
-   for offset in range(3):
-    day=(today-datetime.timedelta(days=offset)).isoformat()
-    root='ooo_agent:'+('morning:'+day if slot=='morning'else'midday:'+day+':1500')
-    cached=db.get(root+(':evidence'if slot=='morning'else':read'))or{}
-    available=cached.get('status')=='finished'if slot=='morning'else bool(cached.get('data')and cached.get('steps'))
-    if available:
-     results[slot]=dict(worker(slot,day=day,verify=True),verified_date=day);break
+   for day in dates:
+    if day not in complete or (slot=='midday' and middays.get(midday_keys[day],{}).get('status')!='complete'):continue
+    result=worker(slot,day=day,verify=True)
+    if result.get('status')!='render_verified':continue
+    results[slot]=dict(result,verified_date=day,today_source_available=day==today.isoformat());break
    else:raise RuntimeError('No complete dated cache for offline render verification: '+slot)
   print(json.dumps(results));return
  now=datetime.datetime.now(MSK);due=[]

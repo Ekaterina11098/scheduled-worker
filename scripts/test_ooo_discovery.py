@@ -44,6 +44,20 @@ class Discovery(unittest.TestCase):
    ns={var:{'configurations':{'42139012':{'status':9,'settings':{'name':'New campaign'if key=='renderer'else'Old morning name'}}}},'source':{'current_configurations':{'42139012':{'settings':{'name':'New campaign'}}}}}
    exec(compile(ast.Module(body=nodes,type_ignores=[]),'names','exec'),ns)
    self.assertEqual(ns['names'][42139012],'New campaign')
+ def test_verify_only_selects_complete_dated_source_and_never_delivers(self):
+  import os,datetime,contextlib,io
+  from unittest.mock import patch,Mock
+  today=datetime.datetime.now(report.MSK).date()
+  old=(today-datetime.timedelta(days=10)).isoformat()
+  current=today.isoformat()
+  labels=('campaign_list','prices','moysklad','funnel14','advertising14','configurations','budgets','cohort')
+  good=dict(cache_key='ooo_agent:morning:'+old+':evidence',status='finished',**{k:'complete' for k in labels})
+  bad=dict(good,cache_key='ooo_agent:morning:'+current+':evidence',configurations='unavailable')
+  db=Mock();db.api.side_effect=[[bad,good],[{'cache_key':'ooo_agent:midday:'+old+':1500:read','status':'complete'}]]
+  with patch.dict(os.environ,{'OOO_REPORT_VERIFY_ONLY':'1'}),patch.object(report,'DB',return_value=db),patch.object(report,'worker',return_value={'status':'render_verified'})as worker,contextlib.redirect_stdout(io.StringIO()) as out:
+   report.run()
+  self.assertEqual(worker.call_count,2);self.assertEqual([x.kwargs for x in worker.call_args_list],[{'day':old,'verify':True},{'day':old,'verify':True}])
+  results=json.loads(out.getvalue());self.assertFalse(results['morning']['today_source_available']);self.assertFalse(results['midday']['today_source_available'])
  def test_every_template_compiles(self):
   for key,value in T.items():compile(value,key,'exec')
  def minimum_fixture(self):
