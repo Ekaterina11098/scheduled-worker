@@ -1,0 +1,50 @@
+name: Recover existing encrypted review archive without business actions
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/review-archive-recovery.yml']
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Run ID of a saved owner-encrypted-review-approval-supplement artifact
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  archive-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /review_ciphertext_archive.py
+            /test_review_ciphertext_archive.py
+      - run: python -m unittest test_review_ciphertext_archive.py
+      - name: Download previously saved encrypted artifact, no approval replay
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run_id || '52476192969' }}
+          name: owner-encrypted-review-approval-supplement
+          path: ${{ runner.temp }}/review-approval-output
+      - name: Preserve and read back exact ciphertext
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_SOURCE_RUN_ID: ${{ inputs.source_run_id || '52476192969' }}
+          ARCHIVE_EXPECTED_SHA256: ${{ github.event_name == 'push' && '4a70c6382af4c5715cf328332608e0e1a61ed509b886d152e5671f3f8dcd3ad7' || '' }}
+        run: |
+          test -s "$RUNNER_TEMP/review-approval-output/approval-supplement.aes.json"
+          python review_ciphertext_archive.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review-approval-archive-receipt
+          path: ${{ runner.temp }}/review-approval-output/archive-receipt.json
+          if-no-files-found: warn
+          retention-days: 90

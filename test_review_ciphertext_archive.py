@@ -1,5 +1,5 @@
 import base64,hashlib,io,json,unittest,urllib.error
-from review_ciphertext_archive import archive,blob_sha,transient_http,classify_http,ArchiveTransient
+from review_ciphertext_archive import archive,archive_release,blob_sha,transient_http,classify_http,ArchiveTransient
 def raw():
  return json.dumps(dict(format='owner-rsa-aesgcm-v1',wrapped_key=base64.b64encode(b'x'*128).decode(),nonce=base64.b64encode(b'x'*12).decode(),ciphertext=base64.b64encode(b'x'*16).decode(),plaintext_sha256='0'*64)).encode()
 class ArchiveRecoveryTests(unittest.TestCase):
@@ -63,4 +63,44 @@ class ArchiveRecoveryTests(unittest.TestCase):
   self.assertIn('archive_size_limit',str(error));self.assertNotIn('private',str(error))
  def test_collision_never_overwrites_ciphertext(self):
   with self.assertRaises(ValueError):archive(raw(),'owner/repo','123',lambda *a:(200,{'sha':'wrong'}))
+class ReleaseArchiveTests(unittest.TestCase):
+ def fixture(self,lose_response=False,mismatch=False,published=False):
+  ciphertext=raw();digest=hashlib.sha256(ciphertext).hexdigest();calls=[];state={}
+  release={'tag_name':'encrypted-review-backup-2026-12-29','draft':not published,'body':'owner-encrypted-review-approval-supplement-v1','id':5}
+  name='approval-123-'+digest[:16]+'.aes.json'
+  asset={'id':7,'name':name,'size':len(ciphertext),'state':'uploaded','digest':'sha256:'+digest}
+  if published:state['release']=release
+  def request(method,url,body):
+   calls.append((method,url))
+   if url.endswith('/actions/runs/123'):return 200,{'created_at':'2026-12-29T00:01:00Z'}
+   if '/releases?' in url:return 200,[state['release']] if 'release' in state else []
+   if method=='POST' and url.endswith('/releases'):
+    self.assertTrue(body['draft']);state['release']=release;return 201,release
+   if '/releases/5/assets?' in url and method=='GET':return 200,[state['asset']] if 'asset' in state else []
+   if method=='POST' and 'uploads.github.com' in url:
+    self.assertEqual(body,ciphertext);state['asset']=asset
+    if lose_response:raise TimeoutError()
+    return 201,asset
+   if url.endswith('/releases/assets/7'):
+    return 200,dict(asset,digest='sha256:wrong') if mismatch else asset
+   raise AssertionError((method,url))
+  return ciphertext,request,calls
+ def test_confirmed_draft_archive_has_independent_digest_readback(self):
+  data,request,calls=self.fixture()
+  result=archive_release(data,'owner/repo','123',request,sleep=lambda _:None)
+  self.assertEqual(result['storage'],'draft_release_asset')
+  self.assertEqual(result['sha256'],hashlib.sha256(data).hexdigest())
+  self.assertEqual(result['asset_id'],7)
+  self.assertEqual(sum(m=='POST' and 'uploads.github.com' in u for m,u in calls),1)
+ def test_uncertain_upload_reconciled_without_second_upload(self):
+  data,request,calls=self.fixture(lose_response=True)
+  self.assertTrue(archive_release(data,'owner/repo','123',request,sleep=lambda _:None)['already_present'])
+  self.assertEqual(sum(m=='POST' and 'uploads.github.com' in u for m,u in calls),1)
+ def test_digest_mismatch_never_reports_confirmation(self):
+  data,request,calls=self.fixture(mismatch=True)
+  with self.assertRaises(RuntimeError):archive_release(data,'owner/repo','123',request,sleep=lambda _:None)
+ def test_published_release_never_receives_backup(self):
+  data,request,calls=self.fixture(published=True)
+  with self.assertRaises(RuntimeError):archive_release(data,'owner/repo','123',request,sleep=lambda _:None)
+  self.assertTrue(all(m=='GET' for m,u in calls))
 if __name__=='__main__':unittest.main()
