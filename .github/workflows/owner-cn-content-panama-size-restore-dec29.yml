@@ -1,0 +1,88 @@
+name: China restore exact Panama size and read Fiore
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-panama-size-restore-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  verify:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Restore original WB size after content update and verify Fiore Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt,copy
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T16:00:00+00:00')
+          c=Cache();validate_identity(c,WB());root='https://content-api.wildberries.cn';h={'Authorization':os.environ['WB_TOKEN_3']}
+          key='china_agent:owner_content_fix:v1:dec29-panama-size-restore'
+          assert c.create(key+':started',{'observed_at':stamp(),'approval':'Sentinel_0da243f2d2288191820b6fee0ed5fe44','wb_writes':0})
+          def read(nm,vendor,subject):
+           for n in range(3):
+            try:
+             r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+             if r.status_code==200:
+              a=[x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor and x['subjectID']==subject]
+              if len(a)==1:return a[0]
+             if r.status_code not in (200,429,500,502,503,504,522):raise RuntimeError('Read HTTP '+str(r.status_code))
+            except requests.RequestException:
+             if n==2:raise
+            time.sleep(10*(n+1))
+           raise RuntimeError('Exact card read failed')
+          def projection(x):
+           return {k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(y['id']):y['value'] for y in x['characteristics']}}
+          # Read Fiore after HTTP500. No second update in this workflow.
+          fk='china_agent:owner_content_fix:v1:dec29-resume68-cn:1473246056'
+          fbase=c.get(fk+':before');fres=c.get(fk+':result')
+          assert fres['http']==500 and fres['status']=='rejected'
+          try:
+           fc=projection(read(1473246056,'659-FioreBag-green',50));w=copy.deepcopy(fbase['projection'])
+           body=fbase['body'];w.update(description=body['description'],title=body['title'],characteristics={str(x['id']):x['value'] for x in body['characteristics']})
+           st='verified' if fc==w else 'unchanged' if fc==fbase['projection'] else 'unexpected'
+           c.put('china_agent:owner_readonly:v1:dec29-659-fiore-content-readback:result',{'status':st,'observed_at':stamp(),'nmID':1473246056,'vendorCode':'659-FioreBag-green','wb_writes':0,'projection':fc,'different_from_before':[k for k in fc if fc[k]!=fbase['projection'].get(k)],'different_from_expected':[k for k in fc if fc[k]!=w.get(k)]})
+          except Exception as e:c.put('china_agent:owner_readonly:v1:dec29-659-fiore-content-readback:result',{'status':'blocked','observed_at':stamp(),'error':type(e).__name__,'wb_writes':0})
+          nm=1535337769;vendor='1-FurPanama-grey';target=key+':'+str(nm)
+          a='china_agent:owner_content_fix:v1:dec29-accessories-57:'+str(nm)
+          old=c.get(a+':before')['projection'];after=c.get(a+':after')['projection']
+          assert [k for k in old if old[k]!=after[k]]==['description','sizes'] or set(k for k in old if old[k]!=after[k])=={'description','sizes'}
+          assert len(old['sizes'])==len(after['sizes'])==1 and old['sizes'][0]['wbSize']=='54-58' and after['sizes'][0]['wbSize']=='1'
+          assert {k:v for k,v in old['sizes'][0].items() if k!='wbSize'}=={k:v for k,v in after['sizes'][0].items() if k!='wbSize'}
+          out={'nmID':nm,'vendorCode':vendor,'wb_writes':0,'approval':'Sentinel_0da243f2d2288191820b6fee0ed5fe44'}
+          try:
+           cur=read(nm,vendor,255);p=projection(cur);want=copy.deepcopy(after);want['sizes']=old['sizes']
+           if p==want:out.update(status='verified',unchanged_fields=True,observed_at=stamp(),changes={'restore_size':['1','54-58'],'already_restored':True})
+           else:
+            assert p==after,'Fresh listing changed; no write'
+            assert not (cur.get('documents') or {}).get('items',[]) and not cur.get('gtin') and not cur.get('excludeDocuments')
+            req=copy.deepcopy(c.get(a+':before')['body']);req['sizes']=[{k:s[k] for k in ('chrtID','skus','techSize','wbSize') if k in s} for s in old['sizes']]
+            assert req['description']==cur['description'] and req['title']==cur['title']
+            assert c.create(target+':started',{'observed_at':stamp(),'nmID':nm,'purpose':'restore original WB size only'})
+            c.put(target+':before',{'projection':p,'body':req,'observed_at':stamp()})
+            r=requests.post(root+'/content/v2/cards/update',headers=h,json=[req],timeout=(15,55),allow_redirects=False)
+            out.update(wb_writes=1,http=r.status_code,request_at=stamp())
+            c.put(target+':submission',out)
+            if r.status_code!=200 or r.json().get('error'):out.update(status='rejected')
+            else:
+             for n in range(20):
+              time.sleep(8 if n<3 else 15);post=projection(read(nm,vendor,255))
+              if post==want:
+               out.update(status='verified',unchanged_fields=True,changes={'restore_size':['1','54-58'],'description_correction_preserved':True});c.put(target+':after',{'projection':post,'observed_at':stamp()});break
+              if post!=p and post!=want:
+               out.update(status='unexpected_peer_fields',different=[k for k in want if want[k]!=post.get(k)]);c.put(target+':after',{'projection':post,'observed_at':stamp()});break
+             else:out.update(status='pending_unverified')
+           out['observed_at']=stamp()
+          except Exception as e:out.update(status='blocked_or_uncertain',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__,observed_at=stamp())
+          c.put(target+':result',out);c.put(key+':result',out)
+          PY
