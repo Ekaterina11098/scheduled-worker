@@ -1,0 +1,64 @@
+name: China commercial FBS 18 MSK read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-fbs-dec29-1800.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB China commercial FBS Dec29 1800'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders, select_rows, MSK
+          c=Cache();key='china_agent:owner_readonly:v1:dec29-exact-fbs1800'
+          start=dt.datetime.fromisoformat('2026-12-22T00:00:00+03:00')
+          end=dt.datetime.fromisoformat('2026-12-29T18:00:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert end<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T15:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_0da243f2d2288191820b6fee0ed5fe44','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'observed_at':stamp(),'start':start.isoformat(),'cutoff':end.isoformat(),'scope':'WB China commercial FBS and technical orders separately'}
+          def get(path,params=None):
+           assert path in ('/api/v3/orders','/api/v3/orders/new')
+           r=requests.get('https://marketplace-api.wildberries.ru'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,start,end)
+           new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           raw.update({r['id']:r for r in new})
+           rows=select_rows(raw.values(),start,end)
+           assert all(type(x.get('id')) is int and x.get('convertedCurrencyCode')==156 and not x.get('isZeroOrder',False) for x in rows)
+           ids=sorted({x['id'] for x in rows});assert len(ids)==len(rows)
+           prior=c.get('china_agent:owner_readonly:v1:dec29-exact-fbs0855:result')
+           assert {x['id'] for x in prior['rows']}<=set(ids),'Missing known 0855 IDs'
+           st=[];http=[]
+           for i in range(0,len(ids),500):
+            h=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids[i:i+500]},timeout=(12,60),allow_redirects=False)
+            http.append(h.status_code)
+            if h.status_code==200:st+=h.json()['orders']
+           assert len(st)==len(set(x['id'] for x in st)) and {x['id'] for x in st}<=set(ids)
+           statusmap={x['id']:x for x in st}
+           for row in rows:
+            x=statusmap.get(row['id'],{})
+            row.update({k:x[k] for k in ('supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x})
+           for i in range(0,len(rows),250):c.put(key+':page:'+str(i//250+1),{'rows':rows[i:i+250],'wb_writes':0})
+           out.update(requested_count=len(ids),status_http=http,returned_count=len(st),status='complete' if len(st)==len(ids) else 'partial',missing_ids=sorted(set(ids)-set(statusmap)),pages=(len(rows)+249)//250)
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only FBS '+str(out.get('status'))+' '+str(out.get('returned_count')))
+          PY
