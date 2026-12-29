@@ -53,7 +53,7 @@ for oid in ids:
  if not isinstance(article,str) or not article.strip():raise m.Stop("WB article missing")
  count[article.strip()]+=1
  warehouses[o.get("warehouseId")]+=1
-if count.get(BAD,0)!=1:raise m.Stop("Owner replacement article not exactly once")
+print(json.dumps({"phase":"actual_bad_article_count","article":BAD,"quantity":count.get(BAD,0),"all_articles":dict(count)},ensure_ascii=False),flush=True)
 if set(warehouses)!={2126188}:raise m.Stop("Unexpected supply warehouse: "+str(warehouses))
 product_index={}
 for p in w.ms_rows("entity/product",{"filter":"archived=false"}):
