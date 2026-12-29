@@ -1,5 +1,5 @@
 """Read-only independently fetch all 56 orders of WB-GI-341401388 and test one Noel replacement."""
-import os,datetime as dt,json,collections
+import os,datetime as dt,json,collections,time
 import fbs_document_chain as m
 
 SID="WB-GI-341401388"
@@ -10,7 +10,11 @@ class StrictReadOnly(m.Transport):
  def request(self,base,path,method="GET",body=None,params=None):
   if method not in ("GET","POST") or (method=="POST" and not (base==m.WB and path=="api/v3/orders/status")):
    raise m.Stop("Read-only verification: write operation blocked")
-  return super().request(base,path,method,body,params)
+  for attempt in range(3):
+   try:return super().request(base,path,method,body,params)
+   except m.Stop as e:
+    if str(e)!="API transport outcome uncertain" or attempt==2:raise
+    time.sleep(3*(attempt+1))
 t=StrictReadOnly();db=m.Cache(t);cfg=db.get(m.CONFIG)
 w=m.Worker(t,db,cfg)
 s=next((x for x in w.supplies() if x.get("id")==SID),None)
