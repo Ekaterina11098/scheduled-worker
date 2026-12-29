@@ -1,0 +1,117 @@
+name: China owner approved verified commercial card fixes batch 42
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-confirmed-42-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  fix:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Owner approved exact 42 verified commercial listing corrections Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          deadline=dt.datetime.fromisoformat('2026-12-29T16:30:00+00:00')
+          assert dt.datetime.now(dt.timezone.utc)<deadline
+          c=Cache();w=WB();validate_identity(c,w)
+          assert c.get('china_agent:owner_content_fix:v1:dec29-text-closure:result')['status']=='verified','Earlier corrections not settled'
+          snapshots={}
+          for page in range(1,6):
+           for row in c.get('china_agent:owner_readonly:v1:dec29-listing-audit0901:page:'+str(page))['rows']:
+            snapshots[int(row['nmID'])]=row
+          base='china_agent:owner_content_fix:v1:dec29-confirmed-42'
+          approval='Sentinel_0da243f2d2288191820b6fee0ed5fe44'
+          targets=json.loads('[{"vendor":"84-CamilaBag-green","nm":1473242756,"subject":50,"attrs":[[90673,9,23],[90652,23,9]],"replace":[],"photo":[2],"evidence":"own size infographic H16 W23 D9; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"38-GretaBag-green","nm":2521302418,"subject":50,"attrs":[[90673,8,20],[90652,20,8],[4,["молния"],["молния","магнитная кнопка"]]],"replace":[],"photo":[2,4],"evidence":"own size infographic H16 W20 D8; description corroborates except 021 copied width20; current product attributes reversed; own front closure photo and exact text magnetic button + zipper"},{"vendor":"142-ArinaBag-brown","nm":1473245493,"subject":50,"attrs":[[90673,12,26],[90652,26,12]],"replace":[],"photo":[2],"evidence":"own size infographic H34 W26 D12; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"40-MichelleBag-grey","nm":1473242758,"subject":50,"attrs":[[90673,11,24],[90652,24,11]],"replace":[],"photo":[2],"evidence":"own size infographic H16 W24 D11; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"238-KendraBag-ginger","nm":1473243443,"subject":50,"attrs":[[90673,10,26],[90652,26,10],[4,["молния","магнит"],["молния","поворотный замок"]]],"replace":[],"photo":[2,4,7],"evidence":"own size infographic H14 W26 D10; description corroborates except 021 copied width20; current product attributes reversed; own lock detail and exact description turnlock+zip"},{"vendor":"024-SilviaBag-gray","nm":1473244988,"subject":50,"attrs":[[90673,7,19],[90652,19,7]],"replace":[],"photo":[2],"evidence":"own size infographic H13 W19 D7; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"158-BonnieBag-brown","nm":2699720828,"subject":50,"attrs":[[90673,13,28],[90652,28,13]],"replace":[],"photo":[2],"evidence":"own size infographic H33 W28 D13; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"73-BonnieBag-black","nm":1473245497,"subject":50,"attrs":[[90673,12,29],[90652,29,12],[378533,["сумка - 1 шт","Ремешок - 1 шт"],["сумка - 1 шт","Ремешок - 1 шт","Косметичка - 1 шт"]]],"replace":[["этой сумкочи","этой сумочки"]],"photo":[2,3],"evidence":"own size infographic H27 W29 D12; description corroborates except 021 copied width20; current product attributes reversed; own photo 3 and description explicitly removable cosmetics pouch included"},{"vendor":"633-RaeBag-brown","nm":1473242573,"subject":50,"attrs":[],"replace":[["Модель Madison","Модель Rae"],["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является магнитная кнопка и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."]],"photo":[2,4],"evidence":"own shape matches Rae siblings, own lock photo 4 and existing closure attribute, correct wrong Madison/closure description"},{"vendor":"634-RaeBag-grey","nm":1473242574,"subject":50,"attrs":[],"replace":[["Модель Madison","Модель Rae"],["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является магнитная кнопка и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."]],"photo":[2,4],"evidence":"own shape matches Rae siblings, own lock photo 4 and existing closure attribute, correct wrong Madison/closure description"},{"vendor":"635-RaeBag-white","nm":1473242575,"subject":50,"attrs":[],"replace":[["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является магнитная кнопка и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."]],"photo":[2,4],"evidence":"own shape matches Rae siblings, own lock photo 4 and existing closure attribute, correct wrong Madison/closure description"},{"vendor":"021-AdeleBag-brown","nm":1473244991,"subject":50,"attrs":[[90673,6,18],[90652,18,6]],"replace":[["13 х 20 х 6","13 х 18 х 6"]],"photo":[2],"evidence":"own size infographic H13 W18 D6; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"023-AlessiaBag-black","nm":1473244984,"subject":50,"attrs":[[90673,6,19],[90652,19,6]],"replace":[["Серая кожаная маленькая сумка","Черная кожаная маленькая сумка"]],"photo":[2,1],"evidence":"own size infographic H13 W19 D6; description corroborates except 021 copied width20; current product attributes reversed; named black color and own black product"},{"vendor":"29-JaniceBag-brown","nm":1473242753,"subject":50,"attrs":[[90673,10,25],[90652,25,10]],"replace":[],"photo":[2],"evidence":"own size infographic H16 W25 D10; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"013-ErminiaBag-beige","nm":1473244982,"subject":50,"attrs":[[90673,7.5,22],[90652,22,7.5]],"replace":[],"photo":[2],"evidence":"own size infographic H16 W22 D7.5; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"018-JuneBag-black","nm":2344552267,"subject":50,"attrs":[[90673,11,25],[90652,25,11]],"replace":[],"photo":[2],"evidence":"own size infographic H17 W25 D11; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"020-AdeleBag-black","nm":1473244990,"subject":50,"attrs":[[90673,6,20],[90652,20,6]],"replace":[],"photo":[2],"evidence":"own size infographic H13 W20 D6; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"110-GretaBag-beige","nm":1473244987,"subject":50,"attrs":[[4,["молния"],["молния","магнитная кнопка"]]],"replace":[],"photo":[4],"evidence":"; own front closure photo and exact text magnetic button + zipper"},{"vendor":"122-EmraBag-red","nm":1473244336,"subject":50,"attrs":[[90673,11,29],[90652,29,11]],"replace":[],"photo":[2],"evidence":"own size infographic H22 W29 D11; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"141-PamelaBag-brown","nm":1473245492,"subject":50,"attrs":[],"replace":[["большая женская сумка через плечо","большая женская сумка на плечо"]],"photo":[3],"title":["Сумка натуральная кожа через плечо большая","Сумка натуральная кожа на плечо большая"],"evidence":"own infographic specifies shoulder handles, kit no detachable strap; exact title/description only"},{"vendor":"267-AmiraBag-beige","nm":1473243445,"subject":50,"attrs":[[90673,11,23],[90652,23,11]],"replace":[],"photo":[3],"evidence":"own size infographic H18 W23 D11; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"28-FabiaBag-black","nm":1473243440,"subject":50,"attrs":[[14177450,["100%","натуральная кожа","металлическая фурнитура","магнитная застежкамагнитная застежка"],["100%","натуральная кожа","металлическая фурнитура","магнитная застежка"]]],"replace":[],"photo":[4],"evidence":"literal duplicate typo only; fastening and dimensions held for physical clarification"},{"vendor":"282-KiraBag-gray","nm":1473245499,"subject":50,"attrs":[[90673,13,26],[90652,26,13]],"replace":[],"photo":[2],"evidence":"own size infographic H28 W26 D13; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"286-MatildaBag-beige","nm":1473242761,"subject":50,"attrs":[[90673,9,27],[90652,27,9],[378533,["Сумка - 1ш, ремень - 1шт."],["Сумка - 1 шт., ремень - 1 шт."]]],"replace":[["Черная никелированная фурнитура и декоративный ремешок с металлической пряжкой придает","Черная никелированная фурнитура и декоративный ремешок с металлической пряжкой придают"]],"photo":[2],"evidence":"own size infographic H18 W27 D9; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"330-BeatriceBag-blue","nm":1473242763,"subject":50,"attrs":[[90673,6,11],[90652,11,6]],"replace":[],"photo":[2],"evidence":"own size infographic H19 W11 D6; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"332-BeatriceBag-white","nm":1473242764,"subject":50,"attrs":[[90673,6,11],[90652,11,6]],"replace":[],"photo":[2],"evidence":"own size infographic H19 W11 D6; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"36-EthelBag-brown","nm":1473243439,"subject":50,"attrs":[[90673,11,24],[90652,24,11],[4,["цупферный замок-застежка"],["цупферный замок-застежка","молния"]]],"replace":[],"photo":[2,7],"evidence":"own size infographic H19 W24 D11; description corroborates except 021 copied width20; current product attributes reversed; zipper visible and named in description"},{"vendor":"362-CelineaBag-black","nm":2245828239,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[3,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"363-CelineaBag-darkred","nm":2245828341,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"364-CelineaBag-coffee","nm":2245828148,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"365-CelineaBag-green","nm":2245828173,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"369-PamelaBag-black","nm":2361543691,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"370-PamelaBag-coffee","nm":2361542914,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"371-PamelaBag-darkred","nm":2361543016,"subject":50,"attrs":[[13,["гладкая"],["тиснение под рептилию"]]],"replace":[],"photo":[2,5],"evidence":"own embossed reptile closeup and explicit description"},{"vendor":"417-EvtiBag-pink","nm":1473246032,"subject":50,"attrs":[[90673,9.5,23],[90652,23,9.5]],"replace":[],"photo":[2],"evidence":"own size infographic H14 W23 D9.5; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"422-AndreaBag-cream","nm":1473242569,"subject":50,"attrs":[[90673,14,17],[90652,17,14]],"replace":[],"photo":[2],"evidence":"own size infographic H16 W17 D14; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"48-KolliBag-green","nm":1473244986,"subject":50,"attrs":[[90673,9,17],[90652,17,9]],"replace":[],"photo":[2],"evidence":"own size infographic H18 W17 D9; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"514-AliciaBag-crem","nm":1473244993,"subject":50,"attrs":[[90673,10,24],[90652,24,10]],"replace":[],"photo":[2],"evidence":"own size infographic H13 W24 D10; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"609-AllaBag-beige","nm":1473246039,"subject":50,"attrs":[[90673,11,25],[90652,25,11]],"replace":[],"photo":[2],"evidence":"own size infographic H18 W25 D11; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"632-RaeBag-cream","nm":1473242572,"subject":50,"attrs":[[90673,10,27],[90652,27,10]],"replace":[],"photo":[2],"evidence":"own size infographic H22 W27 D10; description corroborates except 021 copied width20; current product attributes reversed"},{"vendor":"74-BonnieBag-green","nm":1473245496,"subject":50,"attrs":[[378533,["сумка - 1 шт","Ремешок - 1 шт","фирменный пыльник"],["сумка - 1 шт","Ремешок - 1 шт","фирменный пыльник","Косметичка - 1 шт"]]],"replace":[],"photo":[3],"evidence":"; own photo 3 and description explicitly removable cosmetics pouch included"},{"vendor":"98-EmmaBag-ginger","nm":1473242754,"subject":50,"attrs":[[90673,10,25],[90652,25,10]],"replace":[],"photo":[2],"evidence":"own size infographic H18 W25 D10; description corroborates except 021 copied width20; current product attributes reversed"}]')
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.ru'
+          assert c.create(base+':started',{'observed_at':stamp(),'approval':approval,'targets':targets}),'Already started'
+          def read(nm,vendor,subject):
+           r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('Content read HTTP '+str(r.status_code))
+           found=[x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor]
+           assert len(found)==1 and found[0]['subjectID']==subject
+           return found[0]
+          def charmap(card):return {x['id']:x['value'] for x in card['characteristics']}
+          def projection(x):
+           return {k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(k):v for k,v in charmap(x).items()}}
+          outlist=[]
+          for t in targets:
+           vendor,nm,subject=t['vendor'],t['nm'],t['subject'];key=base+':'+str(nm);sent=False
+           out={'approval':approval,'nmID':nm,'vendorCode':vendor,'wb_writes':0}
+           try:
+            assert dt.datetime.now(dt.timezone.utc)<deadline
+            pre=read(nm,vendor,subject);p=projection(pre);actual=charmap(pre)
+            snap=snapshots[nm]
+            assert pre['description']==snap['description'] and pre['title']==snap['title'],'Source text changed; no write'
+            assert pre['photos']==snap['photos'] and pre['imtID']==snap['imtID'] and pre['sizes']==snap['sizes'],'Source gallery, linkage or barcode changed; no write'
+            if nm==1473245492:assert c.get('china_agent:owner_content_fix:v1:dec29-dim-four-series:1473245492:result')['status']=='verified','141 prior dimensions not confirmed'
+            assert not (pre.get('documents') or {}).get('items',[]) and not pre.get('gtin') and not pre.get('excludeDocuments'),'Permits or GTIN present; use editor instead'
+            size=pre['sizes'];assert len(size)>=1 and all(s['chrtID'] and s['skus'] for s in size)
+            dim=pre['dimensions'];assert dim.get('isValid') and all(dim[k]>0 for k in ('width','height','length','weightBrutto'))
+            for photo in t['photo']:
+             assert len(pre['photos'])>=photo and pre['photos'][photo-1]['c516x688'].endswith(f'/{nm}/images/c516x688/{photo}.webp')
+            desc=pre['description'];title=pre['title'];new=copy.deepcopy(actual)
+            if t.get('title'):
+             assert title==t['title'][0];title=t['title'][1]
+            for before,after in t['replace']:
+             assert desc.count(before)==1,'Expected exact phrase changed; no write'
+             desc=desc.replace(before,after,1)
+            for num,old,value in t['attrs']:
+             assert actual.get(num)==old,'Expected exact old attribute changed; no write'
+             new[num]=value
+            md=requests.get(root+'/content/v2/object/charcs/'+str(subject),headers=h,timeout=(12,45),allow_redirects=False)
+            assert md.status_code==200
+            metadata={x['charcID']:x for x in md.json()['data']}
+            assert set(actual)<=set(metadata),'Existing field not in current schema'
+            for num,old,value in t['attrs']:
+             if isinstance(value,list):assert metadata[num]['charcType']==1 and metadata[num]['maxCount']>=len(value)
+             else:assert metadata[num]['charcType']==4 and metadata[num]['unitName']=='см'
+            req={k:pre[k] for k in ('nmID','vendorCode','brand','title')}
+            req['description']=desc;req['title']=title
+            req['dimensions']={k:dim[k] for k in ('width','height','length','weightBrutto')}
+            req['characteristics']=[{'id':k,'value':v} for k,v in new.items()]
+            req['sizes']=[{k:s[k] for k in ('chrtID','skus','techSize') if k in s} for s in size]
+            assert {k for k in actual if actual[k]!=new[k]}=={v[0] for v in t['attrs']}
+            assert desc!=pre['description'] or title!=pre['title'] or new!=actual
+            assert c.create(key+':started',{'observed_at':stamp(),'nmID':nm,'approval':approval,'target':t}),'Already started; do not repeat'
+            c.put(key+':before',{'observed_at':stamp(),'projection':p,'body':req})
+            sent=True
+            rr=requests.post(root+'/content/v2/cards/update',headers=h,json=[req],timeout=(15,55),allow_redirects=False)
+            out.update(wb_writes=1,request_at=stamp(),http=rr.status_code,response=rr.text[:2000])
+            c.put(key+':submission',out)
+            if rr.status_code!=200 or rr.json().get('error'):
+             out.update(status='rejected',observed_at=stamp());c.put(key+':result',out);outlist.append(out);break
+            want=copy.deepcopy(p);want['description']=desc;want['title']=title;want['characteristics']={str(k):v for k,v in new.items()}
+            for n in range(20):
+             time.sleep(8 if n<3 else 15)
+             post=read(nm,vendor,subject);received=projection(post)
+             if received==want:
+              out.update(status='verified',observed_at=stamp(),updatedAt=post.get('updatedAt'),changes=t,unchanged_fields=True)
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+             if received['characteristics']==want['characteristics'] and received['description']==want['description'] and received['title']==want['title']:
+              out.update(status='unexpected_peer_fields',observed_at=stamp(),different=[k for k in want if want[k]!=received.get(k)])
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+            else:out.update(status='pending_unverified',observed_at=stamp())
+            c.put(key+':result',out);outlist.append(out)
+            if out['status']!='verified':break
+           except Exception as e:
+            out.update(status='blocked_or_uncertain',observed_at=stamp(),wb_writes=int(sent),error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+            c.put(key+':result',out);outlist.append(out)
+            if sent:break
+            continue
+          c.put(base+':result',{'status':'verified' if len(outlist)==len(targets) and all(x['status']=='verified' for x in outlist) else 'partial','observed_at':stamp(),'results':outlist,'count':len(outlist),'wb_writes':sum(x['wb_writes'] for x in outlist)})
+          print('Complete verified corrections: ',sum(x['status']=='verified' for x in outlist))
+          PY
