@@ -27,3 +27,5 @@ jobs:
         run: python -u scripts/audit_341401388_noel_replacement_stock.py
 
 # Recheck actual WB quantity and remaining items.
+
+# Retry only read-only WB API transient errors.
