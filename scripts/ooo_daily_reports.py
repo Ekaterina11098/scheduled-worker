@@ -220,7 +220,10 @@ def run():
   for slot in('morning','midday'):
    for day in dates:
     if day not in complete or (slot=='midday' and middays.get(midday_keys[day],{}).get('status')!='complete'):continue
-    result=worker(slot,day=day,verify=True)
+    try:result=worker(slot,day=day,verify=True)
+    except ReportNotReady:
+     print(json.dumps({'verification_skipped_incomplete_statistics':day,'slot':slot}))
+     continue
     if result.get('status')!='render_verified':continue
     results[slot]=dict(result,verified_date=day,today_source_available=day==today.isoformat());break
    else:raise RuntimeError('No complete dated cache for offline render verification: '+slot)
