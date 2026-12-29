@@ -17,7 +17,17 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-        with: {persist-credentials: false}
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /content_group_dialog.py
+            /review-approval-preparation/
+            /.github/workflows/stock-daily-1630-prepared.yml
+            /.github/workflows/reviews-morning.yml
+            /.github/workflows/questions-morning.yml
       - uses: actions/checkout@v4
         with:
           repository: Ekaterina11098/VESCHI_AI

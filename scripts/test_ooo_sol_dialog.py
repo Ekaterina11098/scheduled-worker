@@ -39,6 +39,19 @@ class Tests(unittest.TestCase):
    self.assertEqual(w.process('key',db.v['key']),'send_uncertain')
    self.assertEqual(model.return_value.answer.call_count,1)
   self.assertEqual(calls.count('sendMessage'),1)
+ def test_read_only_preflight_retries_transient_network_failure(self):
+  import io
+  w=Worker(object())
+  response=io.BytesIO(b'{"ok":true,"result":{"status":"member"}}')
+  with patch.dict('os.environ',{'OOO_TELEGRAM_BOT_TOKEN':'test'}),patch('ooo_sol_dialog.time.sleep'),patch('ooo_sol_dialog.urlopen',side_effect=[ConnectionResetError(),response])as opened:
+   self.assertEqual(w.tg('getChatMember',{'chat_id':CHAT,'user_id':BOT}),{'status':'member'})
+   self.assertEqual(opened.call_count,2)
+ def test_tg_send_and_poll_never_retried(self):
+  w=Worker(object())
+  for method,body in [('sendMessage',{'chat_id':CHAT}),('getUpdates',{})]:
+   with patch.dict('os.environ',{'OOO_TELEGRAM_BOT_TOKEN':'test'}),patch('ooo_sol_dialog.time.sleep'),patch('ooo_sol_dialog.urlopen',side_effect=TimeoutError())as opened:
+    with self.assertRaises(TimeoutError):w.tg(method,body)
+    self.assertEqual(opened.call_count,1)
  def test_nonmember_never_reaches_model(self):
   w=Worker(object());w.tg=lambda *a:{'status':'left'}
   with patch('ooo_sol_dialog.BoundedSol')as model:

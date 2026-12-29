@@ -1,5 +1,6 @@
 """OOO group dialogue: only new addressed questions, saved evidence, bounded Sol, no WB."""
-import json,os,re
+import json,os,re,time
+from urllib.error import HTTPError,URLError
 from datetime import datetime,timezone
 from zoneinfo import ZoneInfo
 from urllib.request import Request,urlopen
@@ -60,7 +61,22 @@ class Worker:
   if method not in {'getMe','getWebhookInfo','getUpdates','getChatMember','sendMessage'}:raise PermissionError('Telegram method outside dialogue')
   if method in {'sendMessage','getChatMember'}and(body or{}).get('chat_id')!=CHAT:raise PermissionError('Wrong group')
   url='https://api.telegram.org/bot'+os.environ['OOO_TELEGRAM_BOT_TOKEN'].strip()+'/'+method
-  with urlopen(Request(url,data=dump(body or{}).encode(),headers={'Content-Type':'application/json'}),timeout=40)as r:value=json.load(r)
+  read_only=method in {'getMe','getWebhookInfo','getChatMember'}
+  for attempt in range(3 if read_only else 1):
+   try:
+    with urlopen(Request(url,data=dump(body or{}).encode(),headers={'Content-Type':'application/json'}),timeout=40)as r:value=json.load(r)
+    break
+   except HTTPError as error:
+    if not read_only or attempt==2 or not (error.code==429 or 500<=error.code<600):raise
+    wait=2*(attempt+1)
+    if error.code==429:
+     try:wait=max(wait,int(error.headers.get('Retry-After','0')))
+     except (ValueError,TypeError,AttributeError):raise error
+     if wait>10:raise
+    time.sleep(wait)
+   except (URLError,TimeoutError,ConnectionError):
+    if not read_only or attempt==2:raise
+    time.sleep(2*(attempt+1))
   if not value.get('ok'):raise RuntimeError('Telegram result not confirmed')
   return value['result']
  def preflight(self):

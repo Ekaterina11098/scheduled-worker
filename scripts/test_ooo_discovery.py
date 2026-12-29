@@ -17,6 +17,15 @@ class Discovery(unittest.TestCase):
   ns={'IDS':ids,'state':{'sources':{'campaign_list':{'data':{'adverts':[{'status':9,'advert_list':[{'advertId':2}]}]}}}},'raw':raw}
   exec(compile(ast.Module(body=[self.config_fn()],type_ignores=[]),'test','exec'),ns)
   self.assertEqual(set(ns['configurations']()),{'1','2'});self.assertEqual(calls,[1,2])
+ def test_archived_legacy_campaign_not_requested_for_configuration(self):
+  calls=[]
+  def raw(host,path,params=None):
+   got=list(map(int,params['ids'].split(',')));calls.extend(got)
+   return {'adverts':[{'id':cid,'currency':'KGS'}for cid in got]}
+  ns={'IDS':[1,3],'state':{'sources':{'campaign_list':{'data':{'adverts':[{'status':7,'advert_list':[{'advertId':1}]},{'status':9,'advert_list':[{'advertId':2}]}]}}}},'raw':raw}
+  exec(compile(ast.Module(body=[self.config_fn()],type_ignores=[]),'test','exec'),ns)
+  self.assertEqual(set(ns['configurations']()),{'2','3'})
+  self.assertEqual(calls,[2,3])
  def test_new_campaign_cannot_be_silently_omitted(self):
   with self.assertRaises(report.ReportNotReady):report.require_complete_statistics([],['2026-11-23'],{'2':{'status':9}})
  def test_precreation_days_do_not_require_fake_zeros(self):

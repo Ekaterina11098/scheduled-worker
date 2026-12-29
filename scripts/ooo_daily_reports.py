@@ -237,7 +237,7 @@ def run():
    db=DB();attempt=int(retry.get('attempt',0))+1
    delay=min(1800,300*2**min(attempt-1,3))
    next_try=min(now.timestamp()+delay,send_target(now,slot).timestamp())if prepare_only else now.timestamp()+delay
-   value={'attempt':attempt,'after':next_try,'status':'retry_scheduled','last_failure_at':stamp()}
+   value={'attempt':attempt,'after':next_try,'status':'retry_scheduled','last_failure_at':stamp(),'error_type':type(error).__name__}
    db.update(retry_key,value)if db.get(retry_key)else db.once(retry_key,value)
    if prepare_only or isinstance(error,ReportNotReady):
     failures.append(slot);continue
