@@ -1,0 +1,50 @@
+name: China owner read-only four new linkage guards Dec29
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-coat-six-current-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only compare six coat cards to morning China audit Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T18:00:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_readonly:v1:dec29-coat-six-current'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          import time
+          ids={2216111729:'6-furcoat-gray',2216217906:'1-furcoat-whitemelange',2216257724:'2-furcoat-beigemelange',2216045897:'3-furcoat-chocolate',2215883910:'5-furcoat-beige',2216167898:'7-furcoat-black'}
+          sn={x['nmID']:x for page in range(1,6) for x in c.get('china_agent:owner_readonly:v1:dec29-listing-audit0901:page:'+str(page))['rows'] if x['nmID'] in ids}
+          cols=('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')
+          def proj(x):return {k:x.get(k) for k in cols}|{'characteristics':{str(y['id']):y['value'] for y in x['characteristics']}}
+          results=[]
+          for nm,vendor in ids.items():
+           out={'wb_writes':0,'nmID':nm,'vendorCode':vendor}
+           try:
+            r=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+            assert r.status_code==200,'Content HTTP '+str(r.status_code)
+            x=next(x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor and x['subjectID']==4377)
+            p=proj(x);old=proj(sn[nm]);diff=[k for k in old if old[k]!=p[k]]
+            out.update(status='verified_read',different=diff,old_imt=old['imtID'],current_imt=p['imtID'],observed_at=stamp())
+            c.put(key+':'+str(nm)+':after',{'projection':p,'observed_at':stamp()})
+           except Exception as e:out.update(status='blocked_readonly',error=str(e),observed_at=stamp())
+           c.put(key+':'+str(nm)+':result',out);results.append(out);time.sleep(2)
+          c.put(key+':result',{'wb_writes':0,'observed_at':stamp(),'results':results})
+          PY
