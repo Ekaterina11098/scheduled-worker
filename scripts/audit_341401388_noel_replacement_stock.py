@@ -3,8 +3,9 @@ import os,datetime as dt,json,collections
 import fbs_document_chain as m
 
 SID="WB-GI-341401388"
-BAD="0-NoelBag-green13"
-REPLACEMENT="0-NoelBag-green"
+NOEL_SOURCES={"0-NoelBag-green36":1,"0-NoelBag-green6":1,"0-NoelBag-green19":1,"0-NoelBag-green23":1,"0-NoelBag-green39":1,"0-NoelBag-green4":1,"0-NoelBag-green24":1,"0-NoelBag-green13":2}
+NOEL_TARGET="0-NoelBag-green"
+OTHER_SOURCES={"027-MadisonBag-zdarkred":"73","72-CelineaBag-zdarkred":"542","381-MarielleBag-black":"177"}
 class StrictReadOnly(m.Transport):
  def request(self,base,path,method="GET",body=None,params=None):
   if method not in ("GET","POST") or (method=="POST" and not (base==m.WB and path=="api/v3/orders/status")):
@@ -53,15 +54,27 @@ for oid in ids:
  if not isinstance(article,str) or not article.strip():raise m.Stop("WB article missing")
  count[article.strip()]+=1
  warehouses[o.get("warehouseId")]+=1
-print(json.dumps({"phase":"actual_bad_article_count","article":BAD,"quantity":count.get(BAD,0),"all_articles":dict(count)},ensure_ascii=False),flush=True)
+if {a:count.get(a,0) for a in NOEL_SOURCES}!=NOEL_SOURCES:raise m.Stop("Noel source quantities changed")
+if any(count.get(a,0)!=1 for a in OTHER_SOURCES):raise m.Stop("Other source SKU quantities changed")
 if set(warehouses)!={2126188}:raise m.Stop("Unexpected supply warehouse: "+str(warehouses))
 product_index={}
 for p in w.ms_rows("entity/product",{"filter":"archived=false"}):
  a=p.get("article")
  if isinstance(a,str) and not p.get("archived"):product_index.setdefault(a.strip().casefold(),[]).append(p)
-if len(product_index.get(REPLACEMENT.casefold(),[]))!=1:raise m.Stop("Replacement Noel not unique")
+if len(product_index.get(NOEL_TARGET.casefold(),[]))!=1:raise m.Stop("Replacement Noel not unique")
+target_products={}
+for prefix in sorted(set(OTHER_SOURCES.values())):
+ products=[p for article,pp in product_index.items() if article.startswith(prefix+"-") for p in pp]
+ if len(products)!=1:raise m.Stop("Replacement #"+prefix+" ambiguous: "+str([p.get("article") for p in products]))
+ target_products[prefix]=products[0]
+target_articles={a:p.get("article") for a,p in target_products.items()}
 required=collections.Counter(count)
-required[REPLACEMENT]+=required.pop(BAD)
+for source,qty in NOEL_SOURCES.items():
+ if required.pop(source,0)!=qty:raise m.Stop("Noel count drift: "+source)
+ required[NOEL_TARGET]+=qty
+for source,target in OTHER_SOURCES.items():
+ if required.pop(source,0)!=1:raise m.Stop("Other source count drift: "+source)
+ required[target_articles[target]]+=1
 lookup_errors=[]
 need_hrefs=collections.Counter()
 for a,n in required.items():
@@ -83,7 +96,7 @@ for article,qty in required.items():
  product=m.href(matched[0]).split("?")[0];row=stock.get(product,{})
  if row.get("stock",0)<qty or row.get("quantity",0)<qty:
   shortages.append({"article":article,"required":qty,"stock":row.get("stock",0),"available":row.get("quantity",0)})
-replacement_product=product_index[REPLACEMENT.casefold()][0]
+replacement_product=product_index[NOEL_TARGET.casefold()][0]
 repl_stock=stock.get(m.href(replacement_product).split("?")[0],{})
-output={"phase":"preflight","supply":SID,"date_closed":s.get("closedAt"),"wb_raw_orders":len(ids),"excluded":excluded,"effective_units":sum(count.values()),"unique_articles":len(count),"replacement_source":BAD,"replacement_source_quantity":count[BAD],"replacement_target":REPLACEMENT,"replacement_target_deduct_quantity":required[REPLACEMENT],"replacement_target_available":repl_stock.get("quantity"),"warehouse_ids":dict(warehouses),"other_missing_articles":lookup_errors,"other_stock_shortages":shortages,"all_other_articles":len(required)-1,"ready":not lookup_errors and not shortages,"journal_status":(journal or {}).get("status"),"checked_at":m.now()}
+output={"phase":"preflight","supply":SID,"date_closed":s.get("closedAt"),"wb_raw_orders":len(ids),"excluded":excluded,"effective_units":sum(count.values()),"unique_articles":len(count),"noel_source_count":dict(NOEL_SOURCES),"noel_replacement_target":NOEL_TARGET,"noel_replacement_units":sum(NOEL_SOURCES.values()),"noel_total_required_including_original":required[NOEL_TARGET],"noel_available":repl_stock.get("quantity"),"other_mapping":{a:target_articles[num] for a,num in OTHER_SOURCES.items()},"other_replacements":[{"name":p.get("name"),"article":p.get("article"),"available":stock.get(m.href(p).split("?")[0],{}).get("quantity"),"required_total":required[p.get("article")]} for p in target_products.values()],"warehouse_ids":dict(warehouses),"other_missing_articles":lookup_errors,"other_stock_shortages":shortages,"unchanged_units":sum(count.values())-sum(NOEL_SOURCES.values())-len(OTHER_SOURCES),"ready":not lookup_errors and not shortages,"journal_status":(journal or {}).get("status"),"checked_at":m.now()}
 print(json.dumps(output,ensure_ascii=False),flush=True)
