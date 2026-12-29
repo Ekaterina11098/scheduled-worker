@@ -1,0 +1,82 @@
+name: Guangzhou approved price controls read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-dec29-0950.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Guangzhou 24 hour approved price controls Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_readonly:v1:dec29-gua0950'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T07:35:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'approved 28 Dec Guangzhou price checkpoints 24/48/72','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          targets={'369-PamelaBag-black':(2361543691,4207630687),'354-OdetteBag-black':(2245828190,4006214652),'355-OdetteBag-coffee':(2245828159,4006214557),'343-ColetteBag-black':(2245828151,4006214538),'357-NoemiBag-coffee':(2245828150,4006214537),'69-JackieBag-coffee':(2129199358,3757445462),'31-CristineBag-zcoffee':(2128990207,3756286791),'026-MadisonBag-zcoffee':(2128836687,3755448733)}
+          ids={v[0] for v in targets.values()}; chrts={v[1] for v in targets.values()}
+          imts={4559526164,4559526388,4559526942}
+          linked=set(ids)
+          for p in range(1,6):
+           data=c.get('china_agent:owner_readonly:v1:dec29-listing-audit0901:page:'+str(p))
+           if isinstance(data,dict):
+            linked.update(int(x['nmID']) for x in data.get('rows',[]) if x.get('imtID') in imts)
+          result={'wb_writes':0,'moysklad_writes':0,'scope':targets,'linked_count':len(linked),'observed_at':stamp()}
+          try:
+           ms=read_stock(list(targets),'guangzhou')
+           assert ms['warehouse_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+           result['ms']=ms
+          except Exception as e:result['ms_error']=type(e).__name__
+          h={'Authorization':os.environ['WB_TOKEN_3']}; root='https://marketplace-api.wildberries.ru'
+          rows=[]
+          for wid in (2373413,2393088,2308581):
+           try:
+            r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':sorted(chrts)},timeout=(8,30),allow_redirects=False)
+            entry={'warehouse_id':wid,'http':r.status_code}
+            if r.status_code==200:
+             data=r.json().get('stocks'); assert isinstance(data,list) and all(x.get('chrtId') in chrts for x in data);entry['stocks']=data
+            rows.append(entry)
+           except Exception as e:rows.append({'warehouse_id':wid,'error':type(e).__name__})
+          result['wb']=rows; result['prices']={}
+          for nm in sorted(ids):
+           try:
+            r=requests.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',headers=h,params={'filterNmID':nm,'limit':100,'offset':0},timeout=(8,30),allow_redirects=False)
+            result['prices'][str(nm)]={'http':r.status_code,'items':r.json().get('data',{}).get('listGoods',[]) if r.status_code==200 else []}
+           except Exception as e:result['prices'][str(nm)]={'error':type(e).__name__}
+          try:
+           start=dt.datetime.fromisoformat('2026-12-21T06:25:00+00:00');end=dt.datetime.now(dt.timezone.utc);cursor=0;found=[];pages=0
+           for n in range(15):
+            r=requests.get(root+'/api/v3/orders',headers=h,params={'limit':1000,'next':cursor,'dateFrom':int(start.timestamp()),'dateTo':int(end.timestamp())},timeout=(8,45),allow_redirects=False)
+            if r.status_code!=200:raise RuntimeError('orders HTTP '+str(r.status_code))
+            j=r.json();pages+=1
+            found.extend({'id':x['id'],'nmId':x.get('nmId'),'article':x.get('article'),'createdAt':x.get('createdAt'),'convertedPrice':x.get('convertedPrice')} for x in j['orders'] if x.get('nmId') in linked)
+            nxt=j.get('next',0)
+            if not j['orders'] or not nxt or nxt==cursor:break
+            cursor=nxt
+           else:raise RuntimeError('pagination incomplete')
+           result['orders']=found;result['pages']=pages;result['orders_from']=start.isoformat();result['orders_to']=end.isoformat();result['statuses']=[];result['status_http']=[]
+           for i in range(0,len(found),500):
+            r=requests.post(root+'/api/v3/orders/status',headers=h,json={'orders':[x['id'] for x in found[i:i+500]]},timeout=(8,30),allow_redirects=False)
+            result['status_http'].append(r.status_code)
+            if r.status_code==200:result['statuses']+=r.json().get('orders',[])
+          except Exception as e:result['orders_error']=type(e).__name__+': '+str(e)[:150]
+          result['checked_at']=stamp();c.put(key+':result',result)
+          print('Read only Guangzhou price and stock, order rows '+str(len(result.get('orders',[]))))
+          PY
