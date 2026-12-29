@@ -62,8 +62,8 @@ jobs:
               return any(digest(row.get(k)) in ids for k in ("srid","rid","sticker","stickerId","shkId","shk_id","supplyId","id"))
           def stamp(month, day):
               return int(datetime.datetime(2026, month, day, tzinfo=tz).timestamp())
-          target = "5f882eccde868c4a8db9e227f81bdebce1deeefdcdca4d2b51198f3aacfd0f58"
-          order_id = next(n for n in range(6399328000,6399329000) if digest(n)==target)
+          target = "20105cab30e32029879ae1057a4a477a0f3d8a2f7b14871e22d64b4a22611bb8"
+          order_id = next(n for n in range(6501054000,6501055000) if digest(n)==target)
           for label, endpoint in (("current","/api/v3/orders/status"),("history","/api/v3/orders/status/history")):
               result = api(label,market+endpoint,{"orders":[order_id]})
               if result is not None:
@@ -73,7 +73,7 @@ jobs:
                   elif isinstance(result,list):
                       for row in result:
                           emit(label,row,set(row))
-          period = {"dateFrom":stamp(12,10),"dateTo":stamp(12,14),"limit":1000,"next":0}
+          period = {"dateFrom":stamp(12,22),"dateTo":stamp(12,25),"limit":1000,"next":0}
           for page in range(12):
               data=api("archive",market+"/api/v3/orders?"+urllib.parse.urlencode(period))
               if not data or not data.get("orders"):
@@ -89,9 +89,9 @@ jobs:
               period["next"]=cursor
           else:
               print("archive page limit",flush=True)
-          data=api("stats",stats+"/orders?dateFrom=2026-12-11&flag=1")
+          data=api("stats",stats+"/orders?dateFrom=2026-12-23&flag=1")
           if isinstance(data,list):
-              rows=[x for x in data if x.get("nmId")==1473244342]
+              rows=[x for x in data if x.get("nmId")==2216045897]
               print(f"stats article rows: {len(rows)}",flush=True)
               for row in rows:
                   emit("stats",row,{"srid","date","warehouseName","isCancel","cancelDate","lastChangeDate","sticker","nmId"})
