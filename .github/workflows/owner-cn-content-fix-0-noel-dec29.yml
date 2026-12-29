@@ -1,0 +1,87 @@
+name: China approved exact 0 Noel listing correction
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-fix-0-noel-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  fix:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Owner approved confirmed listing fix 0 Noel dimensions Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T06:35:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_content_fix:v1:dec29-0-noel-size'
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          root='https://content-api.wildberries.ru'
+          nm=1473243891;vendor='0-NoelBag-green'
+          expected={90630:16,90673:10,90652:18};target={90630:16,90673:18,90652:10}
+          def card():
+           r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('Content read HTTP '+str(r.status_code))
+           found=[x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor]
+           assert len(found)==1 and found[0]['subjectID']==50
+           return found[0]
+          def charmap(card):return {x['id']:x['value'] for x in card['characteristics']}
+          def projection(x):
+           return {k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':charmap(x)}
+          out={'approval':'Sentinel_0da243f2d2288191820b6fee0ed5fe44','nmID':nm,'vendorCode':vendor,'evidence':'photo2 16 vertical /18 front /10 depth, current description 16 h18 length10 width','wb_writes':0}
+          try:
+           pre=card();p=projection(pre);actual=charmap(pre)
+           if all(actual.get(k)==v for k,v in target.items()):
+            out.update(status='already_correct',observed_at=stamp());c.put(key+':result',out);raise SystemExit(0)
+           assert all(actual.get(k)==v for k,v in expected.items()),'Old values changed; no write'
+           assert '16 х 18 х 10' in pre['description'] and len(pre['photos'])>=2 and pre['photos'][1]['c516x688'].endswith('/1473243891/images/c516x688/2.webp')
+           assert not pre.get('documents',{}).get('items',[]) and not pre.get('gtin') and not pre.get('excludeDocuments'),'Permits or GTIN present; use editor instead'
+           size=pre['sizes'];assert len(size)==1 and size[0]['chrtID'] and size[0]['skus']
+           md=requests.get(root+'/content/v2/object/charcs/50',headers=h,timeout=(12,45),allow_redirects=False)
+           assert md.status_code==200
+           metadata={x['charcID']:x for x in md.json()['data']}
+           assert set(actual)<=set(metadata) and all(metadata[k]['unitName']=='см' and metadata[k]['charcType']==4 for k in expected)
+           dim=pre['dimensions'];assert dim.get('isValid') and all(dim[k]>0 for k in ('width','height','length','weightBrutto'))
+           new=copy.deepcopy(actual);new.update(target)
+           req={k:pre[k] for k in ('nmID','vendorCode','brand','title','description')}
+           req['dimensions']={k:dim[k] for k in ('width','height','length','weightBrutto')}
+           req['characteristics']=[{'id':k,'value':v} for k,v in new.items()]
+           req['sizes']=[{k:s[k] for k in ('chrtID','skus','techSize') if k in s} for s in size]
+           assert set(req)=={'nmID','vendorCode','brand','title','description','dimensions','characteristics','sizes'} and req['sizes'][0]['skus']==size[0]['skus']
+           assert {k for k in actual if actual[k]!=new[k]}=={90673,90652}
+           if not c.create(key+':started',{'observed_at':stamp(),'nmID':nm,'approval':out['approval'],'old':expected,'new':target}):raise RuntimeError('Already started; do not repeat')
+           c.put(key+':before',{'observed_at':stamp(),'projection':p,'body':req})
+           rr=requests.post(root+'/content/v2/cards/update',headers=h,json=[req],timeout=(15,55),allow_redirects=False)
+           out.update(wb_writes=1,request_at=stamp(),http=rr.status_code,response=rr.text[:2000])
+           c.put(key+':submission',out)
+           if rr.status_code!=200 or rr.json().get('error'):
+            out.update(status='rejected',observed_at=stamp());c.put(key+':result',out);raise SystemExit(0)
+           want=copy.deepcopy(p);want['characteristics']=new
+           for n in range(10):
+            time.sleep(8 if n<3 else 15)
+            post=card();received=projection(post)
+            if received==want:
+             out.update(status='verified',observed_at=stamp(),updatedAt=post.get('updatedAt'),changed={'width':[10,18],'depth':[18,10]},unchanged_fields=True)
+             c.put(key+':after',{'observed_at':stamp(),'projection':received});c.put(key+':result',out);print('WB exact listing verified');raise SystemExit(0)
+            if received['characteristics']==new:
+             out.update(status='unexpected_peer_fields',observed_at=stamp(),different=[k for k in want if want[k]!=received.get(k)])
+             c.put(key+':after',{'observed_at':stamp(),'projection':received});c.put(key+':result',out);raise SystemExit(0)
+           out.update(status='pending_unverified',observed_at=stamp());c.put(key+':result',out)
+          except SystemExit:raise
+          except Exception as e:
+           out.update(status='blocked_or_uncertain',observed_at=stamp(),error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+           c.put(key+':result',out);raise
+          PY
