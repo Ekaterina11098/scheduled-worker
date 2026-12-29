@@ -1,0 +1,52 @@
+name: China read only settlement cost history
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-upd-cost-history-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China finance cost history UTD 329449482 only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from collections import defaultdict
+          from decimal import Decimal
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:dec29-finance-upd-cost-history'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert dt.datetime.fromisoformat('2026-12-29T11:19:57+00:00')<=now<dt.datetime.fromisoformat('2026-12-29T11:55:00+00:00')
+          u=c.get('china_agent:owner_readonly:v1:dec29-finance-utd329449482:result')
+          assert u['status']=='complete' and any('24 117,00' in x and 'WB Promotion' in x for x in u['invoice_relevant_lines'])
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/adv/v1/upd',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'from':'2026-12-01','to':'2026-12-28'},timeout=(12,80),allow_redirects=False)
+           out={'http':r.status_code,'observed_at':stamp(),'wb_writes':0,'from':'2026-12-01','to':'2026-12-28'}
+           if r.status_code==200:
+            rows=r.json();assert isinstance(rows,list)
+            matched=[x for x in rows if str(x.get('updNum'))=='329449482']
+            def aggregates(rows):
+             sums=defaultdict(Decimal);counts=defaultdict(int)
+             for x in rows:
+              k=str(x.get('paymentType'))+'|'+str(x.get('currency') or 'not supplied')
+              sums[k]+=Decimal(str(x.get('updSum') or 0));counts[k]+=1
+             return {k:{'sum':str(v),'count':counts[k]} for k,v in sums.items()}
+            out.update(status='complete',rows=len(rows),document_number_nonzero_count=sum(str(x.get('updNum')) not in ('0','None','') for x in rows),match_count=len(matched),match_totals=aggregates(matched),match_dates=sorted({str(x.get('updTime'))[:10] for x in matched}),all_totals=aggregates(rows),weekly_totals=aggregates([x for x in rows if '2026-12-21'<=str(x.get('updTime'))[:10]<='2026-12-27']))
+           else:out.update(status='unavailable')
+           c.put(key+':result',out)
+          except Exception as e:c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
