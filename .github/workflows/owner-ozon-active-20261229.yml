@@ -1,0 +1,86 @@
+name: Read Ozon active transit with validated filters
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-ozon-active-20261229.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner Ozon active postings December29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,time,json,datetime as dt,collections,requests
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();K='owner_ozon_fullstock:20261229:transit:v2'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T00:00:00+00:00')
+          assert c.create(K+':started',{'at':stamp(),'read_only':True})
+          out={'status':'running','stage':'catalog','started':stamp(),'marketplace_writes':0,'catalog_lists':{},'sources':{}}
+          def save():c.put(K+':result',out)
+          def oz(path,body):
+           assert path in {'/v1/returns/list','/v3/product/list','/v3/product/info/list','/v4/product/info/stocks','/v1/analytics/stocks','/v1/product/info/stocks-by-warehouse/fbo','/v4/posting/fbs/list','/v2/posting/fbo/list','/v3/posting/fbo/list'}
+           for n in range(4):
+            try:
+             r=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/functions/v1/stock-ozon-read',headers={'x-stock-backend-key':os.environ['SUPABASE_SECRET_KEY']},json={'path':path,'body':body},timeout=(8,55),allow_redirects=False)
+             if r.status_code in (502,503,504) and n<3:time.sleep(3);continue
+             assert r.status_code==200,('gateway',r.status_code)
+             j=r.json()
+             if j.get('upstream_status') in (429,500,502,503,504) and n<3:time.sleep(max(3,min(60,int(j.get('retry_after') or 5))));continue
+             return j
+            except (requests.Timeout,requests.ConnectionError):
+             if n==3:raise
+             time.sleep(3)
+          def read(path,body):
+           j=oz(path,body);assert j.get('upstream_status')==200,(path,j.get('upstream_status'),str(j.get('data',{}))[:200])
+           return j['data']
+          try:
+           save();allp={};checks=[]
+           for scheme,path in [('FBS','/v4/posting/fbs/list'),('FBO','/v2/posting/fbo/list')]:
+            statuses=['active'] if scheme=='FBS' else ['delivering']
+            for year in range(2023,2027):
+             begin=f'{year}-01-01T00:00:00Z';end=f'{year}-12-31T23:59:59Z' if year<2026 else stamp()
+             for status in statuses:
+              cursor='';offset=0;seen=set();count=0
+              while True:
+               body={'dir':'ASC','sort_dir':'ASC','filter':{'since':begin,'to':end,'status':status},'limit':100,'with':{'analytics_data':True,'financial_data':False}}
+               if scheme=='FBS':
+                body['cursor']=cursor;body['filter'].pop('status');body['filter']['statuses']=['delivering','driver_pickup','arbitration','client_arbitration','acceptance_in_progress','awaiting_deliver','awaiting_registration','not_accepted']
+               else:body['offset']=offset
+               j=oz(path,body)
+               c.put(K+f':probe:{scheme}:{year}:{status}',{'at':stamp(),'response':j})
+               if j.get('upstream_status')!=200:
+                checks.append({'scheme':scheme,'year':year,'status':status,'error':j});break
+               b=j['data'];b=b.get('result',b)
+               part=b if isinstance(b,list) else b['postings']
+               for p in part:allp[scheme+':'+p['posting_number']]={'scheme':scheme,**p}
+               count+=len(part)
+               more=b.get('has_next',len(part)==100) if isinstance(b,dict) else len(part)==100
+               if not more:
+                checks.append({'scheme':scheme,'year':year,'status':status,'count':count,'complete':True});break
+               if scheme=='FBS':
+                nxt=b.get('cursor');assert nxt and nxt!=cursor and nxt not in seen;seen.add(nxt);cursor=nxt
+               else:offset+=len(part)
+             out.update(stage=f'{scheme}_{year}',postings=len(allp));save()
+           c.put(K+':postings',{'at':stamp(),'items':list(allp.values()),'checks':checks,'complete':all(x.get('complete') for x in checks)})
+           returns=[];last=0;seen=set()
+           while True:
+            j=read('/v1/returns/list',{'filter':{},'limit':500,'last_id':last});part=j['returns'];returns+=part
+            c.put(K+':returns_page:'+str(last),{'at':stamp(),'items':part})
+            if not j.get('has_next'):break
+            nxt=max(int(p['id']) for p in part);assert nxt>last and nxt not in seen;seen.add(nxt);last=nxt
+           c.put(K+':returns',{'at':stamp(),'items':returns,'complete':True})
+           out.update(status='read_complete',stage='awaiting_classification',postings=len(allp),returns=len(returns),checks=checks,finished=stamp());save();print('Current transit and return evidence saved privately.')
+          except Exception as e:
+           out.update(status='blocked',error=str(e),finished=stamp());save();print('Read stopped; private checkpoint saved.');raise
+          
+          PY
