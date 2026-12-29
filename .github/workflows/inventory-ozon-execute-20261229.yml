@@ -1,0 +1,23 @@
+name: Apply owner-requested Ozon inventory and adjustments
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/inventory-ozon-execute-20261229.yml']
+permissions: {contents: read}
+concurrency:
+  group: inventory-ozon-20261229
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Execute owner validated Ozon inventory December29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          INVENTORY_TASK_ROOT: 'inventory:ozon:20261229:b6eadbabd476:'
+        run: python scripts/owner_inventory_ozon_20261229.py
