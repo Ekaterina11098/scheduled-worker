@@ -1,0 +1,49 @@
+name: China owner read-only 369 and content availability Dec29
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-readback369-cn-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China 369 confirmed submission and official content API availability'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T11:00:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_readonly:v1:dec29-369-content-cn-readback'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'observed_at':stamp(),'source':'official China content API','nmID':2361543691}
+          try:
+           old='china_agent:owner_content_fix:v1:dec29-confirmed-42:2361543691'
+           sub=c.get(old+':submission'); assert sub['http']==200 and sub['wb_writes']==1 and not json.loads(sub['response']).get('error')
+           before=c.get(old+':before'); want=copy.deepcopy(before['projection']); body=before['body']
+           want['description']=body['description'];want['title']=body['title'];want['characteristics']={str(x['id']):x['value'] for x in body['characteristics']}
+           r=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':'2361543691','withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+           out['http']=r.status_code
+           if r.status_code!=200:raise RuntimeError('Content CN HTTP '+str(r.status_code))
+           found=[x for x in r.json()['cards'] if x['nmID']==2361543691 and x['vendorCode']=='369-PamelaBag-black']
+           assert len(found)==1 and found[0]['subjectID']==50
+           x=found[0]; received={k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(y['id']):y['value'] for y in x['characteristics']}}
+           out.update(status='verified' if received==want else 'not_verified',different=[k for k in want if want[k]!=received.get(k)],unchanged_fields=received==want,updatedAt=x.get('updatedAt'),observed_at=stamp())
+           c.put(key+':after',{'projection':received,'observed_at':stamp()})
+          except Exception as e:out.update(status='blocked_readonly',error=str(e),observed_at=stamp())
+          c.put(key+':result',out)
+          print('Read only '+str(out.get('status')))
+          PY
