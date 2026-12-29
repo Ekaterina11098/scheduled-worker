@@ -1,0 +1,51 @@
+name: China owner read-only 459 failed listing lookup Dec29
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-errors459-cn-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China 459 exact failed listing lookup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T16:30:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_readonly:v1:dec29-459-error-list'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          import time
+          vendor='459-AureliaBag-brown'
+          cursor={'limit':100}; matches=[]; scanned=0
+          out={'wb_writes':0,'nmID':1473246034,'vendorCode':vendor}
+          try:
+           for page in range(20):
+            r=requests.post('https://content-api.wildberries.cn/content/v2/cards/error/list',headers=h,json={'cursor':cursor,'order':{'ascending':False}},timeout=(12,45),allow_redirects=False)
+            assert r.status_code==200,'Error list HTTP '+str(r.status_code)
+            data=r.json()['data']; rows=data['items'];scanned+=len(rows)
+            for x in rows:
+             if vendor in x.get('vendorCodes',[]) or vendor in x.get('errors',{}):
+              matches.append({'updatedAt':x.get('updatedAt'),'errors':x.get('errors',{}).get(vendor,[])})
+            cur=data['cursor']
+            if not cur.get('next'):break
+            cursor={'limit':100,'updatedAt':cur['updatedAt'],'batchUUID':cur['batchUUID']}
+            time.sleep(6.5)
+           out.update(status='verified_read',scanned=scanned,complete=not cur.get('next'),matches=matches,observed_at=stamp())
+          except Exception as e:out.update(status='blocked_readonly',error=str(e),observed_at=stamp())
+          c.put(key+':result',out)
+          PY
