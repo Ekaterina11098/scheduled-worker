@@ -68,7 +68,7 @@ for p in w.ms_rows("entity/product",{"filter":"archived=false"}):
 if len(product_index.get(NOEL_TARGET.casefold(),[]))!=1:raise m.Stop("Replacement Noel not unique")
 target_products={}
 for prefix in sorted(set(OTHER_SOURCES.values())):
- products=[p for article,pp in product_index.items() if article.startswith(prefix+"-") for p in pp]
+ products=[p for article,pp in product_index.items() if article.startswith(prefix+"-") and "bag" in article and "сумка" in (p.get("name") or "").casefold() for p in pp]
  if len(products)!=1:raise m.Stop("Replacement #"+prefix+" ambiguous: "+str([p.get("article") for p in products]))
  target_products[prefix]=products[0]
 target_articles={a:p.get("article") for a,p in target_products.items()}
