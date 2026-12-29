@@ -34,7 +34,8 @@ def references(io,day):
  return out
 
 def assess(source,day,known):
- measured=totals([c for b in source.get('batches',{}).values() for c in b.get('stats',[])],day)
+ from china_advertising_v2 import stats_rows
+ measured=totals([c for b in source.get('batches',{}).values() for c in stats_rows(b.get('stats'))],day)
  floor={};refs=[]
  for key,stats in known:
   refs.append(key)

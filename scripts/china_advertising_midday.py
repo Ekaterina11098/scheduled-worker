@@ -2,7 +2,7 @@
 import os,json,base64,hashlib,io as bio
 from datetime import datetime,timezone,timedelta,date
 from PIL import Image,ImageDraw
-from china_advertising_v2 import collect,build,http,price_map,history,daily_metrics,sums,ratio,MSK,never_started_draft,event_time
+from china_advertising_v2 import collect,build,http,price_map,history,daily_metrics,sums,ratio,MSK,never_started_draft,event_time,stats_rows
 from china_advertising_v2_png import font,money,pct,color
 ZERO=dict(spend=0,amount=0,orders=0,views=0,clicks=0)
 
@@ -70,7 +70,7 @@ def prepare_midday(io,day,source=None):
  records,context=current_report_context(io,source,day)
  labels=price_map(source['catalogue']);changes=history(records);out=[]
  for batch in source['batches'].values():
-  raw={r['advertId']:r for r in batch['stats']}
+  raw={r['advertId']:r for r in stats_rows(batch.get('stats'))}
   for c in batch['campaigns'].get('adverts',[]):
    if never_started_draft(c):continue
    draft=False

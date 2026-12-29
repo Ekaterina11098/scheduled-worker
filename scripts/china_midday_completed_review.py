@@ -1,7 +1,7 @@
 """Carry calculated completed-day recommendations into the current-day report."""
 import copy
 from datetime import date,timedelta,datetime,timezone
-from china_advertising_v2 import collect,refresh_budget_context,build,http,save,history,MSK,never_started_draft
+from china_advertising_v2 import collect,refresh_budget_context,build,http,save,history,MSK,never_started_draft,stats_rows
 def include_closed(io,source,day):
  source=copy.deepcopy(source)
  inventory=http(io,'/adv/v1/promotion/count')
@@ -155,7 +155,7 @@ def attach(io,bundle,day):
  end=str(date.fromisoformat(day)-timedelta(days=1))
  if source.get('day_quality',{}).get('usable')is not True or source['period_to']!=end:raise ValueError('Usable completed-day source required')
  source=refresh_budget_context(io,source,day)
- saved_stats={r['advertId']:copy.deepcopy(r) for b in source['batches'].values() for r in b['stats']}
+ saved_stats={r['advertId']:copy.deepcopy(r) for b in source['batches'].values() for r in stats_rows(b.get('stats'))}
  source['ids']=list(current['ids']);source['batches']=copy.deepcopy(current['batches']);pending_unknown={}
  for batch in source['batches'].values():
   ids=[c['id']for c in batch['campaigns']['adverts'] if not never_started_draft(c)]

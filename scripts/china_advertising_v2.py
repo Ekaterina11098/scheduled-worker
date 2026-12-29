@@ -5,6 +5,12 @@ from datetime import date,datetime,timedelta,timezone
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 MSK=ZoneInfo('Europe/Moscow');VERSION='grouped_campaigns_v2';FORMAT='china_agent:advertising_format:v2'
+def stats_rows(value):
+ # WB can return JSON null or an empty HTTP body for a statistics batch.
+ # It means no campaign evidence was returned, never confirmed zero activity.
+ if value is None or value=={}:return []
+ if not isinstance(value,list):raise ValueError('WB advertising statistics response must be a list')
+ return value
 def stamp():return datetime.now(timezone.utc).isoformat()
 def save(io,k,v):
  if io.get(k) is None:
@@ -183,7 +189,7 @@ def collect(io,day,current=False):
   if not current:
    # A complete transport response can omit active campaigns. Refresh only those
    # identities on the next preparation; never replace their missing data by zero.
-   returned={r['advertId'] for b in s['batches'].values() for r in b.get('stats',[])}
+   returned={r['advertId'] for b in s['batches'].values() for r in stats_rows(b.get('stats'))}
    missing=[c['id'] for b in s['batches'].values() for c in b['campaigns'].get('adverts',[]) if c['status']==9 and c['id'] not in returned]
    for cid in missing:
     campaign=next(c for b in s['batches'].values() for c in b['campaigns']['adverts'] if c['id']==cid)
@@ -199,7 +205,7 @@ def collect(io,day,current=False):
     rows=http(io,'/adv/v3/fullstats?ids='+str(cid)+'&beginDate='+first+'&endDate='+s['period_to'])
     rawkey=key+':missing_campaign:'+str(cid)+':'+stamp()
     save(io,rawkey,dict(campaign_id=cid,period_from=first,period_to=s['period_to'],response=rows,observed_at=stamp(),wb_writes=0))
-    if rows is None:rows=[]
+    if rows is None or rows=={}:rows=[]
     if not rows:
      alt=io.get('china_agent:morning_alt_campaign_stats:'+day+':v1:'+str(cid))or collect_alternative_zero_statistics(io,campaign,day)
      expected=[str(date.fromisoformat(s['period_to'])-timedelta(days=i))for i in(2,1,0)]
@@ -209,7 +215,7 @@ def collect(io,day,current=False):
       s.setdefault('alternative_statistics',{})[str(cid)]=dict(source=alt['source'],source_key=alt['source_key'],sku_statistics_available=False)
     if not isinstance(rows,list) or any(r.get('advertId')!=cid for r in rows):raise ValueError('Scoped campaign statistics identity mismatch')
     for b in s['batches'].values():
-     if any(c['id']==cid for c in b['campaigns']['adverts']):b['stats']+=rows
+     if any(c['id']==cid for c in b['campaigns']['adverts']):b['stats']=stats_rows(b.get('stats'))+rows
    if missing:save(io,key,s)
    from china_morning_readiness import ensure
    ensure(io,s,day,key)
@@ -466,7 +472,7 @@ def include_archived(io,source,day):
  # A campaign archived after the cached source was built must move, not duplicate.
  for b in s['batches'].values():
   b['campaigns']['adverts']=[c for c in b['campaigns'].get('adverts',[]) if c['id']not in missing]
-  b['stats']=[r for r in b['stats']if r['advertId']not in missing]
+  b['stats']=[r for r in stats_rows(b.get('stats'))if r['advertId']not in missing]
   b['budgets']['adverts']=[r for r in b['budgets'].get('adverts',[])if r and r['advertId']not in missing]
  for pos in range(0,len(missing),50):
   batch=missing[pos:pos+50]
@@ -475,7 +481,7 @@ def include_archived(io,source,day):
   stats=http(io,'/adv/v3/fullstats?ids='+','.join(map(str,batch))+'&beginDate='+s['period_from']+'&endDate='+s['period_to'])
   s['batches']['archive:'+','.join(map(str,batch))]=dict(campaigns=campaigns,stats=stats,budgets=dict(adverts=[]))
  s['ids']=sorted(set(s['ids'])|set(ids));s['archived_campaign_ids']=ids
- returned={x['advertId'] for b in s['batches'].values() for x in b['stats']}
+ returned={x['advertId'] for b in s['batches'].values() for x in stats_rows(b.get('stats'))}
  s['archived_missing_stats_ids']=[cid for cid in ids if cid not in returned]
  s['archive_coverage_observed_at']=stamp()
  save(io,'china_agent:advertising_source:'+day+':v2',s)
@@ -483,7 +489,7 @@ def include_archived(io,source,day):
 
 def build(s,minima=None):
  minima=minima or {};end=date.fromisoformat(s['period_to']);days=[str(end-timedelta(days=i)) for i in [2,1,0]];labels=price_map(s['catalogue']);changes=history(s['executions'])+list(s.get('verified_composition_changes',[]));cs=[];budgets={};raw=[]
- for b in s['batches'].values():cs+=b['campaigns'].get('adverts',[]);raw+=b['stats'];budgets.update({x['advertId']:x for x in b['budgets'].get('adverts',[]) if x is not None})
+ for b in s['batches'].values():cs+=b['campaigns'].get('adverts',[]);raw+=stats_rows(b.get('stats'));budgets.update({x['advertId']:x for x in b['budgets'].get('adverts',[]) if x is not None})
  if {c['id'] for c in cs}!=set(s['ids']) or len(cs)!=len(s['ids']):raise ValueError('Campaign readback incomplete')
  for rec in s.get('experience',[]):
   event=rec.get('payload',rec);act=event.get('action',{});at=event.get('started_at')

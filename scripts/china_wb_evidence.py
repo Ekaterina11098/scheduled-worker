@@ -43,12 +43,17 @@ class Reports:
   slot=ROOT+'rate_claim:'+service+':'+str(int(clock.timestamp())//interval)
   claim=self.w.db('POST','telegram_api_cache',params={'on_conflict':'cache_key'},body=dict(cache_key=slot,payload={'started_at':clock.isoformat()},expires_at=(clock+timedelta(days=1)).isoformat()),prefer='resolution=ignore-duplicates,return=representation')
   if not claim:return dict(available=False,status='rate_claimed',retry_at=(clock+timedelta(seconds=interval)).isoformat())
-  self.w.save(key,dict(retry_at=(clock+timedelta(seconds=interval)).isoformat()))
-  send=self.send
-  if send is None:
-   import requests
-   send=requests.post
-  response=send(url,headers={'Authorization':token},json=body,timeout=90,allow_redirects=False)
+  retry_at=(clock+timedelta(seconds=interval)).isoformat()
+  self.w.save(key,dict(retry_at=retry_at))
+  import requests
+  send=self.send or requests.post
+  try:
+   response=send(url,headers={'Authorization':token},json=body,timeout=90,allow_redirects=False)
+  except (requests.Timeout,requests.ConnectionError):
+   # These are read-only reports, but WB request limits still apply. Keep the
+   # existing reservation and resume from the saved cursor in a later run.
+   # The other report source can continue; never treat failure as empty data.
+   return dict(available=False,status='WB_TRANSPORT_UNAVAILABLE',retry_at=retry_at,observed_at=clock.isoformat())
   result=dict(status_code=response.status_code,available=response.status_code in (200,204),observed_at=clock.isoformat())
   if response.status_code==204:result['data']=[]
   elif response.status_code==200:result['data']=response.json()
@@ -57,7 +62,8 @@ class Reports:
    if response.status_code==429:
     try:delay=max(interval,int(response.headers.get('Retry-After',interval)))
     except (ValueError,TypeError):delay=interval
-    self.w.save(key,dict(retry_at=(clock+timedelta(seconds=delay)).isoformat()))
+    result['retry_at']=(clock+timedelta(seconds=delay)).isoformat()
+    self.w.save(key,dict(retry_at=result['retry_at']))
    # Never pass arbitrary upstream response text/identifiers into public logs/model.
   return result
  def funnel(self,first,last):
@@ -288,11 +294,10 @@ def daily(w):
   reports=Reports(w);finance=reports.finance(str(first),str(last));funnel=reports.funnel(str(last),str(last))
   try:expense=ad_expenses(w,str(first),str(last));expense_ready=True
   except Exception:expense_ready=False
- summary=dict(observed_at=now().isoformat(),finance_complete=finance.get('complete',False),finance_status=finance.get('status'),finance_rows=len(finance.get('rows',[])),funnel_complete=funnel.get('complete',False),funnel_products=len(funnel.get('rows',[])),ad_expense_available=expense_ready,total_impressions_available=False,wb_writes=0,telegram_sends=0)
+ summary=dict(observed_at=now().isoformat(),finance_complete=finance.get('complete',False),finance_status=finance.get('status'),finance_retry_at=finance.get('retry_at'),finance_rows=len(finance.get('rows',[])),funnel_complete=funnel.get('complete',False),funnel_status=funnel.get('status'),funnel_retry_at=funnel.get('retry_at'),funnel_products=len(funnel.get('rows',[])),ad_expense_available=expense_ready,total_impressions_available=False,wb_writes=0,telegram_sends=0)
  w.save(ROOT+'latest_collection',summary);return summary
 
 if __name__=='__main__':
  if os.environ.get('GITHUB_REPOSITORY')!='Ekaterina11098/scheduled-worker':raise SystemExit('Public runner only')
  from conversion_watches import runtime
  print(json.dumps(daily(runtime())))
-
