@@ -1,0 +1,106 @@
+name: China owner approved exact proofreading and closure corrections
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-text-and-closure-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  fix:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Owner approved exact 12 listing proofreading and closure corrections Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          deadline=dt.datetime.fromisoformat('2026-12-29T11:30:00+00:00')
+          assert dt.datetime.now(dt.timezone.utc)<deadline
+          c=Cache();w=WB();validate_identity(c,w)
+          assert c.get('china_agent:owner_content_fix:v1:dec29-dimensions-batch2:result')['status']=='verified','Previous dimension batch not verified; hold'
+          base='china_agent:owner_content_fix:v1:dec29-text-closure'
+          approval='Sentinel_0da243f2d2288191820b6fee0ed5fe44'
+          targets=json.loads('[{"vendor":"575-AngelaBag-black","nm":1473244355,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"576-AngelaBag-ginger","nm":1473244356,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"577-AngelaBag-brown","nm":1473244357,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"578-AngelaBag-grey","nm":1473244358,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"579-AngelaBag-burgundy","nm":1473244359,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"580-AngelaBag-green","nm":1473244360,"subject":50,"replace":[["одним отделениям","одним отделением"]],"photo":[]},{"vendor":"660-CelineaBag-cream","nm":1473242584,"subject":50,"replace":[["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является поворотныйзамок и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."],["несколькими отделениями и карманами","основным отделением и карманами"]],"old":null,"new":null,"photo":[1,4,7]},{"vendor":"662-CelineaBag-blue","nm":2342977696,"subject":50,"replace":[["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является поворотныйзамок и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."],["несколькими отделениями и карманами","основным отделением и карманами"],["Элегантный бежевый цвет","Элегантный голубой цвет"]],"old":["поворотный замок"],"new":["поворотный замок","молния"],"photo":[1,4,7]},{"vendor":"663-CelineaBag-beige","nm":1473242585,"subject":50,"replace":[["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является поворотныйзамок и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."],["несколькими отделениями и карманами","основным отделением и карманами"]],"old":["поворотный замок"],"new":["поворотный замок","молния"],"photo":[1,4,7]},{"vendor":"683-CelineaBag-brown","nm":1473243093,"subject":50,"replace":[],"old":["кнопки"],"new":["поворотный замок","молния"],"photo":[1,4,7]},{"vendor":"684-CelineaBag-grey","nm":1473243094,"subject":50,"replace":[],"old":["кнопки"],"new":["поворотный замок","молния"],"photo":[1,4,7]},{"vendor":"685-CelineaBag-black","nm":1473243095,"subject":50,"replace":[["Каждый элемент сумки продуман до мелочей, неотъемлемой составляющей нашей сумки является поворотныйзамок и молния, которая надежно закроет ваше имущество и сохранит его в безопасности.","Каждый элемент сумки продуман до мелочей. Поворотный замок и молния надёжно закрывают сумку и помогают сохранить вещи в безопасности."]],"old":["кнопки"],"new":["поворотный замок","молния"],"photo":[1,4,7]}]')
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.ru'
+          assert c.create(base+':started',{'observed_at':stamp(),'approval':approval,'targets':targets}),'Already started'
+          def read(nm,vendor,subject):
+           r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('Content read HTTP '+str(r.status_code))
+           found=[x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor]
+           assert len(found)==1 and found[0]['subjectID']==subject
+           return found[0]
+          def charmap(card):return {x['id']:x['value'] for x in card['characteristics']}
+          def projection(x):
+           return {k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(k):v for k,v in charmap(x).items()}}
+          outlist=[]
+          for t in targets:
+           vendor,nm,subject=t['vendor'],t['nm'],t['subject'];key=base+':'+str(nm);sent=False
+           out={'approval':approval,'nmID':nm,'vendorCode':vendor,'wb_writes':0}
+           try:
+            assert dt.datetime.now(dt.timezone.utc)<deadline
+            pre=read(nm,vendor,subject);p=projection(pre);actual=charmap(pre)
+            assert not (pre.get('documents') or {}).get('items',[]) and not pre.get('gtin') and not pre.get('excludeDocuments'),'Permits or GTIN present; use editor instead'
+            size=pre['sizes'];assert len(size)>=1 and all(s['chrtID'] and s['skus'] for s in size)
+            dim=pre['dimensions'];assert dim.get('isValid') and all(dim[k]>0 for k in ('width','height','length','weightBrutto'))
+            for photo in t['photo']:
+             assert len(pre['photos'])>=photo and pre['photos'][photo-1]['c516x688'].endswith(f'/{nm}/images/c516x688/{photo}.webp')
+            desc=pre['description'];new=copy.deepcopy(actual)
+            for before,after in t['replace']:
+             assert desc.count(before)==1,'Expected exact phrase changed; no write'
+             desc=desc.replace(before,after,1)
+            if t.get('old') is not None:
+             assert actual.get(4)==t['old'],'Closure already changed; no write'
+             new[4]=t['new']
+            md=requests.get(root+'/content/v2/object/charcs/'+str(subject),headers=h,timeout=(12,45),allow_redirects=False)
+            assert md.status_code==200
+            metadata={x['charcID']:x for x in md.json()['data']}
+            assert set(actual)<=set(metadata),'Existing field not in current schema'
+            if t.get('old') is not None:
+             assert metadata[4]['charcType']==1 and metadata[4]['maxCount']>=len(t['new'])
+            req={k:pre[k] for k in ('nmID','vendorCode','brand','title')}
+            req['description']=desc
+            req['dimensions']={k:dim[k] for k in ('width','height','length','weightBrutto')}
+            req['characteristics']=[{'id':k,'value':v} for k,v in new.items()]
+            req['sizes']=[{k:s[k] for k in ('chrtID','skus','techSize') if k in s} for s in size]
+            assert {k for k in actual if actual[k]!=new[k]}==({4} if t.get('old') is not None else set())
+            assert desc!=pre['description'] or new!=actual
+            assert c.create(key+':started',{'observed_at':stamp(),'nmID':nm,'approval':approval,'target':t}),'Already started; do not repeat'
+            c.put(key+':before',{'observed_at':stamp(),'projection':p,'body':req})
+            sent=True
+            rr=requests.post(root+'/content/v2/cards/update',headers=h,json=[req],timeout=(15,55),allow_redirects=False)
+            out.update(wb_writes=1,request_at=stamp(),http=rr.status_code,response=rr.text[:2000])
+            c.put(key+':submission',out)
+            if rr.status_code!=200 or rr.json().get('error'):
+             out.update(status='rejected',observed_at=stamp());c.put(key+':result',out);outlist.append(out);break
+            want=copy.deepcopy(p);want['description']=desc;want['characteristics']={str(k):v for k,v in new.items()}
+            for n in range(20):
+             time.sleep(8 if n<3 else 15)
+             post=read(nm,vendor,subject);received=projection(post)
+             if received==want:
+              out.update(status='verified',observed_at=stamp(),updatedAt=post.get('updatedAt'),changes=t,unchanged_fields=True)
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+             if received['characteristics']==want['characteristics'] and received['description']==want['description']:
+              out.update(status='unexpected_peer_fields',observed_at=stamp(),different=[k for k in want if want[k]!=received.get(k)])
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+            else:out.update(status='pending_unverified',observed_at=stamp())
+            c.put(key+':result',out);outlist.append(out)
+            if out['status']!='verified':break
+           except Exception as e:
+            out.update(status='blocked_or_uncertain',observed_at=stamp(),wb_writes=int(sent),error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+            c.put(key+':result',out);outlist.append(out)
+            if sent:break
+            continue
+          c.put(base+':result',{'status':'verified' if len(outlist)==len(targets) and all(x['status']=='verified' for x in outlist) else 'partial','observed_at':stamp(),'results':outlist,'count':len(outlist),'wb_writes':sum(x['wb_writes'] for x in outlist)})
+          print('Complete verified corrections: ',sum(x['status']=='verified' for x in outlist))
+          PY
