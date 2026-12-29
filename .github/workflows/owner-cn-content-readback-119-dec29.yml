@@ -1,0 +1,44 @@
+name: Read only pending 119 Noel listing correction
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-readback-119-dec29.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  fix:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only pending 119 Noel listing correction Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,copy
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          c=Cache();w=WB();validate_identity(c,w)
+          base='china_agent:owner_content_fix:v1:dec29-dimensions-batch1:1473243898'
+          key='china_agent:owner_content_readback:v1:dec29-119'
+          old=c.get(base+':before')['projection']; original=c.get(base+':submission')
+          assert original['http']==200 and old['vendorCode']=='119-NoelBag-darkblack' and old['subjectID']==136
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.ru'
+          r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':'1473243898','withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+          assert r.status_code==200
+          found=[x for x in r.json()['cards'] if x['nmID']==1473243898 and x['vendorCode']=='119-NoelBag-darkblack']
+          assert len(found)==1
+          post=found[0]
+          received={k:post.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(x['id']):x['value'] for x in post['characteristics']}}
+          want=copy.deepcopy(old);want['characteristics'].update({'90673':18,'90652':10})
+          status='verified' if received==want else 'unchanged' if received==old else 'unexpected'
+          c.put(key+':result',{'status':status,'observed_at':stamp(),'nmID':1473243898,'wb_writes':0,'updatedAt':post.get('updatedAt'),'different_from_target':[k for k in want if want[k]!=received.get(k)],'width':received['characteristics'].get('90673'),'depth':received['characteristics'].get('90652'),'actual':received})
+          print('Read only status',status)
+          PY
