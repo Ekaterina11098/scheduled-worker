@@ -1,0 +1,54 @@
+name: China owner read-only 529 Noel and 625 Audrey feedback source
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-noel-audrey-feedback-readonly-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only exact Noel and Audrey feedback and questions Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T18:00:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w)
+          key='china_agent:owner_readonly:v1:dec29-noel-audrey-qa'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']}
+          ids={1473243818:'529-Noel',1473245002:'625-Audrey'}
+          results=[]
+          for kind,nm,month,fromday,today in [('questions',1473243818,10,26,30),('questions',1473243818,12,26,29),('feedbacks',1473243818,12,16,19),('feedbacks',1473245002,11,28,30)]:
+           params={'isAnswered':'true','nmId':nm,'take':100,'skip':0,'order':'dateDesc','dateFrom':int(dt.datetime(2026,month,fromday,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp()),'dateTo':int(dt.datetime(2026,month,today,23,59,59,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp())}
+           out={'kind':kind,'nm':nm,'month':month,'wb_writes':0}
+           try:
+            r=requests.get('https://feedbacks-api.wildberries.cn/api/v1/'+kind,headers=h,params=params,timeout=(12,45),allow_redirects=False)
+            out['http']=r.status_code
+            if r.status_code==200:
+             j=r.json()
+             assert j.get('error') is False
+             rows=j['data'][kind]
+             out['rows']=[{k:x.get(k) for k in ('id','text','pros','cons','createdDate','productValuation','answer','state','productDetails','matchingSize','lastOrderShkId','lastOrderCreatedAt','orderStatus','color')}|{'photo_count':len(x.get('photoLinks') or [])} for x in rows if (x.get('productDetails') or {}).get('nmId')==nm]
+             out['total_returned']=len(rows)
+             out['other_nm_returned']=sorted(set((x.get('productDetails') or {}).get('nmId') for x in rows if (x.get('productDetails') or {}).get('nmId')!=nm and (x.get('productDetails') or {}).get('nmId') is not None))
+             out['status']='complete' if len(rows)<100 else 'partial'
+            else:out.update(status='unavailable',retry_after=r.headers.get('Retry-After'))
+           except Exception as e:out.update(status='blocked_readonly',error=type(e).__name__)
+           out['observed_at']=stamp();c.put(key+':'+kind+':'+str(nm)+':'+str(month),out);results.append(out)
+           if out.get('http') in (401,403,429):break
+           time.sleep(2)
+          c.put(key+':result',{'wb_writes':0,'observed_at':stamp(),'results':results})
+          PY
