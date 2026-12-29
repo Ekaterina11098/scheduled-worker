@@ -4,9 +4,9 @@ on:
   push:
     paths: ['.github/workflows/china-collection-watchdog.yml']
   schedule:
-    - cron: '27,47 * * * *'
+    - cron: '*/2 * * * *'
   workflow_run:
-    workflows: ['OOO bounded Sol group dialogue', 'Keep approved review and question publishing alive', 'China reviews and questions every two hours']
+    workflows: ['OOO bounded Sol group dialogue', 'Keep approved review and question publishing alive', 'China reviews and questions every two hours', 'New Telegram review approval only', 'Publish only confirmed Telegram review answers']
     types: [completed]
     branches: [main]
 permissions:
@@ -43,8 +43,8 @@ jobs:
           sys.path.insert(0,'review-approval-preparation')
           from review_telegram_approval import Repository
           ACTIVE={'queued','in_progress','waiting','pending','requested'}
-          def due(local,states,runs,last):
-           if local.minute<25 and local.hour%2==0:return False
+          def due(local,states,runs,last,requested=False):
+           if not requested and local.minute<25 and local.hour%2==0:return False
            if any(r.get('status') in ACTIVE for r in runs):return False
            if local.timestamp()-last<600:return False
            slot=local.date().isoformat()+':'+str(local.hour//2*2).zfill(2)
@@ -98,7 +98,9 @@ jobs:
            states=[repo.get('events',kind+'-china-two-hour:'+day) or {} for kind in ('reviews','questions')]
            key='china-collection-watchdog:'+day
            previous=repo.get('events',key) or {}
-           selected=due(local,states,runs,previous.get('attempt_at',0))
+           slot=local.date().isoformat()+':'+str(local.hour//2*2).zfill(2)
+           request=repo.get('events','china-collection-request:'+slot) or {}
+           selected=due(local,states,runs,previous.get('attempt_at',0),request.get('status')=='requested')
            record=dict(previous,checked_at=now.timestamp(),selected=selected,run_id=os.environ['GITHUB_RUN_ID'],stale_cancelled=stale_cancelled)
            if selected:
             record.update(attempt_at=now.timestamp(),dispatch_status='unknown')

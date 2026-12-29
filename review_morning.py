@@ -135,6 +135,9 @@ def main(kind='feedbacks',china_two_hour=False):
             if 'wildberries.' in url and method.upper()!='GET':raise RuntimeError('Morning WB writes forbidden')
             if '/rest/v1/review_replies' in url and method.upper()!='GET':raise RuntimeError('Old queue mutation forbidden')
             if '/rpc/' in url:raise RuntimeError('Old queue RPC forbidden')
+            if china_two_hour:
+                from review_collection_transport import china_read_request
+                return china_read_request(original,session,method,url,*args,**kwargs)
             return original(session,method,url,*args,**kwargs)
         requests.sessions.Session.request=guard
         import openai_client as generation
