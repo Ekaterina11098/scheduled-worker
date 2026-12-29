@@ -78,6 +78,7 @@ jobs:
             if len(pp)!=1:
              exceptions.append({"type":"ambiguous_product","source":f,"candidates":[{"id":r["id"],"code":r.get("code")} for r in pp]});continue
             ph=href(pp[0]);desired[ph]+=f["quantity"];origins[ph].append(f)
+           db.put(ROOT+"mapping_diagnostics:v1",{"at":m.now(),"mapped_units":sum(desired.values()),"exceptions":exceptions,"candidates":[{"source":f,"products":[{"id":r["id"],"article":r.get("article"),"code":r.get("code"),"name":r.get("name"),"archived":r.get("archived"),"meta":r["meta"]} for r in by_article[norm(f["article"])]]} for f in cfg["facts"]]})
            assert sum(desired.values())==cfg["expected_total"]
            rows=[];missing=[]
            for ph in sorted(set(book)|set(desired)):
