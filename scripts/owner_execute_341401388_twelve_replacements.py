@@ -86,7 +86,7 @@ def unique(article):
  return p
 target_lookup={}
 for n in set(OTHER_SOURCES.values()):
- products=[p for article,vals in index.items() if article.startswith(n+"-") for p in vals]
+ products=[p for article,vals in index.items() if article.startswith(n+"-") and "bag" in article for p in vals if "сумка" in (p.get("name") or "").casefold()]
  if len(products)!=1:raise m.Stop("Replacement number ambiguous: "+n)
  target_lookup[n]=products[0]
 replacement_map={a:NOEL_TARGET for a in NOEL_SOURCES}
