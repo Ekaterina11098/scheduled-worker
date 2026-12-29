@@ -1,7 +1,7 @@
-name: Audit all 56 orders 341401388 single Noel replacement
+name: Audit all 56 orders 341401388 all 12 approved substitutions
 on:
   push:
-    branches: [audit/341401388-single-noel-replacement-stock-20261229]
+    branches: [audit/341401388-full-12-substitutions-20261229]
     paths: [.github/workflows/audit-341401388-noel-replacement.yml]
 permissions:
   contents: read
