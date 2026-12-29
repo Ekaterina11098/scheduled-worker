@@ -105,8 +105,9 @@ def main():
         requests.sessions.Session.request=guarded
         try:
             from review_approval_cleanup import cleanup_completed
-            cleanup_completed(app,TelegramTransport(os.environ['TELEGRAM_BOT_TOKEN']),preserve,cabinet=worker_cabinet)
-            deadline=time.monotonic()+25*60
+            # Historical sweeps run in review-telegram-cleanup.yml. Bound receipt
+            # cleanup still runs per intent; history must never block new WB work.
+            deadline=time.monotonic()+min(1500,max(60,int(os.getenv('REVIEW_WORKER_SECONDS','1500'))))
             while time.monotonic()<deadline:
                 cfg=config();app.group=cfg.get('content_group_policy',{})
                 if not all(cfg.get(k) for k in ('enabled','publication_enabled','destination_verified')):break
