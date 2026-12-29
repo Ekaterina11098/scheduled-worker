@@ -9,7 +9,7 @@ on:
   push:
     paths: ['.github/workflows/review-approval-process.yml']
   schedule:
-    - cron: '2-57/5 * * * *'
+    - cron: '*/2 * * * *'
 permissions:
   contents: write
   actions: write
@@ -194,3 +194,5 @@ jobs:
 # Archive retry exceptions retain the legacy no-argument contract.
 
 # Recover the four durable Dec29 Telegram actions after failed external dispatch.
+
+# Durable inbox polling does not depend on an external dispatch PAT.

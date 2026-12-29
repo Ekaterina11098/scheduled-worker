@@ -8,7 +8,7 @@ on:
   push:
     paths: ['.github/workflows/review-approved-watchdog.yml']
   schedule:
-    - cron: '13,43 * * * *'
+    - cron: '1-59/2 * * * *'
 permissions:
   contents: read
   actions: write
@@ -40,3 +40,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: python review_approved_watchdog.py
+
+# Pending encrypted clicks wake publication even before an intent exists.

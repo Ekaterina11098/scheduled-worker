@@ -34,3 +34,12 @@ response=await routeReviewApproval(request,event,{...base,persistInbox,fallbackD
 });
 assert.equal(response.status,200);assert.deepEqual(attempts,['Bearer dispatch','Bearer fallback']);
 console.log('Explicit dispatch authentication rejection falls back once; approval remains idempotent');
+
+let queueCalls=0;
+response=await routeReviewApproval(request,event,{...base,dispatchToken:undefined,queueOnly:true,persistInbox},async()=>{queueCalls++;throw Error('Must not use expired dispatch credentials');});
+assert.equal(response.status,200);assert.equal(queueCalls,0);
+response=await routeReviewApproval(request,event,{...base,queueOnly:true},async()=>{queueCalls++;});
+assert.equal(response.status,503);assert.equal(queueCalls,0);
+response=await routeReviewApproval(new Request('https://example.org'),event,{...base,queueOnly:true,persistInbox});
+assert.equal(response.status,401);
+console.log('Durable-only delivery requires authentication and committed ciphertext; no external credential or unauthenticated dispatch');

@@ -13,7 +13,7 @@ export async function routeReviewApproval(request, update, config, forward = fet
   // Consume our callbacks while disabled: they must NEVER fall through to old queues.
   if (config.enabled !== true) return new Response('Review approval disabled', {status: 200});
   if (!config.webhookSecret || !config.receiverURL || !config.ownerId || !config.chatId || !config.botId ||
-      (config.mode === 'github-encrypted' ? (!config.ingressKey || !config.dispatchToken) : !config.receiverSecret))
+      (config.mode === 'github-encrypted' ? (!config.ingressKey || (!config.queueOnly && !config.dispatchToken)) : !config.receiverSecret))
     return new Response('Review configuration incomplete', {status: 503});
   if (request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== config.webhookSecret)
     return new Response('Unauthorized', {status: 401});
@@ -47,6 +47,11 @@ export async function routeReviewApproval(request, update, config, forward = fet
         if(!Number.isSafeInteger(update.update_id) || update.update_id<0 || new TextEncoder().encode(JSON.stringify(update)).length>65536)return new Response('Invalid update',{status:400});
         stage='persist';
         await config.persistInbox(update,sealed);durable=true;
+      }
+      if(config.queueOnly){
+        if(!durable)return new Response('Durable review inbox required',{status:503});
+        if(config.recordDispatch)await config.recordDispatch(update,{dispatch_mode:'durable-inbox',dispatch_http:null,dispatch_checked_at:Date.now()/1000});
+        return ack();
       }
       const dispatch=async()=>{
         try{
