@@ -1,0 +1,51 @@
+name: China read only 29 Dec morning budgets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-budget-dec29-0800.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China campaign roster and balances Dec29 morning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:owner_readonly:v1:dec29-budgets0800'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-29T05:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T05:40:00+00:00')
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_116b7dde883881918f78c3167481105d','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          out={'wb_writes':0,'observed_at':stamp()}
+          try:
+           counts=w.req('/adv/v1/promotion/count')
+           ids=sorted({x['advertId'] for g in counts['adverts'] if g.get('status') in (4,9,11) for x in g['advert_list']})
+           assert len(ids)<=50
+           rows=w.campaigns(ids)
+           assert all(x.get('currency')=='CNY' for x in rows.values())
+           eligible=[int(i) for i,x in rows.items() if x['status'] in (9,11)]
+           budgets=w.req('/api/advert/v2/budget','POST',dict(advertIds=eligible))['adverts']
+           assert {x['advertId'] for x in budgets}==set(eligible) and all(x.get('currency')=='CNY' for x in budgets)
+           out.update(campaigns=rows,budgets=budgets,inventory_status='complete')
+          except Exception as e:out['inventory_error']=str(e)[:200]
+          try:
+           r=requests.get('https://advert-api.wildberries.ru/adv/v1/balance',headers={'Authorization':os.environ['WB_TOKEN_3']},timeout=(12,40),allow_redirects=False)
+           out['balance_http']=r.status_code
+           if r.status_code==200:out['balance']=r.json()
+          except Exception as e:out['balance_error']=type(e).__name__
+          out['observed_at']=stamp();out['status']='complete' if out.get('inventory_status')=='complete' and out.get('balance_http')==200 else 'partial';c.put(k+':result',out)
+          print('Read only campaign roster and balances')
+          PY
