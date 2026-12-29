@@ -192,3 +192,5 @@ jobs:
 
 
 # Archive retry exceptions retain the legacy no-argument contract.
+
+# Recover the four durable Dec29 Telegram actions after failed external dispatch.
