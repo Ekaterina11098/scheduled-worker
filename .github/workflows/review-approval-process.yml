@@ -53,14 +53,26 @@ jobs:
           node review-approval-preparation/test_review_callback_headers.mjs
           node review-approval-preparation/test_review_inbox_route.mjs
           node review-approval-preparation/test_review_webhook_state.mjs
-          python -m unittest test_review_autonomy.py test_review_cleanup.py test_review_reliability.py test_review_process_resilience.py test_review_ciphertext_archive.py test_backup_observation_index.py
+          python -m unittest test_review_autonomy.py test_review_cleanup.py test_review_reliability.py test_review_process_resilience.py test_review_ciphertext_archive.py test_backup_observation_index.py test_persistent_backup.py
           PYTHONPATH=review-approval-preparation python -m unittest discover -s review-approval-preparation -p test_review_replyrouting.py
+      - name: Select hourly encrypted backup cache key
+        id: backup-key
+        run: echo "hour=$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+      - name: Restore encrypted incremental backup cache
+        id: backup-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/review-approval-ui-cache
+          key: review-backup-v1-approval-ui-${{ steps.backup-key.outputs.hour }}
+          restore-keys: review-backup-v1-approval-ui-
       - name: Process one authenticated new approval, never old queues
         working-directory: review-approval-preparation
         env:
           PYTHONPATH: ${{ github.workspace }}/private-source
           SEALED_UPDATE: ${{ inputs.sealed_update }}
           REVIEW_BACKUP_OBSERVE_INDEX: '1'
+          REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-approval-ui-cache/state.aes
           REVIEW_APPROVAL_ENABLED: '1'
           REVIEW_PUBLICATION_ENABLED: '1' # Explicit owner authorization; private config remains the live kill switch.
           REVIEW_NEW_NOTICES_ENABLED: '1' # Private review config still gates delivery.
@@ -99,6 +111,20 @@ jobs:
           os.environ['REVIEW_NEW_NOTICES_ENABLED']='1' if config.get('new_notices_enabled') and os.getenv('REVIEW_NEW_NOTICES_ENABLED')=='1' else '0'
           main()
           PY
+      - name: Check optional encrypted performance cache
+        id: backup-ready
+        if: always()
+        run: |
+          if [ -s "${{ runner.temp }}/review-approval-ui-cache/state.aes" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save encrypted hourly backup cache
+        if: always() && steps.backup-ready.outputs.ready == 'true' && steps.backup-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/review-approval-ui-cache
+          key: review-backup-v1-approval-ui-${{ steps.backup-key.outputs.hour }}
       - name: Verify observational backup index without affecting delivery
         if: always()
         continue-on-error: true

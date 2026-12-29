@@ -67,10 +67,13 @@ class BusyMainTests(unittest.TestCase):
    with self.subTest(backed=backed),tempfile.TemporaryDirectory(dir=Path(__file__).parent) as tmp:
     conn=Mock();conn.execute.return_value.fetchone.return_value=(1,) if backed else None
     env=dict(REVIEW_APPROVAL_ENABLED='1',REVIEW_APPROVAL_DSN='test',REVIEW_APPROVAL_INGRESS_KEY='test',REVIEW_APPROVAL_OWNER_ID='owner',TELEGRAM_ALLOWED_CHAT_ID='chat',REVIEW_APPROVAL_BOT_ID='bot',RUNNER_TEMP=tmp,RECOVERY_PUBLIC_KEY='test',SEALED_UPDATE='encrypted')
-    with patch.dict(os.environ,env),patch.dict(sys.modules,{'psycopg':SimpleNamespace(connect=Mock(return_value=conn)),'wildberries':Mock()}),patch.object(process,'Approval'),patch.object(process,'Repository'),patch.object(process,'DurableBridge'),patch.object(process,'snapshot'),patch.object(process,'encrypt',return_value={'encrypted':True}),patch.object(process,'decrypt_update',return_value={'update_id':123}),patch.object(process,'acquire_ui_lock',return_value=False),patch.object(inbox,'drain') as drain,patch.object(inbox,'process_update') as one:
+    with patch.dict(os.environ,env),patch.dict(sys.modules,{'psycopg':SimpleNamespace(connect=Mock(return_value=conn)),'wildberries':Mock()}),patch.object(process,'Approval'),patch.object(process,'Repository'),patch.object(process,'DurableBridge'),patch.object(process,'IncrementalSnapshot') as backup,patch.object(process,'encrypt',return_value={'encrypted':True}),patch.object(process,'decrypt_update',return_value={'update_id':123}),patch.object(process,'acquire_ui_lock',return_value=False),patch.object(inbox,'drain') as drain,patch.object(inbox,'process_update') as one:
+     backup.return_value.cache_status='cold'
      if backed:process.main()
      else:
       with self.assertRaises(process.ApprovalLockBusy):process.main()
+     backup.return_value.capture.assert_called_once()
+     backup.return_value.save_cache.assert_called_once()
      drain.assert_not_called();one.assert_not_called();conn.close.assert_called_once()
      self.assertTrue((Path(tmp)/'review-approval-output'/'approval-supplement.aes.json').is_file())
 if __name__=='__main__':unittest.main()

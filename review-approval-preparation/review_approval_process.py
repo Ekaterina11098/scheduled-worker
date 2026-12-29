@@ -6,7 +6,7 @@ from review_approval_bridge import SQLSource,DurableBridge
 from review_telegram_runtime import TelegramTransport,CanonicalGuard
 from review_telegram_receiver import Receiver
 from review_approval_executor import Executor,WBAdapter
-from review_approval_backup import snapshot,encrypt,observe_snapshot_index
+from review_approval_backup import IncrementalSnapshot,encrypt,observe_snapshot_index
 
 def decrypt_update(raw,key):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -89,11 +89,20 @@ def main():
         approval=Approval(Repository(conn,postgres=True),os.environ['REVIEW_APPROVAL_INGRESS_KEY'],os.environ['REVIEW_APPROVAL_OWNER_ID'],os.environ['TELEGRAM_ALLOWED_CHAT_ID'],os.environ['REVIEW_APPROVAL_BOT_ID'],enabled=True)
         bridge=DurableBridge(approval,SQLSource(conn))
         output=Path(os.environ['RUNNER_TEMP'])/'review-approval-output';output.mkdir(exist_ok=True)
+        # The cache is a performance optimization only. Each capture still
+        # validates a complete consistent snapshot and seals a recoverable full artifact.
+        cache_secret=os.getenv('SUPABASE_SECRET_KEY','').encode()
+        backup=IncrementalSnapshot(approval.repo,os.getenv('REVIEW_BACKUP_CACHE_PATH'),
+            cache_secret,os.environ.get('SUPABASE_URL','')+':approval-ui-v1')
+        print(json.dumps({'backup_cache':backup.cache_status}))
         def preserve():
-            captured=snapshot(approval.repo)
+            captured=backup.capture()
             sealed=encrypt(captured,os.environ['RECOVERY_PUBLIC_KEY'].encode())
-            target=output/'approval-supplement.aes.json';target.write_text(json.dumps(sealed))
+            target=output/'approval-supplement.aes.json'
+            temporary=target.with_suffix('.tmp');temporary.write_text(json.dumps(sealed));os.replace(temporary,target)
             observe_snapshot_index(captured,sealed,target)
+            try:backup.save_cache()
+            except Exception:print(json.dumps({'backup_cache_write_failed':True}))
         update=decrypt_update(os.environ['SEALED_UPDATE'],os.environ['REVIEW_APPROVAL_INGRESS_KEY']) if os.getenv('SEALED_UPDATE') else None
         from review_approval_inbox import drain,process_update,PREFIX
         from review_approval_notice import NewNoticeTransport

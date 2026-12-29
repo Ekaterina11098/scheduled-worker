@@ -48,6 +48,19 @@ class ArchiveRecoveryTests(unittest.TestCase):
    saved['yes']=True;return 201,{}
   self.assertEqual(archive(data,'owner/repo','123',request,sleep=waits.append)['status'],'confirmed')
   self.assertEqual(waits,[60]);self.assertEqual(len(puts),2)
+ def test_generic_422_has_bounded_delayed_retry(self):
+  self.assertEqual(transient_http(self.error(422,'Validation Failed')).retry_after,60)
+  puts=[];waits=[]
+  def request(method,url,body):
+   if method=='GET':return 404,{}
+   puts.append(1)
+   raise classify_http(self.error(422,'Validation Failed'),'PUT')
+  with self.assertRaisesRegex(ArchiveTransient,'validation_or_spam'):archive(raw(),'owner/repo','123',request,sleep=waits.append)
+  self.assertEqual(puts,[1,1]);self.assertEqual(waits,[60])
+ def test_explicit_archive_size_error_is_not_retried(self):
+  error=classify_http(self.error(422,'File is too large (private)'),'PUT')
+  self.assertIsInstance(error,RuntimeError)
+  self.assertIn('archive_size_limit',str(error));self.assertNotIn('private',str(error))
  def test_collision_never_overwrites_ciphertext(self):
   with self.assertRaises(ValueError):archive(raw(),'owner/repo','123',lambda *a:(200,{'sha':'wrong'}))
 if __name__=='__main__':unittest.main()
