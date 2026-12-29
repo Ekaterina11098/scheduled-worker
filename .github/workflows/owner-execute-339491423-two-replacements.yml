@@ -1,7 +1,7 @@
 name: Execute approved China WB-GI-341183001 with eight MS replacements
 on:
   push:
-    branches: [owner/execute-341183001-two-replacements-20261229]
+    branches: [owner/execute-341183001-eight-replacements-20261229]
     paths: [.github/workflows/owner-execute-339491423-two-replacements.yml]
 permissions:
   contents: read
