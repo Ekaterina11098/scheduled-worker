@@ -1,0 +1,44 @@
+name: 529 Noel exact sales funnel read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-529-funnel-dec29.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB 529 Noel exact sales funnel Dec10 to16 Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from conversion_watches import runtime
+          from china_wb_evidence import Reports
+          from china_analytic_dialog import reading
+          c=Cache();key='china_agent:owner_readonly:v1:dec29-529-noel-funnel'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T10:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          out={'wb_writes':0,'observed_at':stamp(),'scope':'WB China exact 529 Noel 10–16 Dec orders'}
+          try:
+           with reading():
+            state=Reports(runtime()).funnel('2026-12-10','2026-12-16')
+           out.update({k:v for k,v in state.items() if k!='rows'})
+           out['rows']=[r for r in state.get('rows',[]) if r.get('nm_id')==1473243818]
+           out['status']='complete' if state.get('complete') else state.get('status','partial')
+          except Exception as e:out.update(status='blocked',error=type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print(str(out.get('status')))
+          PY
