@@ -71,6 +71,14 @@ class Tests(unittest.TestCase):
         self.e.run('i')
         self.assertEqual(len(self.posts),1)
         self.assertEqual(self.repo.get('intents','i')['status'],'verify')
+    def test_prepared_write_uses_next_quota_slot_before_unknown_readback(self):
+        cfg={'cutover':50,'owner_id':'owner','chat_id':'chat'}
+        self.i.update(preflight_verified_at=1000,retry_at=1722)
+        self.repo.put('intents','i',self.i)
+        self.repo.put('intents','unknown',dict(self.i,id='unknown',status='verify',created_at=90,retry_at=0))
+        self.conn.commit()
+        self.assertEqual(due_intents(self.repo,cfg,now=1723)[0]['id'],'i')
+        self.assertEqual(due_intents(self.repo,cfg,now=1901)[0]['id'],'unknown')
     def recovery_auth(self):
         auth=dict(enabled=True,rejected_http_status=401,intent_id='i',answer_sha256=self.i['answer_sha256'],source_sha256=self.i['source_sha256'],version=self.i['version'])
         self.repo.put('events','owner-rejected-write-recovery:i',auth)

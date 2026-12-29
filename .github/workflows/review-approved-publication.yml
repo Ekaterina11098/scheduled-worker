@@ -131,3 +131,5 @@ jobs:
 # Activate verified November 3 positive review fields in all cabinet workers.
 
 # Activate explicit owner-authorized rejected-write reconciliation after fresh empty read.
+
+# Reserve the next low-quota slot for a still-fresh approved write.
