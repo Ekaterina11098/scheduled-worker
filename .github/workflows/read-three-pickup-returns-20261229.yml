@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   read:
-    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read ready pickup returns in all three WB cabinets December29'
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read China pickup returns with smaller source pages December29'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,7 +47,7 @@ jobs:
            opener=urllib.request.build_opener(NoRedirect)
            try:
             while True:
-             params={"dateFrom":cfg["date_from"],"dateTo":cfg["date_to"],"status":"active","limit":1000,"offset":offset,"locale":"ru"}
+             params={"dateFrom":cfg["date_from"],"dateTo":cfg["date_to"],"status":"active","limit":500,"offset":offset,"locale":"ru"}
              url="https://seller-analytics-api.wildberries.ru/api/analytics/v1/item-returns?"+urllib.parse.urlencode(params)
              req=urllib.request.Request(url,method="GET",headers={"Authorization":token,"Accept":"application/json","Accept-Encoding":"gzip"})
              try:
@@ -69,7 +69,7 @@ jobs:
              assert isinstance(data.get("count"),int) and isinstance(data.get("report"),list),"Unexpected source schema"
              if expected is None:expected=data["count"]
              assert expected==data["count"],"Report changed during pagination"
-             part=data["report"];allrows.extend(part);offset+=len(part)
+             part=data["report"];cache.put(ROOT+cab+":page:"+str(offset),{"at":m.now(),"count":expected,"rows":part,"offset":offset,"rate_headers":headers});allrows.extend(part);offset+=len(part)
              cache.put(ROOT+cab+":status:v1",{**status,"fetched":offset,"expected":expected,"at":m.now()})
              if offset==expected:break
              assert part and offset<expected and offset<20000,"Pagination incomplete"
