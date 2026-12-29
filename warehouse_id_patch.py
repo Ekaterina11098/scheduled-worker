@@ -40,6 +40,18 @@ def patch_owner_holds(root):
  compile(source,str(path),'exec')
  path.write_text(source,encoding='utf-8')
 
+
+def patch_owner_gray_resume(root):
+ """Owner29Dec explicit gray quantity supersedes the previous gray hard zero."""
+ path=Path(root)/'stock_cabinet_policy.py'
+ source=path.read_text(encoding='utf-8')
+ for old,new in [("'68-4belts115-black','6-furcoat-gray'","'68-4belts115-black'"),("2435301373,3959073491","2435301373")]:
+  if old not in source and new not in source:raise ValueError('Gray policy source changed')
+  source=source.replace(old,new)
+ compile(source,str(path),'exec')
+ path.write_text(source,encoding='utf-8')
+
 if __name__=='__main__':
  patch_source(sys.argv[1])
  patch_owner_holds(sys.argv[1])
+ patch_owner_gray_resume(sys.argv[1])
