@@ -97,7 +97,7 @@ def archive_release(raw,repository,run_id,request,sleep=time.sleep,attempts=3,cl
     deadline=clock()+600
     def read(url):
         status,value=request('GET',url,None)
-        if status!=200:raise ArchiveTransient('Release archive metadata unavailable')
+        if status!=200:raise ArchiveTransient('Release archive metadata HTTP '+str(status))
         return value
     def list_rows(url,limit):
         rows=[]
@@ -119,7 +119,7 @@ def archive_release(raw,repository,run_id,request,sleep=time.sleep,attempts=3,cl
             if row.get('draft') is not True or row.get('body')!=marker:raise RuntimeError('Archive release collision or publication')
             return row
         status,row=request('POST',base+'/releases',{'tag_name':tag,'name':'Encrypted review backups '+day,'body':marker,'draft':True,'prerelease':False,'target_commitish':'main'})
-        if status!=201:raise ArchiveTransient('Draft release creation unconfirmed')
+        if status not in (200,201):raise ArchiveTransient('Draft release creation HTTP '+str(status))
         if row.get('draft') is not True or row.get('tag_name')!=tag or row.get('body')!=marker:raise RuntimeError('Draft release identity not verified')
         return row
     def confirmed(asset,release_id,already):
@@ -131,19 +131,25 @@ def archive_release(raw,repository,run_id,request,sleep=time.sleep,attempts=3,cl
         if any(check.get(k)!=asset.get(k) for k in ('id','name','size','state','digest')):raise RuntimeError('Encrypted release asset readback mismatch')
         return {'status':'confirmed','storage':'draft_release_asset','release_id':release_id,'asset_id':asset_id,'filename':filename,'sha256':digest,'bytes':len(raw),'already_present':already}
     for attempt in range(attempts):
+        stage='release_lookup'
         try:
             row=release();release_id=row.get('id')
             if type(release_id)is not int or release_id<=0:raise ValueError('Invalid release identity')
+            stage='asset_lookup'
             assets=[a for a in list_rows(base+'/releases/'+str(release_id)+'/assets',10) if a.get('name')==filename]
             if len(assets)>1:raise RuntimeError('Duplicate encrypted asset identity')
             if assets:return confirmed(assets[0],release_id,True)
             upload='https://uploads.github.com/repos/'+repository+'/releases/'+str(release_id)+'/assets?'+urllib.parse.urlencode({'name':filename})
+            stage='asset_upload'
             status,asset=request('POST',upload,raw)
-            if status!=201:raise ArchiveTransient('Release asset upload unconfirmed')
+            if status not in (200,201):raise ArchiveTransient('Release asset upload HTTP '+str(status))
+            stage='asset_verify'
             return confirmed(asset,release_id,False)
         except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError) as exc:
             wait=max(5*(attempt+1),getattr(exc,'retry_after',0))
             if attempt+1==attempts or clock()+wait+150>deadline:
+                reason=str(exc) if isinstance(exc,ArchiveTransient) and re.fullmatch(r'(?:Archive HTTP [0-9]{3} [a-z_]+(?: method=(?:GET|PUT|POST))?(?: request_id=[A-Fa-f0-9:]{1,100})?|(?:Release archive metadata|Draft release creation|Release asset upload) HTTP [0-9]{3})',str(exc)) else type(exc).__name__
+                print(json.dumps({'archive_release_stage':stage,'diagnostic':reason}))
                 raise ArchiveTransient('Encrypted release archive deferred',wait) from None
             sleep(wait)
     raise AssertionError('Unreachable')

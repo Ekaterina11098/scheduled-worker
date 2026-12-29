@@ -33,7 +33,7 @@ jobs:
           run-id: ${{ inputs.source_run_id || '52476192969' }}
           name: owner-encrypted-review-approval-supplement
           path: ${{ runner.temp }}/review-approval-output
-      - name: Preserve and read back exact ciphertext
+      - name: Preserve and read back exact ciphertext with stage diagnostics
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_SOURCE_RUN_ID: ${{ inputs.source_run_id || '52476192969' }}
