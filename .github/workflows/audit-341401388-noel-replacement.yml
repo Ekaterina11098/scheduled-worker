@@ -29,3 +29,5 @@ jobs:
 # Recheck actual WB quantity and remaining items.
 
 # Retry only read-only WB API transient errors.
+
+# Resolve 73 as BonnieBag (not belt/umbrella).
