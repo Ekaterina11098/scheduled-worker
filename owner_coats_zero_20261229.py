@@ -43,7 +43,11 @@ with cloud_writer(runtime_db()):
     if cur['total']<100:break
     cursor={'limit':100,'updatedAt':cur['updatedAt'],'nmID':cur['nmID']}
    else:raise Stopped('Cards pagination incomplete')
-   assert cards,'No coat identities found'
+   if not cards:
+    assert cab!=2,'No China coat identities found'
+    d.setdefault('empty_cabinets',[]).append(cab)
+    with s.transaction():save(s,d)
+    continue
    binding={}
    for c in cards:
     art=c['vendorCode'];assert 'furcoat' in art.casefold()
