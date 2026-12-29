@@ -75,11 +75,17 @@ class SingleExecutionScopeTests(unittest.TestCase):
    def capability(self):pass
    def catalog(self):return copy.deepcopy(goods)
    def put(self,k,v):self.saved=v
-  for pct,target in [('10','110.0'),('-10','90.0')]:
+  for pct,target in [('10','110.0'),('-5','95.0'),('-10',None)]:
    p=dict(scope='single',day='2026-10-30',actor_user_id=1,source_channel='telegram',request_text='fixture',job_id=999,expires_at='2099-01-01T00:00:00+00:00',
     rules=dict(default_percent=pct,overrides=[],include_nm_ids=['10'],single_exact_percent=True))
    p['signature']=signature(p);io=IO()
    with patch.object(e,'validate_identity'),patch.object(e,'Cache'),patch.object(e,'WB'):r=e.prepare(io,'fixture',p)
+   if target is None:
+    self.assertEqual(r['selections'],[])
+    self.assertEqual(r['source_goods'],{})
+    self.assertEqual(r['rows'][0]['status'],'blocked')
+    self.assertIn('не более5%',r['rows'][0]['reason'])
+    continue
    self.assertEqual([s['nm_id'] for s in r['selections']],['10'])
    self.assertEqual(set(r['source_goods']),{'10'});self.assertEqual(h.Decimal(r['selections'][0]['target_cny']),h.Decimal(target))
  def test_catalog_request_not_captured_as_single(self):
@@ -103,4 +109,3 @@ class CancellationTests(unittest.TestCase):
   a=dict(command_key='key',command_signature=p['signature'],basis='explicit_catalog_percent',selections=p['selections'],selections_sha256=digest(p['selections']))
   with self.assertRaisesRegex(ValueError,'cancellation'):io.validate(a)
 if __name__=='__main__':unittest.main()
-
