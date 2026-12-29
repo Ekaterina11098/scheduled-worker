@@ -1,5 +1,5 @@
 """Archive existing ciphertext only; never import or execute approval/publication."""
-import base64,datetime,hashlib,json,os,random,re,time,urllib.request,urllib.error,urllib.parse
+import base64,hashlib,json,os,random,re,time,urllib.request,urllib.error
 from pathlib import Path
 
 class ArchiveTransient(Exception):
@@ -19,10 +19,10 @@ def classify_http(exc,method=None,clock=time.time):
     denied=exc.code==403 and any(x in message for x in ('resource not accessible','permission','protected branch','repository rule','suspended','blocked'))
     limited=(exc.code in (403,429) and (remaining=='0' or retry_after or any(x in message for x in ('secondary rate limit','abuse detection','rate limit exceeded')))) and not denied
     size_error=exc.code==422 and (bool(codes&{'too_large','file_too_large'}) or any(x in message for x in ('file is too large','content is too large','exceeds the maximum','exceeds the size limit')))
-    invalid=exc.code==422 and bool(codes&{'invalid','missing','missing_field'})
+    invalid=exc.code==422 and method!='PATCH' and bool(codes&{'invalid','missing','missing_field'})
     category=('permission_or_policy' if denied else 'rate_limit' if limited or exc.code==429 else 'unknown_forbidden' if exc.code==403 else 'archive_size_limit' if size_error else 'validation_rejected' if invalid else 'validation_or_spam' if exc.code==422 else 'http_error')
     details='Archive HTTP '+str(exc.code)+' '+category
-    if method in ('GET','PUT','POST'):details+=' method='+method
+    if method in ('GET','PUT','POST','PATCH'):details+=' method='+method
     if request_id:details+=' request_id='+request_id
     if size_error or invalid:return RuntimeError(details)
     if exc.code in (409,422,429,500,502,503,504) or limited:
@@ -84,73 +84,97 @@ def archive(raw,repository,run_id,request,sleep=time.sleep,attempts=6,clock=time
                 raise ArchiveTransient('Ciphertext archive deferred: '+suffix,delay) from None
             sleep(wait)
     raise AssertionError('Unreachable')
-# Contents API rejects large JSON/base64 uploads. Preserve the exact encrypted
-# envelope as an unpublished release asset in the SAME repository. GitHub's
-# asset digest is compared with the original SHA-256 on independent readback.
+# Contents API rejects large JSON/base64 uploads.
 LARGE_ARCHIVE_BYTES=32*1024*1024
-def archive_release(raw,repository,run_id,request,sleep=time.sleep,attempts=3,clock=time.monotonic):
+# Large backups are split only at the encrypted byte layer. All parts and the
+# manifest enter one non-force commit on a dedicated branch; main remains clean.
+ARCHIVE_BRANCH='encrypted-review-archive'
+def segmented_manifest(raw,run_id,part_size=6*1024*1024):
     validate_ciphertext(raw)
-    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repository) or not str(run_id).isdigit():raise ValueError('Invalid archive destination')
-    base='https://api.github.com/repos/'+repository
+    if not str(run_id).isdigit() or part_size<=0:raise ValueError('Invalid segmented archive identity')
     digest=hashlib.sha256(raw).hexdigest()
-    filename='approval-'+str(run_id)+'-'+digest[:16]+'.aes.json'
-    deadline=clock()+600
-    def read(url):
-        status,value=request('GET',url,None)
-        if status!=200:raise ArchiveTransient('Release archive metadata HTTP '+str(status))
+    directory='recovery-output/review-approval-segmented/approval-'+str(run_id)+'-'+digest[:16]
+    parts={}
+    for offset in range(0,len(raw),part_size):parts['part-%05d.bin'%(offset//part_size)]=raw[offset:offset+part_size]
+    manifest={'format':'owner-encrypted-review-approval-parts-v1','sha256':digest,'bytes':len(raw),
+        'parts':[{'name':name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest(),'git_sha':blob_sha(data)} for name,data in parts.items()]}
+    encoded=json.dumps(manifest,sort_keys=True,separators=(',',':')).encode()
+    return directory,encoded,parts
+def reconstruct_segmented(manifest,parts):
+    """Given manifest.json bytes and a {part_name: encrypted_bytes} mapping, recover the original .aes.json exactly; no private key required for checksum validation."""
+    m=json.loads(manifest)
+    if m.get('format')!='owner-encrypted-review-approval-parts-v1':raise ValueError('Unknown segmented archive format')
+    if set(parts)!={row['name'] for row in m['parts']} or len(parts)!=len(m['parts']):raise ValueError('Missing or duplicate archive parts')
+    for row in m['parts']:
+        data=parts[row['name']]
+        if len(data)!=row['size'] or hashlib.sha256(data).hexdigest()!=row['sha256'] or blob_sha(data)!=row['git_sha']:raise ValueError('Archive part digest mismatch')
+    raw=b''.join(parts[row['name']] for row in m['parts'])
+    if len(raw)!=m['bytes'] or hashlib.sha256(raw).hexdigest()!=m['sha256']:raise ValueError('Complete archive digest mismatch')
+    validate_ciphertext(raw);return raw
+def archive_segmented(raw,repository,run_id,request,sleep=time.sleep,attempts=4,clock=time.monotonic):
+    if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repository):raise ValueError('Invalid archive repository')
+    directory,manifest,parts=segmented_manifest(raw,run_id)
+    content=dict(parts,**{'manifest.json':manifest})
+    base='https://api.github.com/repos/'+repository
+    ref_url=base+'/git/ref/heads/'+ARCHIVE_BRANCH
+    deadline=clock()+700
+    expected={name:(blob_sha(data),len(data)) for name,data in content.items()}
+    def checked(method,url,body=None,allowed=(200,201)):
+        status,value=request(method,url,body)
+        if status not in allowed:raise ArchiveTransient('Segmented archive HTTP '+str(status))
         return value
-    def list_rows(url,limit):
-        rows=[]
-        for page in range(1,limit+1):
-            values=read(url+'?per_page=100&page='+str(page))
-            if not isinstance(values,list):raise ValueError('Unexpected release listing')
-            rows.extend(values)
-            if len(values)<100:return rows
-        raise RuntimeError('Release archive listing coverage limit')
-    run=read(base+'/actions/runs/'+str(run_id))
-    day=datetime.date.fromisoformat(run['created_at'][:10]).isoformat()
-    tag='encrypted-review-backup-'+day
-    marker='owner-encrypted-review-approval-supplement-v1'
-    def release():
-        matches=[row for row in list_rows(base+'/releases',10) if row.get('tag_name')==tag]
-        if len(matches)>1:raise RuntimeError('Duplicate archive release identity')
-        if matches:
-            row=matches[0]
-            if row.get('draft') is not True or row.get('body')!=marker:raise RuntimeError('Archive release collision or publication')
-            return row
-        status,row=request('POST',base+'/releases',{'tag_name':tag,'name':'Encrypted review backups '+day,'body':marker,'draft':True,'prerelease':False,'target_commitish':'main'})
-        if status not in (200,201):raise ArchiveTransient('Draft release creation HTTP '+str(status))
-        if row.get('draft') is not True or row.get('tag_name')!=tag or row.get('body')!=marker:raise RuntimeError('Draft release identity not verified')
-        return row
-    def confirmed(asset,release_id,already):
-        if asset.get('state')!='uploaded' or asset.get('name')!=filename or asset.get('size')!=len(raw) or asset.get('digest')!='sha256:'+digest:
-            raise RuntimeError('Encrypted release asset size/digest/state not confirmed')
-        asset_id=asset.get('id')
-        if type(asset_id)is not int or asset_id<=0:raise ValueError('Invalid asset identity')
-        check=read(base+'/releases/assets/'+str(asset_id))
-        if any(check.get(k)!=asset.get(k) for k in ('id','name','size','state','digest')):raise RuntimeError('Encrypted release asset readback mismatch')
-        return {'status':'confirmed','storage':'draft_release_asset','release_id':release_id,'asset_id':asset_id,'filename':filename,'sha256':digest,'bytes':len(raw),'already_present':already}
+    def sha(obj):
+        value=obj.get('sha')
+        if not isinstance(value,str) or not re.fullmatch('[0-9a-f]{40}',value):raise RuntimeError('Invalid Git object SHA')
+        return value
+    def branch():
+        status,ref=request('GET',ref_url,None)
+        if status==404:
+            main=checked('GET',base+'/git/ref/heads/main')
+            checked('POST',base+'/git/refs',{'ref':'refs/heads/'+ARCHIVE_BRANCH,'sha':sha(main['object'])})
+            ref=checked('GET',ref_url)
+        elif status!=200:raise ArchiveTransient('Archive branch unavailable')
+        if ref.get('ref')!='refs/heads/'+ARCHIVE_BRANCH:raise RuntimeError('Archive branch identity mismatch')
+        return sha(ref['object'])
+    def observed():
+        status,rows=request('GET',base+'/contents/'+directory+'?ref='+ARCHIVE_BRANCH,None)
+        if status==404:return False
+        if status!=200 or not isinstance(rows,list):raise ArchiveTransient('Segmented archive metadata unavailable')
+        found={row.get('name'):(row.get('sha'),row.get('size')) for row in rows}
+        if len(rows)!=len(expected) or found!=expected:raise RuntimeError('Segmented archive collision or incomplete manifest')
+        return True
+    def receipt(already):
+        return {'status':'confirmed','storage':'segmented_git_branch','branch':ARCHIVE_BRANCH,'path':directory+'/manifest.json',
+            'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'parts':len(parts),'already_present':already}
+    uploaded={}
     for attempt in range(attempts):
-        stage='release_lookup'
+        stage='branch'
         try:
-            row=release();release_id=row.get('id')
-            if type(release_id)is not int or release_id<=0:raise ValueError('Invalid release identity')
-            stage='asset_lookup'
-            assets=[a for a in list_rows(base+'/releases/'+str(release_id)+'/assets',10) if a.get('name')==filename]
-            if len(assets)>1:raise RuntimeError('Duplicate encrypted asset identity')
-            if assets:return confirmed(assets[0],release_id,True)
-            upload='https://uploads.github.com/repos/'+repository+'/releases/'+str(release_id)+'/assets?'+urllib.parse.urlencode({'name':filename})
-            stage='asset_upload'
-            status,asset=request('POST',upload,raw)
-            if status not in (200,201):raise ArchiveTransient('Release asset upload HTTP '+str(status))
-            stage='asset_verify'
-            return confirmed(asset,release_id,False)
+            head=branch()
+            if observed():return receipt(True)
+            stage='blobs'
+            for name,data in content.items():
+                if name in uploaded:continue
+                obj=checked('POST',base+'/git/blobs',{'content':base64.b64encode(data).decode(),'encoding':'base64'})
+                if sha(obj)!=expected[name][0]:raise RuntimeError('Segmented archive blob checksum mismatch')
+                uploaded[name]=sha(obj)
+            stage='tree'
+            git_commit=checked('GET',base+'/git/commits/'+head)
+            tree=checked('POST',base+'/git/trees',{'base_tree':sha(git_commit['tree']),
+                'tree':[{'path':directory+'/'+name,'mode':'100644','type':'blob','sha':value} for name,value in uploaded.items()]})
+            commit=checked('POST',base+'/git/commits',{'message':'Preserve encrypted review supplement '+str(run_id),
+                'tree':sha(tree),'parents':[head]})
+            stage='ref_update'
+            checked('PATCH',base+'/git/refs/heads/'+ARCHIVE_BRANCH,{'sha':sha(commit),'force':False})
+            stage='readback'
+            if observed():return receipt(False)
+            raise ArchiveTransient('Segmented archive readback unavailable')
         except (ArchiveTransient,TimeoutError,ConnectionError,urllib.error.URLError) as exc:
             wait=max(5*(attempt+1),getattr(exc,'retry_after',0))
             if attempt+1==attempts or clock()+wait+150>deadline:
-                reason=str(exc) if isinstance(exc,ArchiveTransient) and re.fullmatch(r'(?:Archive HTTP [0-9]{3} [a-z_]+(?: method=(?:GET|PUT|POST))?(?: request_id=[A-Fa-f0-9:]{1,100})?|(?:Release archive metadata|Draft release creation|Release asset upload) HTTP [0-9]{3})',str(exc)) else type(exc).__name__
-                print(json.dumps({'archive_release_stage':stage,'diagnostic':reason}))
-                raise ArchiveTransient('Encrypted release archive deferred',wait) from None
+                diagnostic=str(exc) if isinstance(exc,ArchiveTransient) and re.fullmatch(r'(?:Archive HTTP [0-9]{3} [a-z_]+(?: method=(?:GET|PUT|POST|PATCH))?(?: request_id=[A-Fa-f0-9:]{1,100})?|Segmented archive HTTP [0-9]{3})',str(exc)) else type(exc).__name__
+                print(json.dumps({'archive_segmented_stage':stage,'diagnostic':diagnostic}))
+                raise ArchiveTransient('Segmented ciphertext archive deferred',wait) from None
             sleep(wait)
     raise AssertionError('Unreachable')
 def main():
@@ -182,9 +206,9 @@ def main():
                 raise ArchiveTransient(str(error),60+random.uniform(1,15)) from None
             raise error from None
     try:
-        # Keep the existing branch archive for small envelopes; large envelopes
-        # are stored unmodified in a private draft release, never published.
-        fn=archive_release if len(raw)>LARGE_ARCHIVE_BYTES else archive
+        # Keep the existing format for small envelopes; large encrypted payloads
+        # use one atomic segmented commit on a dedicated non-main branch.
+        fn=archive_segmented if len(raw)>LARGE_ARCHIVE_BYTES else archive
         result=fn(raw,os.environ['GITHUB_REPOSITORY'],source_run,request)
     except Exception as exc:
         # Distinguish an unavailable mirror from an absent encrypted backup.
