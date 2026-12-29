@@ -50,6 +50,28 @@ with cloud_writer(runtime_db()):
    raise SystemExit('Previously dispatched quantities confirmed, no replay')
   import stock_regular_service as service
   old=s.sql('SELECT snapshot FROM stock_runs WHERE id=?',('technical:stock-daily:2026-12-29:0700',)).fetchone();db.commit();assert old
+  # Owner-only scoped reconciliation; shared complete ledger stays unchanged.
+  class OwnerShared:
+   def __init__(self):self.memory={}
+   def get(self,key,*args,**kwargs):
+    if not key.startswith('stock-current-order-reserve-v'):return shared.get(key,*args,**kwargs)
+    if key not in self.memory:
+     baseline=shared.get(key,*args,**kwargs);assert baseline and baseline.get('order_catalog_complete') is True
+     local=dict(baseline)
+     local['open_units']=[u for u in baseline.get('open_units',[]) if u['article'] in SCOPE]
+     local['order_catalog']=[u for u in baseline['order_catalog'] if u['article'] in SCOPE]
+     self.memory[key]=local
+    return self.memory[key]
+   def put(self,key,value,ttl):
+    if key.startswith('stock-current-order-reserve-v'):self.memory[key]=value;return
+    return shared.put(key,value,ttl)
+  owner_shared=OwnerShared();g.STOCK_SHARED_ORDERS=owner_shared
+  g.STOCK_FURCOAT_ENABLED=True
+  import stock_unposted_source as pending
+  real_wb=pending.wb_units;real_oz=pending.ozon_units
+  def owner_wb(*args,**kwargs):return [u for u in real_wb(*args,**kwargs) if u['article'] in SCOPE]
+  def owner_oz(*args,**kwargs):return [u for u in real_oz(*args,**kwargs) if u['article'] in SCOPE]
+  pending.wb_units=owner_wb;pending.ozon_units=owner_oz
   source=service.capture(g,set(SCOPE),json.loads(old[0])['source']['sales'])
   from stock_owner_accessory_capacity import scoped_capacity
   p=scoped_capacity(g,source,{a:{} for a in SCOPE})
