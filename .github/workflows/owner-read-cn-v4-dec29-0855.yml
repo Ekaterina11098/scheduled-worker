@@ -1,0 +1,95 @@
+name: China read only typed attribution Dec29 0855
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-v4-dec29-0855.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China urgent 29 Dec 0855 typed and FBS'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); w=WB()
+          key='china_agent:owner_read_typed_rec:2026-12-29-0855'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T06:20:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_cdd1eb44e8d08191b306cdc35f2bfc5d','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          ids=[40933588,40945478,40945502,40964981,41055480,41155909,41187173,41270309,41298169,41325622,41332083,41967612,42068228,42497529,42964803,43117304]
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-22','endDate':'2026-12-29'},timeout=(20,55),allow_redirects=False)
+          except requests.exceptions.ConnectTimeout:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-28','endDate':'2026-12-29'},timeout=(20,55),allow_redirects=False)
+          observed=stamp()
+          if r.status_code!=200:
+           c.put(key+':result',{'status':'blocked','http':r.status_code,'observed_at':observed,'wb_writes':0});raise SystemExit('Official read HTTP '+str(r.status_code))
+          rows=r.json().get('rows')
+          assert isinstance(rows,list) and all(x.get('advertId') in ids and x.get('currency')=='CNY' for x in rows)
+          counts={}
+          for cid in ids:
+           group=[x for x in rows if x['advertId']==cid]
+           counts[str(cid)]=len(group)
+           c.put(key+':'+str(cid),{'status':'complete','rows':group,'observed_at':observed,'period':['2026-12-22','2026-12-29'],'wb_writes':0})
+          c.put(key+':result',{'status':'complete','http':200,'observed_at':observed,'rows':len(rows),'coverage':counts,'wb_writes':0})
+          print('Read only V4: '+str(len(rows))+' rows')
+          PY
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders, select_rows, MSK
+          c=Cache();key='china_agent:owner_readonly:v1:dec29-exact-fbs0855'
+          start=dt.datetime.fromisoformat('2026-12-28T00:00:00+03:00')
+          end=dt.datetime.fromisoformat('2026-12-29T08:55:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert end<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-29T06:20:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_cdd1eb44e8d08191b306cdc35f2bfc5d','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'observed_at':stamp(),'start':start.isoformat(),'cutoff':end.isoformat(),'scope':'WB China entire cohort'}
+          def get(path,params=None):
+           assert path in ('/api/v3/orders','/api/v3/orders/new')
+           r=requests.get('https://marketplace-api.wildberries.ru'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,start,end)
+           new=get('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           raw.update({r['id']:r for r in new})
+           def scope(x):return True
+           rows=[x for x in select_rows(raw.values(),start,end) if scope(x)]
+           assert all(type(x.get('id')) is int and x.get('convertedCurrencyCode')==156 and not x.get('isZeroOrder',False) for x in rows)
+           ids=sorted({x['id']for x in rows});assert len(ids)==len(rows)
+           prior=c.get('china_agent:hourly_sales_api:v1:snapshot:2026-12-28T22:MSK')
+           expected={x['id']for x in prior['orders']['0']['rows'] if scope(x)}
+           assert expected<=set(ids),'Missing known strict22 IDs'
+           h=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids},timeout=(12,60),allow_redirects=False)
+           out.update(rows=rows,requested_count=len(ids),status_http=h.status_code)
+           if h.status_code==200:
+            arr=h.json()['orders'];assert len(arr)==len(set(x['id']for x in arr)) and {x['id']for x in arr}<=set(ids)
+            out['statuses']=[{k:x[k] for k in ('id','supplierStatus','wbStatus','statusUpdatedAt','updatedAt') if k in x} for x in arr]
+            out['returned_count']=len(arr);out['status']='complete' if len(arr)==len(ids) else 'partial';out['missing_ids']=sorted(set(ids)-{x['id']for x in arr})
+           else:out['status']='blocked'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only exact closed day result')
+          PY
