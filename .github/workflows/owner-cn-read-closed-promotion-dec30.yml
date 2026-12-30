@@ -1,0 +1,53 @@
+name: China closed days Promotion reconciliation
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-closed-promotion-dec30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB China closed campaign statistics Dec28 Dec29'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, requests, datetime as dt,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T05:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T05:45:00+00:00')
+          c=Cache();w=WB();k='china_agent:owner_readonly:v1:dec30-closed-promotion-28-29'
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'scope':'closed days only for spreadsheet reconciliation','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          prior=c.get('china_agent:advertising_source:2026-12-29:v2')
+          assert prior and prior['status']=='complete' and prior['period_to']=='2026-12-28'
+          out={'wb_writes':0,'status':'partial','dates':['2026-12-28','2026-12-29'],'http':{}}
+          try:
+           hdr={'Authorization':os.environ['WB_TOKEN_3']}
+           inv=requests.get('https://advert-api.wildberries.ru/adv/v1/promotion/count',headers=hdr,timeout=(12,45),allow_redirects=False)
+           out['http']['inventory']=inv.status_code
+           if inv.status_code!=200:raise RuntimeError('Inventory HTTP '+str(inv.status_code))
+           groups=inv.json()['adverts']; current={n['advertId'] for g in groups for n in g['advert_list']}
+           ids=sorted(set(prior['ids'])|current)
+           assert len(ids)<=50 and len(ids)>=len(prior['ids'])
+           out['ids']=ids;out['archive_ids']=sorted(set(prior['archived_campaign_ids'])|{n['advertId'] for g in groups if g.get('status') in (7,-1) for n in g['advert_list']});out['fresh_count']=len(current)
+           time.sleep(2)
+           r=requests.get('https://advert-api.wildberries.ru/adv/v3/fullstats',headers=hdr,params={'ids':','.join(map(str,ids)),'beginDate':'2026-12-28','endDate':'2026-12-29'},timeout=(12,55),allow_redirects=False)
+           out['http']['fullstats']=r.status_code
+           if r.status_code!=200:raise RuntimeError('Fullstats HTTP '+str(r.status_code))
+           stats=r.json(); assert isinstance(stats,list) and len({x['advertId'] for x in stats})==len(stats) and {x['advertId'] for x in stats}<=set(ids)
+           out['rows']=stats;out['missing_ids']=sorted(set(ids)-{x['advertId'] for x in stats});out['status']='complete'
+          except Exception as e:out['error']=str(e)[:150]
+          out['observed_at']=stamp();c.put(k+':result',out)
+          print('Closed-days read only '+out.get('status',''))
+          PY
