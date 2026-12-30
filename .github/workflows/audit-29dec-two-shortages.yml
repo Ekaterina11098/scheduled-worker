@@ -1,0 +1,29 @@
+name: Identify two unavailable 29 Dec China WB product articles
+on:
+  push:
+    branches: [audit/29dec-two-stock-deficits-20261230]
+    paths: [.github/workflows/audit-29dec-two-shortages.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch two MoySklad product names read-only
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request,urllib.error,gzip
+          ids=["2cdbb004-d3d1-11ef-0a80-03bb00029797","7fd97d7b-0d63-11f1-0a80-102c0019a92c"]
+          h={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept":"application/json;charset=utf-8","Accept-Encoding":"gzip"}
+          for i in ids:
+           req=urllib.request.Request("https://api.moysklad.ru/api/remap/1.2/entity/product/"+i,headers=h,method="GET")
+           try:
+            with urllib.request.urlopen(req,timeout=25) as r:
+             b=r.read()
+             d=json.loads(gzip.decompress(b) if r.headers.get("Content-Encoding")=="gzip" else b)
+             print(json.dumps({"product_id":i,"article":d.get("article"),"name":d.get("name")},ensure_ascii=False),flush=True)
+           except urllib.error.HTTPError as ex:print(json.dumps({"product_id":i,"error_http":ex.code}),flush=True)
+          PY
