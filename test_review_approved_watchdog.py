@@ -19,4 +19,11 @@ class WatchdogTests(unittest.TestCase):
     def test_continuation_preserves_disabled_and_empty_guards(self):
         self.assertFalse(should_dispatch(self.cfg,[],[dict(id=10,status='in_progress')],finishing_run_id='10'))
         self.assertFalse(should_dispatch(dict(self.cfg,enabled=False),[{}],[dict(id=10,status='in_progress')],finishing_run_id='10'))
+    def test_idle_listener_handoff_requires_explicit_flag_and_own_completion(self):
+        cfg=dict(self.cfg,keep_alive_enabled=True)
+        self.assertTrue(should_dispatch(cfg,[],[dict(id=10,status='in_progress')],finishing_run_id='10'))
+        self.assertFalse(should_dispatch(cfg,[],[],finishing_run_id=None))
+        self.assertFalse(should_dispatch(cfg,[],[dict(id=10,status='in_progress'),dict(id=11,status='queued')],finishing_run_id='10'))
+        for key in self.cfg:
+            self.assertFalse(should_dispatch(dict(cfg,**{key:False}),[],[],finishing_run_id='10'))
 if __name__=='__main__':unittest.main()

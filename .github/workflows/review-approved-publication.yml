@@ -63,6 +63,7 @@ jobs:
           REVIEW_BACKUP_OBSERVE_INDEX: '1'
           REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-backup-cache/state.aes
           REVIEW_WORKER_CABINET: ${{ matrix.cabinet }}
+          REVIEW_WORKER_SECONDS: '120' # Verify the first listener handoff before restoring 25-minute sessions.
           PYTHONPATH: ${{ github.workspace }}/private-source
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}

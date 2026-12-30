@@ -3,7 +3,9 @@ import os,json,time,hmac,hashlib,urllib.request
 WORKFLOW='review-approved-publication.yml'
 def should_dispatch(cfg,pending,runs,finishing_run_id=None):
     if not all(cfg.get(k) for k in ('enabled','publication_enabled','destination_verified')):return False
-    if not pending:return False
+    # A running listener must hand off before it stops, even while the inbox is
+    # empty; otherwise the next click depends on an unreliable cron wake-up.
+    if not pending and not (cfg.get('keep_alive_enabled') is True and finishing_run_id):return False
     return not any(r.get('status') in ('queued','in_progress','waiting','pending','requested') for r in runs if finishing_run_id is None or str(r.get('id'))!=str(finishing_run_id))
 def main():
     import psycopg

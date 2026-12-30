@@ -196,3 +196,5 @@ jobs:
 # Recover the four durable Dec29 Telegram actions after failed external dispatch.
 
 # Durable inbox polling does not depend on an external dispatch PAT.
+
+# Drain the real saved December 30 clicks without synthetic approvals.
