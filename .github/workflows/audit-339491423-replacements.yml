@@ -1,7 +1,7 @@
-name: Preflight China WB-GI-339491423 two owner replacements
+name: Preflight China WB-GI-341739049 two owner replacements
 on:
   push:
-    branches: [audit/339491423-two-replacements-20261226]
+    branches: [audit/341739049-two-replacements-20261230]
     paths: [.github/workflows/audit-339491423-replacements.yml]
 permissions:
   contents: read
