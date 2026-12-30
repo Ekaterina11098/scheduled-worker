@@ -1,3 +1,4 @@
+# Post legacy API-key deactivation verification, 2026-12-30.
 name: Supabase key migration read-only check
 on:
   push:
