@@ -167,6 +167,8 @@ class Approval:
                 card.update(status='awaiting',selected=None,nonce=None)
                 result={'decision':'back','publication_created':False}
             elif action=='edit':
+                if card['status']=='rework':
+                    return {'duplicate':True,'result':{'decision':'rework','publication_created':False},'answer_callback_query':{'callback_query_id':q['id'],'text':'Доработка уже запрошена. Ответьте на сообщение бота и укажите правки.'}}
                 if card['status'] not in ('awaiting','selected'):raise Rejected('Cannot revise this card')
                 card.update(status='rework',selected=None,nonce=None);item['status']='rework'
                 result={'decision':'rework','publication_created':False}
