@@ -1,0 +1,48 @@
+name: China restore exact readback diagnostics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-card-restore-errors-dec30.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only 020 restoration and 016 fresh evidence Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:30:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w);key='china_agent:owner_readonly:v1:dec30-restore-diagnostics'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.cn';out={'wb_writes':0}
+          for nm in (1473244990,1604165742):
+           try:
+            r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+            out[str(nm)]={'http':r.status_code}
+            if r.status_code==200:
+             rows=[x for x in r.json()['cards'] if x['nmID']==nm];assert len(rows)==1
+             c.put(key+':card:'+str(nm),{'serialized':json.dumps(rows[0],ensure_ascii=False,separators=(',',':')),'wb_writes':0,'observed_at':stamp()})
+           except Exception as e:out[str(nm)]={'error':type(e).__name__}
+          try:
+           r=requests.post(root+'/content/v2/cards/error/list',headers=h,json={'cursor':{'limit':100},'order':{'ascending':False}},timeout=(12,45),allow_redirects=False)
+           out['errors_http']=r.status_code
+           if r.status_code==200:
+            j=r.json(); data=j.get('data',{});out['error_keys']=list(data) if isinstance(data,dict) else []
+            batches=data.get('items',data.get('errors',[])) if isinstance(data,dict) else data
+            if isinstance(batches,list):out['exact_errors']=[x for x in batches if any(z in json.dumps(x,ensure_ascii=False) for z in ('020-AdeleBag-black','016-MelanieBag-brown'))]
+          except Exception as e:out['error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
