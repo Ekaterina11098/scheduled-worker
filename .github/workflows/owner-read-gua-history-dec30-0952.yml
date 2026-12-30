@@ -1,0 +1,46 @@
+name: Guangzhou price cohort historical attribution read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-gua-history-dec30-0952.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Guangzhou approved price cohort historical ads Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:dec30-gua0950-hist'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T06:50:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T07:20:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB()); h={'Authorization':os.environ['WB_TOKEN_3']}
+          ids={2361543691,2245828190,2245828159,2245828151,2245828150,2129199358,2128990207,2128836687}
+          out={'wb_writes':0,'observed_at':stamp()}
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers=h,params={'advertIds':'42964803,41270309','beginDate':'2026-12-21','endDate':'2026-12-29'},timeout=(8,45),allow_redirects=False)
+           out['http']=r.status_code
+           if r.status_code==200:
+            data=r.json()['rows'];assert all(x.get('advertId') in (42964803,41270309) and x.get('currency')=='CNY' for x in data)
+            for nm in sorted(ids):
+             rows=[x for x in data if x.get('nmId')==nm]
+             c.put(key+':'+str(nm),{'rows':rows,'wb_writes':0,'observed_at':stamp()})
+            out['target_rows']=sum(x.get('nmId') in ids for x in data)
+          except Exception as e:out['error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only historical attribution '+str(out.get('http')))
+          PY
