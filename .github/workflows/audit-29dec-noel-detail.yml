@@ -1,0 +1,27 @@
+name: Audit 29 Dec China WB technical Noel article scope
+on:
+  push:
+    branches: [audit/29dec-noel-and-stock-detail-20261230]
+    paths: [.github/workflows/audit-29dec-noel-detail.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only complete WB order composition and hypothetical stock mapping
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: python -u scripts/audit_29dec_noel_source_readonly.py
