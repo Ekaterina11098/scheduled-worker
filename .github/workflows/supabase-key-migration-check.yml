@@ -25,7 +25,7 @@ jobs:
           print(json.dumps({'configured_key_type':'new_secret' if key.startswith('sb_secret_') else 'legacy_or_other'}))
           if not key.startswith('sb_secret_'):
               raise SystemExit('Configured server key still needs migration')
-          for table in ('telegram_api_cache','analytics_snapshots','telegram_job_queue'):
+          for table in ('telegram_api_cache','analytics_snapshots','telegram_jobs'):
               req=urllib.request.Request(url+'/rest/v1/'+table+'?select=*&limit=0',headers={'apikey':key,'Accept':'application/json'})
               try:
                   with urllib.request.urlopen(req,timeout=20) as r:
