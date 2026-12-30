@@ -1,0 +1,44 @@
+name: China read-only weekly settlement check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-dec30-weekly1400.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China weekly settlement list 14 MSK December 30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:dec30-finance-weekly-list1400'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T11:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T11:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          g=c.get('finance:request_guard:token_3:v1')
+          if g and float(g.get('until',0))>dt.datetime.now(dt.timezone.utc).timestamp():
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Finance guard active')
+          try:
+           r=requests.post('https://finance-api.wildberries.cn/api/finance/v1/sales-reports/list',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'dateFrom':'2026-12-21','dateTo':'2026-12-30','period':'weekly','limit':20},timeout=(12,45),allow_redirects=False)
+           data=r.json() if r.status_code==200 else None
+           assert data is None or isinstance(data,list)
+           if data is not None:
+            assert all(x.get('currency')=='CNY' and x.get('sellerFinanceName')=='VESCHI LIMITED' for x in data)
+           c.put(key+':result',{'status':'complete' if r.status_code==200 else 'unavailable','http':r.status_code,'data':data,'observed_at':stamp(),'retry_after':r.headers.get('Retry-After'),'wb_writes':0})
+          except Exception as e:
+           c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
