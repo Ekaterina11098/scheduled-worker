@@ -1,0 +1,65 @@
+name: China card attribute remaining read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-card-attribute-tail-dec30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB China attribute integrity remaining cards Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T07:15:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:00:00+00:00')
+          c=Cache();w=WB();k='china_agent:owner_readonly:v1:dec30-attribute-integrity-tail'
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_f2330f4420c0819192d2ff8de5e8dc99','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w);h={'Authorization':os.environ['WB_TOKEN_3']}
+          baseline={}
+          for p in range(1,6):
+           d=c.get('china_agent:owner_readonly:v1:dec29-listing-audit0901:page:'+str(p))
+           for x in d.get('rows',[]):baseline[x['nmID']]=x['vendorCode']
+          before=set()
+          for p in range(1,5):
+           for n in range(1,6):
+            d=c.get('china_agent:owner_readonly:v1:dec30-attribute-integrity:page:'+str(p)+':'+str(n))
+            before.update(x['nmID'] for x in json.loads(d['serialized']))
+          missing=set(baseline)-before
+          out={'wb_writes':0,'baseline_count':len(baseline),'before_count':len(before),'missing_initial':len(missing)}
+          found={}
+          def read(filters,sort=None):
+           s={'filter':filters,'cursor':{'limit':100}}
+           if sort is not None:s['sort']={'ascending':sort}
+           r=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/list',headers=h,json={'settings':s},timeout=(12,45),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('Content API HTTP '+str(r.status_code))
+           return r.json()['cards']
+          def compact(x):return {a:x.get(a) for a in ('nmID','vendorCode','imtID','subjectID','updatedAt','characteristics')}
+          try:
+           for x in read({'withPhoto':-1},False):
+            if x['nmID'] in missing or x['nmID'] not in baseline:found[x['nmID']]=compact(x)
+           for nm in sorted(missing-set(found)):
+            rows=[x for x in read({'withPhoto':-1,'textSearch':str(nm)}) if x['nmID']==nm]
+            if len(rows)==1 and rows[0]['vendorCode']==baseline[nm]:found[nm]=compact(rows[0])
+            time.sleep(.65)
+           out['status']='complete' if missing<=set(found) else 'partial'
+          except Exception as e:out['error']=type(e).__name__+': '+str(e)[:100];out['status']='partial'
+          values=list(found.values())
+          for i in range(0,len(values),15):
+           part=values[i:i+15];c.put(k+':page:'+str(i//15+1),{'serialized':json.dumps(part,ensure_ascii=False,separators=(',',':')),'count':len(part),'wb_writes':0})
+          out.update(missing_remaining=sorted(missing-set(found)),count=len(found),observed_at=stamp());c.put(k+':result',out)
+          print('Read only remaining attributes '+str(out['count']))
+          PY
