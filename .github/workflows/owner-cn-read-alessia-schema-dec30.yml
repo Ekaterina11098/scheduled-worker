@@ -1,0 +1,40 @@
+name: China Alessia subject characteristic dictionary
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-alessia-schema-dec30.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only Alessia current subject 136 characteristic dictionary Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:30:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w);key='china_agent:owner_readonly:v1:dec30-alessia-schema'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.cn';out={'wb_writes':0}
+          r=requests.get(root+'/content/v2/object/charcs/136',headers=h,timeout=(12,45),allow_redirects=False)
+          out['metadata_http']=r.status_code
+          if r.status_code==200:out['metadata']=[{k:x.get(k) for k in ('charcID','name','charcType','maxCount','unitName','hasFilter')} for x in r.json()['data']]
+          r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'filter':{'textSearch':'1473244983','withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+          out['card_http']=r.status_code
+          if r.status_code==200:
+           rows=[x for x in r.json()['cards'] if x['nmID']==1473244983];assert len(rows)==1 and rows[0]['subjectID']==136
+           c.put(key+':card',{'serialized':json.dumps(rows[0],ensure_ascii=False,separators=(',',':')),'wb_writes':0,'observed_at':stamp()})
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
