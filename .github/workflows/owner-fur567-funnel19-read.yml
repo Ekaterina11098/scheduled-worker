@@ -28,7 +28,7 @@ jobs:
           from urllib.error import HTTPError
           key='china_agent:owner_fur567_funnel19:fresh:v1'
           sb=os.environ['SUPABASE_URL'].rstrip('/')
-          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'Content-Type':'application/json'}
           def call(url,headers,body):
            r=urlopen(Request(url,data=json.dumps(body).encode(),headers=headers,method='POST'),timeout=50)
            with r:return r.status,json.load(r)

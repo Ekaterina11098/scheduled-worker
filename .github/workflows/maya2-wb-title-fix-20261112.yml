@@ -25,7 +25,7 @@ jobs:
            def redirect_request(self,*a,**k): raise RuntimeError('Unexpected redirect')
           opener=urllib.request.build_opener(NoRedirect)
           sb=os.environ['SUPABASE_URL'].rstrip('/');host='https://content-api.wildberries.cn';ms='https://api.moysklad.ru/api/remap/1.2/'
-          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}
+          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}
           wh={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json','Accept-Encoding':'gzip'}
           mh={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Content-Type':'application/json','Accept-Encoding':'gzip'}
           def call(url,headers,body=None,method=None):

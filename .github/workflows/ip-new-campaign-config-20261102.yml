@@ -23,7 +23,7 @@ jobs:
           import os,json,urllib.request,urllib.error,urllib.parse,datetime,time,gzip
           KEY='ip_agent:expanded98:preflight:2026-11-02:v1'
           SB=os.environ['SUPABASE_URL'].rstrip('/')
-          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          sh={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'Content-Type':'application/json'}
           wh={'Authorization':os.environ['WB_TOKEN_2'],'Content-Type':'application/json'}
           def stamp():return datetime.datetime.now(datetime.timezone.utc).isoformat()
           class NR(urllib.request.HTTPRedirectHandler):

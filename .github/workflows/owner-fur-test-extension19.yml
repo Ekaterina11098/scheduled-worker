@@ -37,7 +37,7 @@ jobs:
           import os,requests,hashlib
           u=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
           k=os.environ['SUPABASE_SECRET_KEY']
-          r=requests.get(u,headers={'apikey':k,'Authorization':'Bearer '+k},params={'cache_key':'eq.china_agent:owner_fur5_add19:source:v2','select':'payload'},timeout=45)
+          r=requests.get(u,headers={'apikey':k,**({} if (k).startswith("sb_secret_") else {"Authorization": "Bearer " + (k)})},params={'cache_key':'eq.china_agent:owner_fur5_add19:source:v2','select':'payload'},timeout=45)
           r.raise_for_status()
           code=r.json()[0]['payload']['code']
           assert hashlib.sha256(code.encode()).hexdigest()=='a0ace78c07f37e6a083332724b6f107d5986eb4d0273e8e57a7dc07aa15ae641'

@@ -49,7 +49,7 @@ except Exception as e:report['errors'].append(str(e) if isinstance(e,RuntimeErro
 key='fbs_document_chain:chain_inspection:2026-10-20'
 base=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
 secret=os.environ['SUPABASE_SECRET_KEY']
-headers={'apikey':secret,'Authorization':'Bearer '+secret,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}
+headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'}
 body={'cache_key':key,'payload':report,'expires_at':'2027-10-20T00:00:00Z','updated_at':report['observed_at']}
 req=urllib.request.Request(base+'?on_conflict=cache_key',data=json.dumps(body).encode(),headers=headers,method='POST')
 with urllib.request.urlopen(req,timeout=40) as r:assert r.status in (200,201,204)

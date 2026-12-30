@@ -8,7 +8,7 @@ if io.get(ROOT+':execution'):raise SystemExit('Existing journal: reconcile only,
 e=dict(status='preflight',created_at=now(),items=[],wb_writes=0,telegram_calls=0);assert io.create(ROOT+':execution',e)
 def save():io.put(ROOT+':execution',copy.deepcopy(e))
 h={'Authorization':io.token,'Cache-Control':'no-cache'}
-sh={'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'apikey':os.environ['SUPABASE_SECRET_KEY']}
+sh={**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'apikey':os.environ['SUPABASE_SECRET_KEY']}
 bucket='owner-media-recovery'
 def card(t):
  r=requests.post('https://content-api.wildberries.ru/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(t['nm']),'withPhoto':-1}}},timeout=50);r.raise_for_status()

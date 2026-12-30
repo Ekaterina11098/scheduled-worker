@@ -13,6 +13,6 @@ def run():
   sig=(cur.get('updatedAt'),cur.get('nmID'));assert all(sig)and sig not in seen;seen.add(sig);cursor=dict(limit=100,updatedAt=sig[0],nmID=sig[1])
  else:raise ValueError('Catalogue truncated')
  out=dict(status='complete',cabinet='token_3',observed_at=datetime.now(timezone.utc).isoformat(),catalogue_count=count,cards=cards,wb_writes=0,telegram_calls=0)
- sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':secret,'Authorization':'Bearer '+secret,'Prefer':'resolution=ignore-duplicates,return=minimal'}
+ sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)}),'Prefer':'resolution=ignore-duplicates,return=minimal'}
  r=s.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=sh,json={'cache_key':'china_agent:owner_bags_material30:v1','payload':out,'expires_at':'2036-11-30T00:00:00Z'},timeout=60);r.raise_for_status();print('Read bag material catalogue',len(cards))
 if __name__=='__main__':run()

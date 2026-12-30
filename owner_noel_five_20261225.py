@@ -15,7 +15,7 @@ def remote(method='GET',body=None):
  key=os.environ['SUPABASE_SECRET_KEY']
  url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
  url+=('?on_conflict=cache_key' if method=='POST' else '?cache_key=eq.'+CACHE+'&select=payload')
- headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+ headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
  with urllib.request.urlopen(urllib.request.Request(url,headers=headers,data=None if body is None else json.dumps(body).encode(),method=method),timeout=60) as r:
   return json.load(r) if method=='GET' else None
 OUT=dict(root=ROOT)

@@ -22,7 +22,7 @@ jobs:
           root='ip_agent:documents_audit:2026-11-09:v1'
           url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
           secret=os.environ['SUPABASE_SECRET_KEY'].strip()
-          headers={'apikey':secret,'Authorization':'Bearer '+secret,'Prefer':'resolution=merge-duplicates'}
+          headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)}),'Prefer':'resolution=merge-duplicates'}
           def save(key,value):
            r=requests.post(url,params={'on_conflict':'cache_key'},headers=headers,json={'cache_key':key,'payload':value,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'expires_at':'2027-11-09T00:00:00Z'},timeout=45);r.raise_for_status()
           def wb(host,path,body=None):

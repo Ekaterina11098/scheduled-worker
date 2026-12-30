@@ -64,7 +64,7 @@ def main():
     session=requests.Session()
     def db(method,table,params=None,body=None):
         if table not in ('telegram_api_cache','business_agent_config'):raise RuntimeError('Database scope')
-        r=session.request(method,base+'/rest/v1/'+table,params=params,json=body,headers={'apikey':token,'Authorization':'Bearer '+token,'Prefer':'return=representation'},timeout=45)
+        r=session.request(method,base+'/rest/v1/'+table,params=params,json=body,headers={'apikey':token,**({} if (token).startswith("sb_secret_") else {"Authorization": "Bearer " + (token)}),'Prefer':'return=representation'},timeout=45)
         if not r.ok:raise RuntimeError('Database operation failed')
         return r.json()
     def get(key):

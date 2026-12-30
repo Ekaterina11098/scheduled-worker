@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PIL import Image,ImageDraw
 BASEKEY='china_agent:owner_noel_buyout_content30:v1'
 def run():
- s=requests.Session();sb=os.environ['SUPABASE_URL'].rstrip('/');key=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':key,'Authorization':'Bearer '+key}
+ s=requests.Session();sb=os.environ['SUPABASE_URL'].rstrip('/');key=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)})}
  r=s.get(sb+'/rest/v1/telegram_api_cache',headers=h,params={'cache_key':'eq.'+BASEKEY,'select':'payload'},timeout=50);r.raise_for_status();d=r.json()[0]['payload'];out={'status':'reading','claims':[],'claim_reads':[],'images':[],'wb_writes':0,'telegram_calls':0}
  def save():
   r=s.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=dict(h,Prefer='resolution=merge-duplicates,return=minimal'),json={'cache_key':BASEKEY+':supplement','payload':out,'updated_at':datetime.now(timezone.utc).isoformat(),'expires_at':'2026-12-02T00:00:00Z'},timeout=50);r.raise_for_status()

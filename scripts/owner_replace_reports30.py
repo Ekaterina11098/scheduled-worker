@@ -19,7 +19,7 @@ class IO:
   self.secret=os.environ['SUPABASE_SECRET_KEY'];self.bot=os.environ['CHINA_TELEGRAM_BOT_TOKEN'];self.session=requests.Session()
  def db(self,path,method='GET',body=None,prefer=None):
   assert path.split('?')[0]=='telegram_api_cache','DB cache only'
-  r=self.session.request(method,self.sb+'/rest/v1/'+path,headers={'apikey':self.secret,'Authorization':'Bearer '+self.secret,'Prefer':prefer or'return=representation'},json=body,timeout=(10,100))
+  r=self.session.request(method,self.sb+'/rest/v1/'+path,headers={'apikey':self.secret,**({} if (self.secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (self.secret)}),'Prefer':prefer or'return=representation'},json=body,timeout=(10,100))
   if not r.ok:raise RuntimeError('Report state HTTP '+str(r.status_code))
   return r.json()if r.content else None
  def get(self,key):

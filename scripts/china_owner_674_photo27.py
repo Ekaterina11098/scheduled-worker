@@ -19,7 +19,7 @@ def blocked():
 try:
  e['before']=card();e['blocked_before']=blocked();save()
  assert not e['before'].get('photos'),'Existing photos; preserve and reconcile'
- sh={'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'apikey':os.environ['SUPABASE_SECRET_KEY']}
+ sh={**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'apikey':os.environ['SUPABASE_SECRET_KEY']}
  obj='674-photo27/source.png';bucket='owner-media-recovery'
  for i in range(84):
   r=requests.get(io.url+'/storage/v1/object/authenticated/'+bucket+'/'+obj,headers=sh,timeout=40)

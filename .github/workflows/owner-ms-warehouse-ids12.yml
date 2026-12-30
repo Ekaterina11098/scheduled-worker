@@ -22,7 +22,7 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
            def redirect_request(self,*args,**kwargs):raise ValueError("Redirect forbidden")
           opener=urllib.request.build_opener(NoRedirect)
-          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json"}
+          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])}),"Content-Type":"application/json"}
           root=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
           key="china_agent:moysklad_warehouse_identity:2026-11-12:v1"
           def call(url,headers,method="GET",body=None):

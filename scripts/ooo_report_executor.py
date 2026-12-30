@@ -65,7 +65,7 @@ class Executor:
   # Seller identity lives in analytics_snapshots, never infer it from token alone.
   from urllib.request import Request,urlopen
   from urllib.parse import urlencode
-  key=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':key,'Authorization':'Bearer '+key}
+  key=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)})}
   url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/analytics_snapshots?'+urlencode({'cabinet':'eq.token_1','source':'eq.seller_identity','status':'eq.complete','select':'payload','limit':100})
   with urlopen(Request(url,headers=headers),timeout=30)as r:ident=json.load(r)
   if c.get('exp',0)<=time.time()or c.get('t')is not False or int(c.get('s',0))&(1<<30)or not c.get('sid')or {x['payload'].get('sid')for x in ident}!={c['sid']}:raise Stop('OOO seller identity mismatch')

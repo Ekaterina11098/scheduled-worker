@@ -30,7 +30,7 @@ jobs:
           from analytics.mpstats_probe import discover,unpack_tool,complete_products,ProbeError
           ROOT='ip_agent:economics65:2026-11-24'
           u=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/'
-          h={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY']}
+          h={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])})}
           def rows(table,params):
            r=requests.get(u+table,headers=h,params=params,timeout=60);r.raise_for_status();return r.json()
           def get(k):

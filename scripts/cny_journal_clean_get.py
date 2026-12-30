@@ -10,7 +10,7 @@ class JournalTransport(b.ReadOnly):
   assert path=='telegram_api_cache' and body is None
   assert params and params.get('cache_key','').startswith('eq.'),'Only explicit private journal keys allowed'
   token=os.environ['SUPABASE_SECRET_KEY']
-  headers={'Accept':'application/json','Accept-Encoding':'gzip','Authorization':'Bearer '+token,'apikey':token}
+  headers={'Accept':'application/json','Accept-Encoding':'gzip',**({} if (token).startswith("sb_secret_") else {"Authorization": "Bearer " + (token)}),'apikey':token}
   req=urllib.request.Request(base+path+'?'+urllib.parse.urlencode(params),headers=headers,method='GET')
   try:
    with urllib.request.urlopen(req,timeout=45) as response:

@@ -9,7 +9,7 @@ def now():return datetime.now(timezone.utc).isoformat()
 def run():
  s=requests.Session();sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];mt=os.environ['MOYSKLAD_API_TOKEN'];reader=Reader()
  assert sb=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
- sh={'apikey':secret,'Authorization':'Bearer '+secret}
+ sh={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})}
  def save(v):
   r=s.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=dict(sh,Prefer='resolution=merge-duplicates,return=minimal'),json={'cache_key':ROOT+':inputs','payload':v,'updated_at':now(),'expires_at':'2036-11-30T00:00:00Z'},timeout=60);r.raise_for_status()
  r=s.get(sb+'/rest/v1/telegram_api_cache',headers=sh,params={'cache_key':'eq.'+ROOT+':inputs','select':'payload'},timeout=45);r.raise_for_status();rows=r.json()

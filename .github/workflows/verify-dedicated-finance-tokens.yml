@@ -74,7 +74,7 @@ jobs:
           check("ip_finance_report_list","https://finance-api.wildberries.ru/api/finance/v1/sales-reports/detailed",body)
           sb=os.environ["SUPABASE_URL"].rstrip("/")
           key=os.environ["SUPABASE_SECRET_KEY"]
-          headers={"apikey":key,"Authorization":"Bearer "+key,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
+          headers={"apikey":key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
           data={"cache_key":"weekly_report_review:finance_tokens:"+os.environ["CABINET"]+":period_probe:v1","payload":result,"updated_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"expires_at":"2099-01-01T00:00:00Z"}
           req=urllib.request.Request(sb+"/rest/v1/telegram_api_cache?on_conflict=cache_key",headers=headers,method="POST",data=json.dumps(data).encode())
           with op.open(req,timeout=60) as r:assert r.status in (200,201,204)

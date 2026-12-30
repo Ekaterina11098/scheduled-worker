@@ -24,7 +24,7 @@ jobs:
           root="ms_payment_fix:20261128:zhulian3302:"
           sb=os.environ["SUPABASE_URL"].rstrip("/")+"/rest/v1/telegram_api_cache"
           st=os.environ["SUPABASE_SECRET_KEY"]
-          sh={"Authorization":"Bearer "+st,"apikey":st,"Content-Type":"application/json"}
+          sh={**({} if (st).startswith("sb_secret_") else {"Authorization": "Bearer " + (st)}),"apikey":st,"Content-Type":"application/json"}
           base="https://api.moysklad.ru/api/remap/1.2/"
           mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Content-Type":"application/json","Accept":"application/json;charset=utf-8"}
           def req(url,h,method="GET",body=None):

@@ -16,7 +16,7 @@ def db(method,params=None,body=None):
     if params:base+='?'+urlencode(params)
     key=os.environ['SUPABASE_SECRET_KEY']
     req=Request(base,method=method,data=None if body is None else json.dumps(body).encode(),
-        headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json',
+        headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json',
                  'Prefer':'return=representation,resolution=ignore-duplicates'})
     with urlopen(req,timeout=25) as r:return json.load(r)
 def get(key):

@@ -24,7 +24,7 @@ jobs:
         run: |
           import os,json,time,copy,datetime,requests
           sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3']
-          sh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'};wh={'Authorization':token};host='https://content-api.wildberries.cn'
+          sh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json'};wh={'Authorization':token};host='https://content-api.wildberries.cn'
           key='celeste_fill:china:20261116:execution:v1'
           def now():return datetime.datetime.now(datetime.timezone.utc).isoformat()
           def get(k):

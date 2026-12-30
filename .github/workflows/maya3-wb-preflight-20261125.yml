@@ -33,6 +33,6 @@ jobs:
            raise RuntimeError('Incomplete pagination')
           active=cards();trash=cards(True)
           out={'status':'read','wb_writes':0,'active_articles':[c['vendorCode'] for c in active],'trash_articles':[c['vendorCode'] for c in trash],'existing_targets':[c for c in active+trash if c['vendorCode'].split('-')[0] in [str(n) for n in range(366,375)]],'reorder':[c for c in active if c['vendorCode']=='143-ReginaBag-black'],'schema':call('/content/v2/object/charcs/50?locale=ru'),'colors':call('/content/v2/directory/colors?locale=ru'),'limits':call('/content/v2/cards/limits')}
-          sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json','Prefer':'resolution=ignore-duplicates,return=minimal'}
+          sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json','Prefer':'resolution=ignore-duplicates,return=minimal'}
           r=requests.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=headers,json={'cache_key':'maya3_stage4:wb_preflight:20261125:v1','payload':out,'updated_at':datetime.now(timezone.utc).isoformat(),'expires_at':'2099-01-01T00:00:00Z'},timeout=60);r.raise_for_status()
           print('Fresh WB schema and complete list stored privately; no WB writes')

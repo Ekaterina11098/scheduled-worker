@@ -29,7 +29,7 @@ jobs:
           from PIL import Image,ImageChops,ImageStat
           ROOT='china_agent:owner_fur_cover_experiment18'
           sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY']
-          sh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'};wh={'Authorization':os.environ['WB_TOKEN_3']}
+          sh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json'};wh={'Authorization':os.environ['WB_TOKEN_3']}
           def stamp():return datetime.now(timezone.utc).isoformat()
           def cache(k):
            r=requests.get(sb+'/rest/v1/telegram_api_cache',headers=sh,params={'cache_key':'eq.'+k,'select':'payload'},timeout=45);r.raise_for_status();rows=r.json();return rows[0]['payload'] if rows else None

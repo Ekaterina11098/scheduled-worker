@@ -26,6 +26,6 @@ jobs:
           out={"characteristics":call(host+"/content/v2/object/charcs/50?locale=ru",wh),"colors":call(host+"/content/v2/directory/colors?locale=ru",wh)}
           out["example"]=call(host+"/content/v2/get/cards/list",wh,{"settings":{"cursor":{"limit":10},"filter":{"textSearch":"025-madisonbag-zblack","withPhoto":-1}}})
           sb=os.environ["SUPABASE_URL"].rstrip("/")
-          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
+          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])}),"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
           call(sb+"/rest/v1/telegram_api_cache?on_conflict=cache_key",sh,{"cache_key":"maya2:wb_schema:20261112","payload":out,"updated_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"expires_at":"2099-01-01T00:00:00Z"})
           print("Schema read recorded privately.")

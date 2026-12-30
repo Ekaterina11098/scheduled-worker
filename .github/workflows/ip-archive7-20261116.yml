@@ -20,7 +20,7 @@ jobs:
           import os,json,time,requests,datetime
           ROOT='ip_agent:archive7:2026-11-16'
           u=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
-          h={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY']}
+          h={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])})}
           def get(k):
            r=requests.get(u,headers=h,params={'cache_key':'eq.'+k,'select':'payload'},timeout=45);r.raise_for_status();return r.json()[0]['payload'] if r.json() else None
           def save(k,p,claim=False):

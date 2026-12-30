@@ -41,7 +41,7 @@ jobs:
           prefix = "noelbag:20261120:trial:"
           sb = os.environ["SUPABASE_URL"].rstrip("/")
           key = os.environ["SUPABASE_SECRET_KEY"]
-          sh = {"apikey": key, "Authorization": "Bearer " + key}
+          sh = {"apikey": key, **({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)})}
           wh = {"Authorization": os.environ["WB_TOKEN_3"]}
           host = "https://content-api.wildberries.ru"
           cache_url = sb + "/rest/v1/telegram_api_cache"

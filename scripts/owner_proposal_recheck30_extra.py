@@ -12,7 +12,9 @@ def run():
   p=urlparse(url);db=p.hostname=='abxgjoqlddhtcmjcjwxw.supabase.co'
   assert db and p.path=='/rest/v1/telegram_api_cache'and(method=='GET'or method=='POST'and body['cache_key']==ROOT+':extra')or p.hostname=='marketplace-api.wildberries.ru'and method=='POST'and p.path in ['/api/v3/stocks/2373413','/api/v3/stocks/2308581','/api/v3/stocks/2393088']or p.hostname=='advert-api.wildberries.ru'and method=='POST'and p.path=='/api/advert/v1/bids/min'and body['advert_id']==41298169
   t=os.environ['SUPABASE_SECRET_KEY']if db else os.environ['WB_TOKEN_3'];h={'Authorization':('Bearer 'if db else'')+t}
-  if db:h.update(apikey=t,Prefer='resolution=ignore-duplicates,return=representation')
+  if db:
+   h.update(apikey=t,Prefer='resolution=ignore-duplicates,return=representation')
+   if t.startswith('sb_secret_'):h.pop('Authorization',None)
   r=sess.request(method,url,headers=h,json=body,params=params,timeout=(10,60));assert r.ok,str(r.status_code)+' '+p.path
   return r.json()if r.content else None
  def get(key):

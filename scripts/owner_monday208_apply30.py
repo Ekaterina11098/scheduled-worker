@@ -17,7 +17,7 @@ def run():
  assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
  def db(method,key,value=None,create=False):
   assert key.startswith(ROOT)or key in ['china_agent:owner_monday208:2026-11-30:v1:proposal','china_agent:verified_campaign_state:v1']
-  headers={'apikey':secret,'Authorization':'Bearer '+secret}
+  headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})}
   if method=='GET':
    r=session.get(base+'/rest/v1/telegram_api_cache',headers=headers,params={'cache_key':'eq.'+key,'select':'payload'},timeout=(10,60));r.raise_for_status();rows=r.json();return rows[0]['payload']if rows else None
   assert method=='POST'

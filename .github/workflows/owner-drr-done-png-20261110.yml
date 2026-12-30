@@ -25,7 +25,7 @@ jobs:
           url=os.environ["SUPABASE_URL"].rstrip("/")
           key=os.environ["SUPABASE_SECRET_KEY"]
           token=os.environ["CHINA_TELEGRAM_BOT_TOKEN"]
-          headers={"apikey":key,"Authorization":"Bearer "+key,"Content-Type":"application/json"}
+          headers={"apikey":key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),"Content-Type":"application/json"}
           def db(method,path,body=None,prefer=None):
            h=dict(headers)
            if prefer:h["Prefer"]=prefer

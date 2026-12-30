@@ -63,7 +63,7 @@ def sync_live(repo,owner):
     from urllib.parse import urlencode
     base=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/review_benchmarks'
     secret=os.environ['SUPABASE_SECRET_KEY']
-    headers={'apikey':secret,'Authorization':'Bearer '+secret,'Content-Type':'application/json'}
+    headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)}),'Content-Type':'application/json'}
     def request(method,params,payload=None):
         body=None if payload is None else json.dumps(payload,ensure_ascii=False).encode()
         req=urllib.request.Request(base+'?'+urlencode(params),data=body,headers=dict(headers,Prefer='resolution=merge-duplicates,return=representation'),method=method)

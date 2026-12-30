@@ -112,7 +112,7 @@ class DB:
         u=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/'+table
         if params:u+='?'+urlencode(params)
         key=os.environ['SUPABASE_SECRET_KEY']
-        headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'return=representation,resolution=ignore-duplicates'}
+        headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'return=representation,resolution=ignore-duplicates'}
         with urlopen(Request(u,method=method,headers=headers,data=None if body is None else json.dumps(body).encode()),timeout=40) as r:return json.load(r)
     def get(self,key):
         rows=self.api('GET','telegram_api_cache',{'cache_key':'eq.'+key,'select':'payload'})

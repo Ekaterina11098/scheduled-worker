@@ -26,7 +26,7 @@ jobs:
           def digest(v):return hashlib.sha256(json.dumps(v,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
           class Cache:
            def __init__(self):
-            self.url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache';s=os.environ['SUPABASE_SECRET_KEY'].strip();self.headers={'apikey':s,'Authorization':'Bearer '+s,'Prefer':'resolution=merge-duplicates'}
+            self.url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache';s=os.environ['SUPABASE_SECRET_KEY'].strip();self.headers={'apikey':s,**({} if (s).startswith("sb_secret_") else {"Authorization": "Bearer " + (s)}),'Prefer':'resolution=merge-duplicates'}
            def get(self,k):
             r=requests.get(self.url,headers=self.headers,params={'cache_key':'eq.'+k,'select':'payload'},timeout=45);r.raise_for_status();a=r.json();return a[0]['payload']if a else None
            def put(self,k,v):

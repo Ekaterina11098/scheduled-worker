@@ -14,7 +14,7 @@ def api(method,table,params=None,body=None):
     u=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/'+table
     if params:u+='?'+urlencode(params)
     secret=os.environ['SUPABASE_SECRET_KEY']
-    headers={'apikey':secret,'Authorization':'Bearer '+secret,'Content-Type':'application/json',
+    headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)}),'Content-Type':'application/json',
              'Prefer':'return=representation,resolution=ignore-duplicates'}
     with urlopen(Request(u,method=method,headers=headers,data=None if body is None else json.dumps(body).encode()),timeout=25) as r:return json.load(r)
 def get(key):

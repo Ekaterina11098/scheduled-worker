@@ -24,7 +24,7 @@ jobs:
           import os,json,time,re,datetime,urllib.request,urllib.parse,gzip
           E=os.environ; now=lambda:datetime.datetime.now(datetime.timezone.utc).isoformat()
           SB=E['SUPABASE_URL'].rstrip('/'); KEY='owner_low_bags:20261224:v1'
-          SH={'apikey':E['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+E['SUPABASE_SECRET_KEY'],'Content-Type':'application/json'}
+          SH={'apikey':E['SUPABASE_SECRET_KEY'],**({} if (E['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (E['SUPABASE_SECRET_KEY'])}),'Content-Type':'application/json'}
           MH={'Authorization':'Bearer '+E['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
           def call(url,h,body=None):
            for attempt in range(4):

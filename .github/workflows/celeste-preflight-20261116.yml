@@ -41,5 +41,5 @@ jobs:
           for a,c in found.items():
            out['prices'][a]=call('/api/v2/list/goods/filter?limit=100&filterNmID='+str(c['nmID']),base='https://discounts-prices-api.wildberries.ru');time.sleep(.7)
           sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY']
-          r=requests.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'},json={'cache_key':'celeste_fill:china:20261116:preflight:v1','payload':out,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'expires_at':'2099-01-01T00:00:00Z'},timeout=45);r.raise_for_status()
+          r=requests.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates,return=minimal'},json={'cache_key':'celeste_fill:china:20261116:preflight:v1','payload':out,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'expires_at':'2099-01-01T00:00:00Z'},timeout=45);r.raise_for_status()
           print('Four exact Celeste cards and dictionaries read privately; WB writes0')

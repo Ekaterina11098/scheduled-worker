@@ -7,7 +7,7 @@ def now():return datetime.now(timezone.utc).isoformat()
 def main():
  assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
  base=os.environ['SUPABASE_URL'].rstrip('/');assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
- sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];session=requests.Session();h={'apikey':sec,'Authorization':'Bearer '+sec}
+ sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];session=requests.Session();h={'apikey':sec,**({} if (sec).startswith("sb_secret_") else {"Authorization": "Bearer " + (sec)})}
  r=session.get(base+'/rest/v1/telegram_api_cache',headers=h,params={'cache_key':'eq.china_agent:owner_screen_full:2026-11-30:v1','select':'payload'},timeout=(10,60));r.raise_for_status();source=r.json()[0]['payload']
  before=next(c for c in source['campaigns'] if c['id']==42068228);bids={n['nm_id']:n['bids_kopecks']['search'] for n in before['nm_settings']}
  def wb(path,params):

@@ -30,7 +30,7 @@ jobs:
           from PIL import Image,ImageChops,ImageStat
           sb=os.environ['SUPABASE_URL'].rstrip('/')
           sk=os.environ['SUPABASE_SECRET_KEY']
-          sh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          sh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json'}
           wh={'Authorization':os.environ['WB_TOKEN_3']}
           host='https://content-api.wildberries.cn'
           nm=2245828239;article='362-CelineaBag-black'

@@ -4,7 +4,7 @@ from datetime import datetime,timezone
 ROOT='china_agent:owner_newgoods_othercolors30:v1'
 FAMILY=re.compile(r'Samanta|Samantha|Pamela|Leonie',re.I)
 def run():
- s=requests.Session();token=os.environ['WB_TOKEN_3'];base=os.environ['SUPABASE_URL'].rstrip('/');key=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':key,'Authorization':'Bearer '+key}
+ s=requests.Session();token=os.environ['WB_TOKEN_3'];base=os.environ['SUPABASE_URL'].rstrip('/');key=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)})}
  assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
  r=s.get('https://discounts-prices-api.wildberries.ru/api/v2/list/goods/filter',headers={'Authorization':token,'Cache-Control':'no-cache'},params={'limit':1000,'offset':0},timeout=55);r.raise_for_status();goods=r.json()['data']['listGoods'];assert len(goods)<1000
  selected=[g for g in goods if FAMILY.search(g.get('vendorCode',''))]

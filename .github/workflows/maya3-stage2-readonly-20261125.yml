@@ -70,6 +70,6 @@ jobs:
           else:out['moysklad']={'error':'missing_config'}
           out['status']='read_complete';out['completed_at']=datetime.now(timezone.utc).isoformat()
           sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY']
-          r=requests.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json','Prefer':'resolution=ignore-duplicates,return=minimal'},json={'cache_key':'maya3_stage2:20261125:readonly:v1','payload':out,'updated_at':out['completed_at'],'expires_at':'2099-01-01T00:00:00Z'},timeout=60)
+          r=requests.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json','Prefer':'resolution=ignore-duplicates,return=minimal'},json={'cache_key':'maya3_stage2:20261125:readonly:v1','payload':out,'updated_at':out['completed_at'],'expires_at':'2099-01-01T00:00:00Z'},timeout=60)
           r.raise_for_status()
           print('Read-only snapshots stored privately; no WB/MS business writes')

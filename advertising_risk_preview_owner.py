@@ -101,7 +101,7 @@ try:
    updated=json.loads(json.dumps(updated,ensure_ascii=False))
    report['prior_memory_sha256']=hashlib.sha256(json.dumps(original_memory,sort_keys=True).encode()).hexdigest()
    response=requests.post(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache',
-    headers={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY'],'Prefer':'resolution=merge-duplicates'},
+    headers={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])}),'Prefer':'resolution=merge-duplicates'},
     params={'on_conflict':'cache_key'},json=dict(cache_key=key,payload=updated,updated_at=datetime.now(timezone.utc).isoformat(),expires_at=(datetime.now(timezone.utc)+timedelta(days=365)).isoformat()),timeout=45)
    response.raise_for_status()
    after=read('telegram_api_cache',dict(cache_key='eq.'+key,select='payload',limit=1))[0]['payload']

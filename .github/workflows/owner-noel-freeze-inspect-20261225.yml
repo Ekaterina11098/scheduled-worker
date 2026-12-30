@@ -76,7 +76,7 @@ jobs:
            if path.exists():out[name]=path.read_text()
           now=datetime.datetime.now(datetime.timezone.utc).isoformat();key=os.environ['SUPABASE_SECRET_KEY']
           body={'cache_key':'owner_noel_clone_freeze:20261225:interfaces','payload':out,'updated_at':now,'expires_at':'2027-01-25T00:00:00Z'}
-          h={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          h={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
           with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
           print('Read-only policy interfaces inspected privately.')
           

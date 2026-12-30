@@ -12,7 +12,7 @@ def now():return datetime.now(timezone.utc).isoformat()
 def main():
  assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
  session=requests.Session();base=os.environ['SUPABASE_URL'].rstrip('/');assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
- sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];headers={'apikey':sec,'Authorization':'Bearer '+sec}
+ sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];headers={'apikey':sec,**({} if (sec).startswith("sb_secret_") else {"Authorization": "Bearer " + (sec)})}
  def dbget(key):
   r=session.get(base+'/rest/v1/telegram_api_cache',headers=headers,params={'cache_key':'eq.'+key,'select':'payload'},timeout=(10,60));r.raise_for_status();rows=r.json();return rows[0]['payload'] if rows else None
  def save(key,value,create=False):

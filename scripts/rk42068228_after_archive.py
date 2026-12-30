@@ -7,7 +7,7 @@ CABINET='token_3';CID=42068228;DAY='2026-11-29'
 def main():
  sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY']
  assert sb=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
- session=requests.Session();headers={'apikey':secret,'Authorization':'Bearer '+secret}
+ session=requests.Session();headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})}
  r=session.post(sb+'/rest/v1/rpc/cny_archive29',headers=headers,json={'op':'status','args':{}},timeout=30);r.raise_for_status()
  if r.json().get('status')!='complete':raise RuntimeError('Archive is not complete; do not start WB reads')
  wb=requests.Session();wb.headers['Authorization']=os.environ['WB_TOKEN_3']

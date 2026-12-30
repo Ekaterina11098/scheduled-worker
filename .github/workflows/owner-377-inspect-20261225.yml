@@ -87,7 +87,7 @@ jobs:
             found=[s for s in stores if s.get('id')==ident]
             if len(found)==1:run(label,lambda st=found[0]:read_store_report(g,st,goods))
           out['finished']=time.time()
-          key=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          key=os.environ['SUPABASE_SECRET_KEY'];headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
           body={'cache_key':'owner377:20261225:diagnosis','payload':out,'updated_at':datetime.datetime.now(datetime.timezone.utc).isoformat(),'expires_at':'2027-01-25T00:00:00Z'}
           with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=headers,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
           print('377 read-only diagnosis saved; stock writes0.')

@@ -5,7 +5,7 @@ KEY='china_agent:owner_noel_buyout_content30:v1'
 IDS={1473243910:'58-NoelBag-brown',1473243911:'59-NoelBag-grey',1473243906:'51-NoelBag-green',1473243902:'531-NoelBag-grey',1473243827:'56-NoelBag-cream',1473243894:'044-NoelBag-black'}
 def now():return datetime.now(timezone.utc).isoformat()
 def run():
- s=requests.Session();token=os.environ['WB_TOKEN_3'];sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':secret,'Authorization':'Bearer '+secret};wh={'Authorization':token}
+ s=requests.Session();token=os.environ['WB_TOKEN_3'];sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})};wh={'Authorization':token}
  o=dict(status='reading',started_at=now(),cards=[],reviews={},claims=[],errors=[],wb_writes=0,telegram_calls=0)
  def save():
   r=s.post(sb+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=dict(sh,Prefer='resolution=merge-duplicates,return=minimal'),json={'cache_key':KEY,'payload':o,'updated_at':now(),'expires_at':'2036-11-30T00:00:00Z'},timeout=50);r.raise_for_status()

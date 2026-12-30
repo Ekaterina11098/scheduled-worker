@@ -28,7 +28,7 @@ jobs:
           TOKEN=os.environ["CHINA_TELEGRAM_BOT_TOKEN"]
           def stamp():return datetime.datetime.now(datetime.timezone.utc).isoformat()
           def db(method,path,body=None,prefer=None):
-           h={"apikey":KEY,"Authorization":"Bearer "+KEY,"Content-Type":"application/json"}
+           h={"apikey":KEY,**({} if (KEY).startswith("sb_secret_") else {"Authorization": "Bearer " + (KEY)}),"Content-Type":"application/json"}
            if prefer:h["Prefer"]=prefer
            with urllib.request.urlopen(urllib.request.Request(URL+"/rest/v1/"+path,data=json.dumps(body).encode() if body is not None else None,headers=h,method=method),timeout=40) as r:
             data=r.read()

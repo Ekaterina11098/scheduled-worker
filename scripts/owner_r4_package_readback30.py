@@ -14,7 +14,7 @@ EX='china_agent:daily_ad_execution:v2:'+PID
 def now():return datetime.now(timezone.utc).isoformat()
 class IO:
  def __init__(self):
-  self.url=os.environ['SUPABASE_URL'].rstrip('/');self.key=os.environ['SUPABASE_SECRET_KEY'];self.token=os.environ['WB_TOKEN_3'];self.s=requests.Session();self.headers={'apikey':self.key,'Authorization':'Bearer '+self.key}
+  self.url=os.environ['SUPABASE_URL'].rstrip('/');self.key=os.environ['SUPABASE_SECRET_KEY'];self.token=os.environ['WB_TOKEN_3'];self.s=requests.Session();self.headers={'apikey':self.key,**({} if (self.key).startswith("sb_secret_") else {"Authorization": "Bearer " + (self.key)})}
  def row(self,k):
   r=self.s.get(self.url+'/rest/v1/telegram_api_cache',headers=self.headers,params={'cache_key':'eq.'+k,'select':'payload,updated_at'},timeout=60);r.raise_for_status();a=r.json();assert len(a)<=1;return a[0]if a else None
  def get(self,k):

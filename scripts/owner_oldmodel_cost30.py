@@ -6,7 +6,7 @@ from moysklad_warehouses import select_store
 KEY='china_agent:owner_oldmodel_cost30:v1'
 def now():return datetime.now(timezone.utc).isoformat()
 def run():
- s=requests.Session();rd=Reader();url=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':sk,'Authorization':'Bearer '+sk};mh={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
+ s=requests.Session();rd=Reader();url=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)})};mh={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
  def save(o):
   r=s.post(url+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=dict(sh,Prefer='resolution=merge-duplicates'),json={'cache_key':KEY,'payload':o,'updated_at':now(),'expires_at':'2036-11-30T00:00:00Z'},timeout=60);r.raise_for_status()
  o=dict(status='collecting',started_at=now(),rows=[],receipts=[],moysklad_writes=0,wb_writes=0,telegram_calls=0)

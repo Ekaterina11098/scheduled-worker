@@ -31,7 +31,7 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
            def redirect_request(self,*args,**kwargs):raise RuntimeError("Redirect blocked")
           op=urllib.request.build_opener(NoRedirect)
-          SH={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json"}
+          SH={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])}),"Content-Type":"application/json"}
           def get(key):
            req=urllib.request.Request(SB+"/rest/v1/telegram_api_cache?cache_key=eq."+urllib.parse.quote(ROOT+key,safe="")+"&select=payload",headers=SH)
            with op.open(req,timeout=60) as r:data=json.load(r)

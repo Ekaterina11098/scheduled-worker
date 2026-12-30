@@ -19,7 +19,7 @@ jobs:
         shell: python
         run: |
           import os,requests,time,datetime
-          sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':sk,'Authorization':'Bearer '+sk};wh={'Authorization':os.environ['WB_TOKEN_3']}
+          sb=os.environ['SUPABASE_URL'].rstrip('/');sk=os.environ['SUPABASE_SECRET_KEY'];sh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)})};wh={'Authorization':os.environ['WB_TOKEN_3']}
           def get(k):
            r=requests.get(sb+'/rest/v1/telegram_api_cache',headers=sh,params={'cache_key':'eq.'+k,'select':'payload'},timeout=40);r.raise_for_status();a=r.json();return a[0]['payload'] if a else None
           canonical=get('wb_content_protection:celeste:20261116:v1');expected={c['vendorCode']:c for c in canonical['cards']}

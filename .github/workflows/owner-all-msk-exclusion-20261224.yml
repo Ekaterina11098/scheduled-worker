@@ -70,7 +70,7 @@ jobs:
           out={'is_excluded_item':inspect.getsource(g.is_excluded_item),'read_stock_goods':inspect.getsource(m.read_stock_goods),'read_store_report':inspect.getsource(m.read_store_report)}
           now=datetime.datetime.now(datetime.timezone.utc).isoformat();key=os.environ['SUPABASE_SECRET_KEY']
           body={'cache_key':'owner_all_msk_zero_wb:20261224:exclusion','payload':out,'updated_at':now,'expires_at':'2027-01-24T00:00:00Z'}
-          h={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          h={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
           with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
           print('Read-only exclusion checks saved privately.')
           

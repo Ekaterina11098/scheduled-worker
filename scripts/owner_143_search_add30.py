@@ -27,7 +27,7 @@ def exact_membership(before,after,s,remove=False):
 def main():
  assert os.environ['GITHUB_REPOSITORY']=='Ekaterina11098/scheduled-worker' and os.environ['GITHUB_REF']=='refs/heads/main'
  session=requests.Session();base=os.environ['SUPABASE_URL'].rstrip('/');assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
- sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];h={'apikey':sec,'Authorization':'Bearer '+sec}
+ sec=os.environ['SUPABASE_SECRET_KEY'];token=os.environ['WB_TOKEN_3'];h={'apikey':sec,**({} if (sec).startswith("sb_secret_") else {"Authorization": "Bearer " + (sec)})}
  def db(method,key,value=None,create=False):
   assert key.startswith(ROOT) or key in [INPUT,PROPOSAL,'china_agent:verified_campaign_state:v1']
   if method=='GET':

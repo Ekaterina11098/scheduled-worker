@@ -23,7 +23,7 @@ def main():
     if allowed and not preview:
         q=urllib.parse.urlencode(dict(cache_key='eq.china_agent:price_publication_hold:'+str(now.date())+':v1',select='payload',limit=1))
         secret=os.environ['SUPABASE_SECRET_KEY']
-        req=urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?'+q,headers={'apikey':secret,'Authorization':'Bearer '+secret})
+        req=urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?'+q,headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})})
         with urllib.request.urlopen(req,timeout=30) as response:holds=json.load(response)
         if holds and holds[0]['payload'].get('status')=='held_by_owner' and holds[0]['payload'].get('owner_id')==5122667182:
             allowed=False;reason='owner_preview_only_no_telegram'
@@ -32,7 +32,7 @@ def main():
         updates=[update] # Only the brief recommendations are scheduled; control is explicit-only.
         q=urllib.parse.urlencode(dict(agent_id='eq.china',update_id='in.('+','.join(map(str,updates))+')',select='id,update_id,status,tool_trace',limit=3))
         secret=os.environ['SUPABASE_SECRET_KEY']
-        req=urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/business_agent_jobs?'+q,headers={'apikey':secret,'Authorization':'Bearer '+secret})
+        req=urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/business_agent_jobs?'+q,headers={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})})
         with urllib.request.urlopen(req,timeout=30) as response:jobs=json.load(response)
         if len(jobs)>len(updates) or len({j['update_id']for j in jobs})!=len(jobs):raise RuntimeError('Price report identity ambiguous')
         if len(jobs)==len(updates) and all(j['status']=='done'for j in jobs):

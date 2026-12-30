@@ -27,7 +27,7 @@ jobs:
                   raw=res.read()
                   if res.headers.get("Content-Encoding")=="gzip": raw=gzip.decompress(raw)
                   return json.loads(raw) if raw else None
-          sh={"Authorization":"Bearer "+token,"apikey":token,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
+          sh={**({} if (token).startswith("sb_secret_") else {"Authorization": "Bearer " + (token)}),"apikey":token,"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"}
           def save(payload):
               at=datetime.datetime.now(datetime.timezone.utc).isoformat()
               request(sb+"?on_conflict=cache_key",sh,"POST",{"cache_key":root+"result:v1","payload":dict(payload,at=at),"updated_at":at,"expires_at":"2027-11-28T00:00:00Z"})

@@ -25,7 +25,7 @@ jobs:
           tz=dt.timezone(dt.timedelta(hours=3)); now=lambda:dt.datetime.now(dt.timezone.utc)
           if now()>=dt.datetime(2026,12,24,12,0,tzinfo=dt.timezone.utc) or up.urlparse(base).hostname!='abxgjoqlddhtcmjcjwxw.supabase.co' or not sk or any(not t for t in tks) or tks[0]==tks[1]:raise SystemExit('Exact owner audit scope not available')
           root=base+'/rest/v1/telegram_api_cache'
-          dbh={'apikey':sk,'Authorization':'Bearer '+sk,'Content-Type':'application/json'}
+          dbh={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)}),'Content-Type':'application/json'}
           class NoRedirect(ur.HTTPRedirectHandler):
               def redirect_request(self,*_,**__): return None
           op=ur.build_opener(NoRedirect)

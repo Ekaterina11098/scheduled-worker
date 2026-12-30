@@ -29,7 +29,7 @@ def run():
  assert base=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
  def db(method,key,value=None,create=False):
   assert key.startswith(ROOT) or key in [INPUT,'china_agent:verified_campaign_state:v1']
-  h={'apikey':secret,'Authorization':'Bearer '+secret}
+  h={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})}
   if method=='GET':
    r=session.get(base+'/rest/v1/telegram_api_cache',headers=h,params={'cache_key':'eq.'+key,'select':'payload'},timeout=(10,60));r.raise_for_status();rows=r.json();return rows[0]['payload'] if rows else None
   h['Prefer']='resolution='+('ignore-duplicates' if create else 'merge-duplicates')+',return=representation'

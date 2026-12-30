@@ -73,7 +73,7 @@ jobs:
           stock=g.api('POST',g.WB_MARKET+'/api/v3/stocks/2126188',g.cabinet_tokens()[2],json={'chrtIds':ids},retry_read_network=True) if ids else None
           out=dict(cabinet='China',warehouse=2126188,observed_at=time.time(),cards=rows,stocks=stock,total_catalog=len(full),base=[dict(article=c.get('vendorCode'),nmID=c.get('nmID'),sizes=c.get('sizes')) for c in full if str(c.get('vendorCode') or '').strip().casefold()=='0-noelbag-green'])
           now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-          key=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
+          key=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'}
           body={'cache_key':'owner_noel_five:20261225:preview','payload':out,'updated_at':now,'expires_at':'2027-01-24T00:00:00Z'}
           with urllib.request.urlopen(urllib.request.Request(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache?on_conflict=cache_key',headers=h,data=json.dumps(body).encode()),timeout=60) as r:assert r.status<300
           print('Exact numbered card count:',len(rows),'; stock writes: 0')

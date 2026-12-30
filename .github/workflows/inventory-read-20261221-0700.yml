@@ -28,7 +28,7 @@ jobs:
           key='inventory_read:20261221:0700:v1'
           db=env['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
           sk=env['SUPABASE_SECRET_KEY']
-          auth={'apikey':sk,'Authorization':'Bearer '+sk}
+          auth={'apikey':sk,**({} if (sk).startswith("sb_secret_") else {"Authorization": "Bearer " + (sk)})}
           def get(k):
            r=requests.get(db,headers=auth,params={'cache_key':'eq.'+k,'select':'payload'},timeout=30)
            assert r.ok

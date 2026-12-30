@@ -34,7 +34,7 @@ jobs:
           PLAN='china_agent:loss_plan:v1:'
           url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache'
           key=os.environ['SUPABASE_SECRET_KEY']
-          headers={'apikey':key,'Authorization':'Bearer '+key,'Content-Type':'application/json'}
+          headers={'apikey':key,**({} if (key).startswith("sb_secret_") else {"Authorization": "Bearer " + (key)}),'Content-Type':'application/json'}
           def now():return datetime.now(timezone.utc).isoformat()
           def get(k):
            r=requests.get(url,headers=headers,params={'cache_key':'eq.'+k,'select':'payload'},timeout=40);r.raise_for_status();a=r.json();return a[0]['payload'] if a else None

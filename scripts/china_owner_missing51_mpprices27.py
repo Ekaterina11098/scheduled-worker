@@ -9,7 +9,7 @@ TOKEN=os.environ['MPSTATS_API_TOKEN'].strip()
 ROOT='china_agent:owner_missing51_mpprices27:v1'
 def now():return datetime.now(timezone.utc).isoformat()
 def db(method,params=None,body=None):
- r=requests.request(method,URL+'/rest/v1/telegram_api_cache',params=params,json=body,headers={'apikey':KEY,'Authorization':'Bearer '+KEY,'Prefer':'resolution=merge-duplicates'},timeout=45);r.raise_for_status();return r.json()if r.content else[]
+ r=requests.request(method,URL+'/rest/v1/telegram_api_cache',params=params,json=body,headers={'apikey':KEY,**({} if (KEY).startswith("sb_secret_") else {"Authorization": "Bearer " + (KEY)}),'Prefer':'resolution=merge-duplicates'},timeout=45);r.raise_for_status();return r.json()if r.content else[]
 def get(key):
  v=db('GET',{'cache_key':'eq.'+key,'select':'payload','limit':1});return v[0]['payload']if v else None
 def put(key,payload):

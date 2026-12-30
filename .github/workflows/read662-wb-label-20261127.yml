@@ -25,7 +25,7 @@ jobs:
           HOST='https://content-api.wildberries.cn'
           WH={'Authorization':os.environ['WB_TOKEN_3'],'Content-Type':'application/json'}
           SB=os.environ['SUPABASE_URL'].rstrip('/');SK=os.environ['SUPABASE_SECRET_KEY']
-          SH={'apikey':SK,'Authorization':'Bearer '+SK,'Content-Type':'application/json'}
+          SH={'apikey':SK,**({} if (SK).startswith("sb_secret_") else {"Authorization": "Bearer " + (SK)}),'Content-Type':'application/json'}
           KEY='label662:wb_read:20261127:v1'
           
           def now():return datetime.now(timezone.utc).isoformat()

@@ -35,7 +35,7 @@ jobs:
              raw=r.read()
              return json.loads(gzip.decompress(raw) if r.headers.get("Content-Encoding")=="gzip" else raw)
            except urllib.error.HTTPError as e: raise RuntimeError("Remote HTTP "+str(e.code)) from None
-          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json"}
+          sh={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])}),"Content-Type":"application/json"}
           mh={"Authorization":"Bearer "+os.environ["MOYSKLAD_API_TOKEN"],"Accept-Encoding":"gzip","Accept":"application/json;charset=utf-8"}
           # urllib does not decompress gzip automatically.
           # Keep gzip required by MoySklad.

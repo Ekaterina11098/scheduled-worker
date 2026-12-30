@@ -48,11 +48,11 @@ jobs:
              if attempt==3:raise
              delay=62
           def put(key,payload):
-           h={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"],"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
+           h={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])}),"Content-Type":"application/json","Prefer":"resolution=merge-duplicates,return=minimal"}
            req=urllib.request.Request(SB+"/rest/v1/telegram_api_cache?on_conflict=cache_key",headers=h,method="POST",data=json.dumps({"cache_key":ROOT+key,"payload":payload,"updated_at":now(),"expires_at":"2099-01-01T00:00:00Z"}).encode())
            with op.open(req,timeout=60) as r:assert r.status in (200,201,204)
           def get(key):
-           h={"apikey":os.environ["SUPABASE_SECRET_KEY"],"Authorization":"Bearer "+os.environ["SUPABASE_SECRET_KEY"]}
+           h={"apikey":os.environ["SUPABASE_SECRET_KEY"],**({} if (os.environ["SUPABASE_SECRET_KEY"]).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ["SUPABASE_SECRET_KEY"])})}
            req=urllib.request.Request(SB+"/rest/v1/telegram_api_cache?cache_key=eq."+ROOT+key+"&select=payload",headers=h)
            with op.open(req,timeout=60) as r:data=json.loads(r.read())
            assert len(data)==1

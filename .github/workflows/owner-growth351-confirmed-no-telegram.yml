@@ -56,7 +56,7 @@ jobs:
         shell: python
         run: |
           import os,requests,hashlib
-          r=requests.get(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache',headers={'apikey':os.environ['SUPABASE_SECRET_KEY'],'Authorization':'Bearer '+os.environ['SUPABASE_SECRET_KEY']},params={'cache_key':'eq.china_agent:owner_growth351_apply:v1:source','select':'payload'},timeout=45)
+          r=requests.get(os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/telegram_api_cache',headers={'apikey':os.environ['SUPABASE_SECRET_KEY'],**({} if (os.environ['SUPABASE_SECRET_KEY']).startswith("sb_secret_") else {"Authorization": "Bearer " + (os.environ['SUPABASE_SECRET_KEY'])})},params={'cache_key':'eq.china_agent:owner_growth351_apply:v1:source','select':'payload'},timeout=45)
           r.raise_for_status();code=r.json()[0]['payload']['code']
           assert hashlib.sha256(code.encode()).hexdigest()=='4f47b46e0d9e47b116b09411c6b82b09dcbf1e409923ceff8d8a8a623b7dc637'
           exec(compile(code,'owner-preview-no-marketplace-writes','exec'),{'__name__':'__main__'})

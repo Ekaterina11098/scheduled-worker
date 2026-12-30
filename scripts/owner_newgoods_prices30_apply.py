@@ -6,7 +6,7 @@ KEY='china_agent:owner_newgoods_prices30_apply:v1'
 TARGETS=[(2361542982,'366-SamantaBag-black',608),(2361543285,'367-SamantaBag-coffee',608),(2361543194,'368-SamantaBag-darkred',608),(2361543691,'369-PamelaBag-black',517),(2361542914,'370-PamelaBag-coffee',517),(2361543016,'371-PamelaBag-darkred',517),(2361543301,'372-LeonieBag-black',503),(2361543362,'373-LeonieBag-darkred',503),(2361543225,'374-LeonieBag-green',503),(1473245494,'143-ReginaBag-black',518)]
 def now():return datetime.now(timezone.utc).isoformat()
 def run():
- s=requests.Session();sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':secret,'Authorization':'Bearer '+secret};wh={'Authorization':os.environ['WB_TOKEN_3']};base='https://discounts-prices-api.wildberries.ru'
+ s=requests.Session();sb=os.environ['SUPABASE_URL'].rstrip('/');secret=os.environ['SUPABASE_SECRET_KEY'];h={'apikey':secret,**({} if (secret).startswith("sb_secret_") else {"Authorization": "Bearer " + (secret)})};wh={'Authorization':os.environ['WB_TOKEN_3']};base='https://discounts-prices-api.wildberries.ru'
  assert sb=='https://abxgjoqlddhtcmjcjwxw.supabase.co'
  def getcache(k):
   r=s.get(sb+'/rest/v1/telegram_api_cache',headers=h,params={'cache_key':'eq.'+k,'select':'payload'},timeout=50);r.raise_for_status();v=r.json();return v[0]['payload'] if v else None
