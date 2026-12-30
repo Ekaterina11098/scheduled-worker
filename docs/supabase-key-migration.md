@@ -3,7 +3,7 @@
 ## Verified live
 
 - GitHub Actions `SUPABASE_SECRET_KEY` is already `sb_secret_…`. Read-only checks of `telegram_api_cache`, `analytics_snapshots`, and `telegram_jobs` returned HTTP 200. No table data or key values were printed. Run: https://github.com/Ekaterina11098/scheduled-worker/actions/runs/52687763784
-- All 31 deployed Edge Functions were inspected. Active functions already prefer the runtime `SUPABASE_SECRET_KEYS` map except `ozon-analytics-daily`, now migrated and deployed as version 9.
+- All 31 deployed Edge Functions were inspected. The initial pass migrated `ozon-analytics-daily` to version 9. A follow-up external-connection audit found three additional legacy-first selections in `label-catalog`, `content-photo-clock`, and `content-photo-google-auth`; those were corrected and deployed as versions 5, 3 and 4.
 - The authenticated, read-only Ozon probe returned `key_type=new_secret`, `read_http=200`. It does not claim a collection lease, call Ozon, or write report data. Caller authentication remains unchanged.
 - Existing database schedules use their own bridge tokens from Vault. Their schedules and authentication have not been changed.
 - Current private VESCHI_AI database clients already handle the modern server key. No source pins were changed.
@@ -22,3 +22,5 @@ Ozon source and offline authentication tests are in `supabase/functions/ozon-ana
 - The initial read-only canary used a nonexistent table name and failed with 404 after two successful reads. It was corrected to `telegram_jobs`; the second run passed. This was a probe error, not a production database outage.
 - Legacy keys have not been revoked. Source fallbacks and retired 404/410 functions remain. External installations whose runtime settings cannot be inspected are not evidence of completed migration; verify them before disabling legacy keys project-wide.
 - Previous Ozon collection timeouts observed on December 29 predate this deployment. This change verifies database authentication, not Ozon source availability or missing paid analytics metrics.
+
+Follow-up external audit: Google Apps Script uses Google identity tokens, and the published Streamlit app was verified with a modern-key HTTP 200 read. Legacy API keys remain enabled: final deactivation was blocked by automatic safety review pending explicit owner confirmation. See the private VESCHI_AI external audit for details.
