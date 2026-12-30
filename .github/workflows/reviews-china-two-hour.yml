@@ -67,3 +67,5 @@ jobs:
           name: owner-encrypted-china-review-receipts
           path: ${{ runner.temp }}/stock-deploy-proof
           retention-days: 90
+
+# Recover the missed December 30 collection; existing cabinet locks and durable duplicate checks apply.
