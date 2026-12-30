@@ -96,8 +96,11 @@ for cabinet,case in CASES.items():
   try:
    state=db.get(m.PREFIX+sid)
    res=full_check(worker,state,sid)
-   if res.get("status")=="complete" and res.get("quantity")!=qty:
-    res.setdefault("issues",[]).append("quantity_differs_from_WB_raw_order_count")
+   picking=db.get("fbs_document_chain:china:picking_scope:v1:"+sid)
+   res["picking_count"]=(picking or {}).get("picking_count")
+   res["excluded"]=(picking or {}).get("excluded",[])
+   if res.get("status")=="complete" and res.get("quantity")!=res["picking_count"]:
+    res.setdefault("issues",[]).append("quantity_differs_from_WB_effective_picking_count")
    res.update({"cabinet":cabinet,"supply":sid,"expected_raw_orders":qty})
   except Exception as e:res={"cabinet":cabinet,"supply":sid,"expected_raw_orders":qty,"status":"audit_failed","issues":[str(e)]}
   reports.append(res)
