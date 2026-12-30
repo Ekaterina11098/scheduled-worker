@@ -32,7 +32,7 @@ class Tests(unittest.TestCase):
     def selected(self):
         self.handle('v2','select')
         return self.repo.get('cards',self.token)['nonce']
-    def test_repeated_rework_click_is_acknowledged_without_second_edit_or_publication(self):
+    def test_repeated_rework_click_preserves_current_state_without_publication(self):
         self.receiver.receive(self.update('edit','first-edit'),'secret')
         self.tg.calls=[]
         result=self.receiver.receive(self.update('edit','second-edit'),'secret')
@@ -40,7 +40,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(result['result']['decision'],'rework')
         self.assertEqual(self.repo.get('cards',self.token)['status'],'rework')
         self.assertEqual(self.repo.count('intents'),0)
-        self.assertEqual([m for m,p in self.tg.calls],['answerCallbackQuery'])
+        self.assertEqual([m for m,p in self.tg.calls],['editMessageText','answerCallbackQuery'])
+        self.assertEqual(self.tg.calls[0][1]['message_id'],101)
     def test_choice_does_not_publish(self):
         self.selected();self.assertEqual(self.repo.count('intents'),0)
     def test_exact_confirmation(self):

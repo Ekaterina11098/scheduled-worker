@@ -136,3 +136,5 @@ jobs:
 # Cabinets restart independently; an exited IP process never waits on other cabinets.
 
 # Protect approved delivery from ingress outages and reconcile one owner-authorized unknown write.
+
+# Repeated rework keeps the existing bound Telegram message and never creates publication.
