@@ -1,0 +1,125 @@
+name: China restore owner approved verified characteristics
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-restore-attributes-dec30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  restore:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Owner approved restore verified archived card attributes Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,time,datetime as dt,copy,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          deadline=dt.datetime.fromisoformat('2026-12-30T08:30:00+00:00')
+          assert dt.datetime.fromisoformat('2026-12-30T07:19:00+00:00')<=dt.datetime.now(dt.timezone.utc)<deadline
+          c=Cache();w=WB();validate_identity(c,w)
+          base='china_agent:owner_content_restore:v1:dec30-verified-attributes'
+          approval='Sentinel_f2330f4420c0819192d2ff8de5e8dc99'
+          targets=json.loads("[{\"nm\":1473244982,\"vendor\":\"013-ErminiaBag-beige\",\"updatedAt\":\"2026-12-30T07:10:56.889578Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photos 1–4 show woven grain leather and shoulder strap; exact description crossbody. Historical length105 not independently confirmed.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1604165742,\"vendor\":\"016-MelanieBag-brown\",\"updatedAt\":\"2026-12-23T11:08:23.450118Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"вечерняя мода\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[85571,null,[\"фирменный пыльник\"]]],\"evidence\":\"Own photos and explicit description grain leather crossbody; current kit names branded dust bag only.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244990,\"vendor\":\"020-AdeleBag-black\",\"updatedAt\":\"2026-12-30T07:10:56.889611Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130]],\"evidence\":\"Own photo3 explicitly up to130; grain, crossbody. Archive105 obsolete.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244991,\"vendor\":\"021-AdeleBag-brown\",\"updatedAt\":\"2026-12-30T07:10:55.889618Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"маленькая сумка с молнией на длинном ремешке\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130]],\"evidence\":\"Own photo3 up to130; grain, zipper and long strap, explicit own description.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244983,\"vendor\":\"022-AlessiaBag-grey\",\"updatedAt\":\"2026-12-15T11:18:47.959672Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"маленькая сумка на плечо\"]],[23796,null,[\"повседневная\",\"офис\",\"вечерняя мода\"]],[690,null,[\"на плечо\",\"на запястье\",\"Через плечо\"]]],\"evidence\":\"Own gallery and current description confirms clutch, shoulder and wrist strap; archived105 conflicts current description67–128; hold exact length until separate confirmation.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244988,\"vendor\":\"024-SilviaBag-gray\",\"updatedAt\":\"2026-12-30T07:10:56.889604Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"с наружным карманом на кнопке\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130]],\"evidence\":\"Own photo3 up to130; photo4 exterior snap pocket; description grain.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":2371453248,\"vendor\":\"042-EvaBag-brown\",\"updatedAt\":\"2026-12-30T07:10:56.889652Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"гладкая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own gallery shows smooth leather and crossbody strap; no exact length.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244987,\"vendor\":\"110-GretaBag-beige\",\"updatedAt\":\"2026-12-30T07:10:56.889597Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130]],\"evidence\":\"Own photo3 up to130; grain and crossbody, omit unsupported historical детская форма.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1900197978,\"vendor\":\"145-FlorenceBag-black\",\"updatedAt\":\"2026-12-30T07:10:56.889646Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"гладкая\"]],[115112,null,[\"сумка женская из натуральной кожи\"]],[23796,null,[\"повседневная\",\"офис\",\"вечерняя мода\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130],[85571,null,[\"фирменный пыльник\"]]],\"evidence\":\"Own photo3 up to130 confirmed, smooth body; current kit branded dust bag.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473243443,\"vendor\":\"238-KendraBag-ginger\",\"updatedAt\":\"2026-12-30T07:10:56.889554Z\",\"attrs\":[[23796,null,[\"повседневная\",\"офис\"]]],\"evidence\":\"Own current design and description everyday/office; historical packaging 'сумка' is not packaging.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473243444,\"vendor\":\"253-SadieBag-ginger\",\"updatedAt\":\"2026-12-30T07:10:56.889561Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"гладкая\",\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"вечерняя мода\",\"городской\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo2/4 show smooth flap and grain body; two straps retain existing kit pending physical check. Historical weight529/length134 not independently confirmed.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473243440,\"vendor\":\"28-FabiaBag-black\",\"updatedAt\":\"2026-12-30T07:10:56.889547Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"зернистая\",\"тиснение под рептилию\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo and current description explicitly embossed reptile + grain leather; preserve all dimensions/kit physical hold.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242761,\"vendor\":\"286-MatildaBag-beige\",\"updatedAt\":\"2026-12-30T07:10:56.889488Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\",\"вечерняя мода\",\"городской\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo and description grain leather crossbody. No exact length.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242753,\"vendor\":\"29-JaniceBag-brown\",\"updatedAt\":\"2026-12-30T07:10:56.889438Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"Кросс-боди\"]],[23796,null,[\"офис\",\"повседневная\",\"городской\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo3 two straps, photo2/4 grain; current kit2 preserved. No exact length.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242762,\"vendor\":\"35-ElsaBag-brown\",\"updatedAt\":\"2026-12-23T11:08:23.450035Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo and description grain leather crossbody strap. Retain newly existing purpose/packing.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242758,\"vendor\":\"40-MichelleBag-grey\",\"updatedAt\":\"2026-12-30T07:10:56.88948Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"зернистая\",\"гладкая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"перекидной верх с замком\",\"с короткой ручкой\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo4 confirms smooth flap and grain bottom, short handle and clasp; two straps shown but kit confirmation withheld.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244986,\"vendor\":\"48-KolliBag-green\",\"updatedAt\":\"2026-12-30T07:10:56.889589Z\",\"attrs\":[[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\"]],[23796,null,[\"повседневная\"]]],\"evidence\":\"Own closeup and description grain crossbody. Archived no model/strap-purpose to restore.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244996,\"vendor\":\"560-HelgaBag-ginger\",\"updatedAt\":\"2026-12-30T07:10:56.889627Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"замша\"]],[115112,null,[\"серебристая фурнитура\",\"Сумка из натуральной кожи\"]],[23796,null,[\"повседневная\",\"офис\",\"городской\"]],[690,null,[\"на плечо\",\"на запястье\",\"Через плечо\"]]],\"evidence\":\"Own suede and silver hardware photos, shoulder and wrist loop; keep existing kit pending physical confirmation.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473244997,\"vendor\":\"568-HelgaBag-black\",\"updatedAt\":\"2026-12-30T07:10:56.889634Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"замша\"]],[115112,null,[\"серебристая фурнитура\",\"Сумка из натуральной кожи\"]],[23796,null,[\"повседневная\",\"офис\",\"городской\"]],[690,null,[\"на плечо\",\"на запястье\",\"Через плечо\"]]],\"evidence\":\"Own suede and silver hardware photos, shoulder and wrist loop; keep existing kit pending physical confirmation.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242756,\"vendor\":\"84-CamilaBag-green\",\"updatedAt\":\"2026-12-30T07:10:56.889458Z\",\"attrs\":[[59122,null,[\"кросс-боди\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"сумка с перекидным верхом на кнопке маленькая\"]],[23796,null,[\"повседневная\",\"офис\"]],[690,null,[\"на плечо\",\"Через плечо\"]]],\"evidence\":\"Own photo and text grain crossbody snap flap. No exact length.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242757,\"vendor\":\"88-BlairBag-beige\",\"updatedAt\":\"2026-12-23T11:08:23.450014Z\",\"attrs\":[[59122,null,[\"рюкзак\"]],[13,null,[\"гладкая\"]],[115112,null,[\"рюкзак из натуральной кожи\"]],[23796,null,[\"повседневная\",\"офис\"]]],\"evidence\":\"Own title, description and photos unmistakable smooth leather backpack; evening and favorite heroes excluded.\",\"photo\":[1,2,3,4],\"subject\":50},{\"nm\":1473242754,\"vendor\":\"98-EmmaBag-ginger\",\"updatedAt\":\"2026-12-30T07:10:56.88945Z\",\"attrs\":[[59122,null,[\"на плечо\"]],[13,null,[\"зернистая\"]],[115112,null,[\"женская сумка из натуральной кожи\",\"сумка через плечо\",\"с ручкой\"]],[690,null,[\"на плечо\",\"Через плечо\"]],[354117,null,130]],\"evidence\":\"Own photo3 up to130 (archive105 obsolete), actual structured top handle shoulder bag, not a flat clutch/envelope; photo2 grain.\",\"photo\":[1,2,3,4],\"subject\":50}]")
+          assert len(targets)==22 and sum(len(x['attrs']) for x in targets)==108 and len({x['nm'] for x in targets})==22
+          assert c.create(base+':started',{'observed_at':stamp(),'approval':approval,'targets':targets}),'Already started'
+          snapshots={}
+          for page in range(1,6):
+           for row in c.get('china_agent:owner_readonly:v1:dec29-listing-audit0901:page:'+str(page))['rows']:snapshots[int(row['nmID'])]=row
+          latest={}
+          for p in range(1,5):
+           for n in range(1,6):
+            data=c.get('china_agent:owner_readonly:v1:dec30-attribute-integrity:page:'+str(p)+':'+str(n))
+            for row in json.loads(data['serialized']):latest[int(row['nmID'])]=row
+          tail=c.get('china_agent:owner_readonly:v1:dec30-attribute-integrity-tail:result')
+          assert tail['status']=='complete' and not tail['missing_remaining']
+          for p in range(1,(tail['count']+14)//15+1):
+           data=c.get('china_agent:owner_readonly:v1:dec30-attribute-integrity-tail:page:'+str(p))
+           for row in json.loads(data['serialized']):latest[int(row['nmID'])]=row
+          assert set(snapshots)==set(latest) and len(latest)==459
+          h={'Authorization':os.environ['WB_TOKEN_3']};root='https://content-api.wildberries.cn'
+          def read(nm,vendor,subject):
+           for attempt in range(3):
+            try:
+             r=requests.post(root+'/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'textSearch':str(nm),'withPhoto':-1},'cursor':{'limit':100}}},timeout=(12,45),allow_redirects=False)
+             if r.status_code==200:
+              found=[x for x in r.json()['cards'] if x['nmID']==nm and x['vendorCode']==vendor]
+              if len(found)==1 and found[0]['subjectID']==subject:return found[0]
+             if r.status_code not in (200,429,500,502,503,504,522) or attempt==2:raise RuntimeError('Content read HTTP '+str(r.status_code))
+            except requests.RequestException:
+             if attempt==2:raise
+            time.sleep(8*(attempt+1))
+          def charmap(card):return {x['id']:x['value'] for x in card['characteristics']}
+          def projection(x):
+           return {k:x.get(k) for k in ('nmID','vendorCode','imtID','subjectID','brand','title','description','needKiz','dimensions','sizes','photos','video','tags','documents','excludeDocuments','gtin')}|{'characteristics':{str(k):v for k,v in charmap(x).items()}}
+          md=requests.get(root+'/content/v2/object/charcs/50',headers=h,timeout=(12,45),allow_redirects=False)
+          assert md.status_code==200
+          metadata={x['charcID']:x for x in md.json()['data']}
+          outlist=[]
+          for t in targets:
+           vendor,nm,subject=t['vendor'],t['nm'],t['subject'];key=base+':'+str(nm);sent=False
+           out={'approval':approval,'nmID':nm,'vendorCode':vendor,'wb_writes':0}
+           try:
+            assert dt.datetime.now(dt.timezone.utc)<deadline
+            assert c.get(key+':started') is None and c.get(key+':submission') is None,'Already attempted; do not repeat'
+            pre=read(nm,vendor,subject);p=projection(pre);actual=charmap(pre);snap=snapshots[nm];prior=latest[nm]
+            assert pre['updatedAt']==t['updatedAt']==prior['updatedAt'],'Card changed after latest read; no write'
+            assert actual==charmap(prior) and pre['imtID']==prior['imtID'] and pre['vendorCode']==prior['vendorCode'],'Current characteristics or linkage changed; no write'
+            assert pre['photos']==snap['photos'] and pre['sizes']==snap['sizes'],'Source gallery or barcode changed; no write'
+            assert not (pre.get('documents') or {}).get('items',[]) and not pre.get('gtin') and not pre.get('excludeDocuments'),'Permits or GTIN present; use editor instead'
+            size=pre['sizes'];assert len(size)>=1 and all(s['chrtID'] and s['skus'] for s in size)
+            dim=pre['dimensions'];assert dim.get('isValid') and all(dim[k]>0 for k in ('width','height','length','weightBrutto'))
+            for photo in t['photo']:
+             assert len(pre['photos'])>=photo and pre['photos'][photo-1]['c516x688'].endswith(f'/{nm}/images/c516x688/{photo}.webp')
+            new=copy.deepcopy(actual)
+            assert set(actual)<=set(metadata),'Existing field not in current schema'
+            for num,old,value in t['attrs']:
+             assert num not in actual and old is None,'Field no longer absent; no write'
+             assert num in metadata
+             if isinstance(value,list):assert metadata[num]['charcType']==1 and metadata[num]['maxCount']>=len(value),'Field type/count conflict'
+             else:assert metadata[num]['charcType']==4 and metadata[num]['unitName']=='см','Length unit conflict'
+             new[num]=value
+            assert all(new[k]==actual[k] for k in actual) and set(new)-set(actual)=={v[0] for v in t['attrs']}
+            req={k:pre[k] for k in ('nmID','vendorCode','brand','title','description')}
+            req['dimensions']={k:dim[k] for k in ('width','height','length','weightBrutto')}
+            req['characteristics']=[{'id':k,'value':v} for k,v in new.items()]
+            req['sizes']=[{k:s[k] for k in ('chrtID','skus','techSize','wbSize') if k in s and (k!='wbSize' or s[k])} for s in size]
+            assert c.create(key+':started',{'observed_at':stamp(),'nmID':nm,'approval':approval,'target':t}),'Already started; do not repeat'
+            c.put(key+':before',{'observed_at':stamp(),'projection':p,'body':req})
+            sent=True
+            rr=requests.post(root+'/content/v2/cards/update',headers=h,json=[req],timeout=(15,55),allow_redirects=False)
+            out.update(wb_writes=1,request_at=stamp(),http=rr.status_code,response=rr.text[:2000])
+            c.put(key+':submission',out)
+            if rr.status_code!=200 or rr.json().get('error'):
+             out.update(status='rejected',observed_at=stamp());c.put(key+':result',out);outlist.append(out);break
+            want=copy.deepcopy(p);want['characteristics']={str(k):v for k,v in new.items()}
+            for n in range(20):
+             time.sleep(8 if n<3 else 15)
+             post=read(nm,vendor,subject);received=projection(post)
+             if received==want:
+              out.update(status='verified',observed_at=stamp(),updatedAt=post.get('updatedAt'),changes=t,unchanged_fields=True,fields_added=len(t['attrs']))
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+             if received['characteristics']==want['characteristics']:
+              out.update(status='unexpected_peer_fields',observed_at=stamp(),different=[k for k in want if want[k]!=received.get(k)])
+              c.put(key+':after',{'observed_at':stamp(),'projection':received});break
+            else:out.update(status='pending_unverified',observed_at=stamp())
+            c.put(key+':result',out);outlist.append(out)
+            if out['status']!='verified':break
+           except Exception as e:
+            out.update(status='blocked_or_uncertain',observed_at=stamp(),wb_writes=int(sent),error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+            c.put(key+':result',out);outlist.append(out)
+            if sent or isinstance(e,requests.RequestException):break
+            continue
+          c.put(base+':result',{'status':'verified' if len(outlist)==len(targets) and all(x['status']=='verified' for x in outlist) else 'partial','observed_at':stamp(),'count':len(outlist),'wb_writes':sum(x['wb_writes'] for x in outlist),'verified':sum(x['status']=='verified' for x in outlist),'fields_added':sum(x.get('fields_added',0) for x in outlist),'results':outlist})
+          print('Complete verified corrections: ',sum(x['status']=='verified' for x in outlist))
+          PY
