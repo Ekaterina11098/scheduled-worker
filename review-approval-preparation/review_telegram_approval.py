@@ -177,7 +177,13 @@ class Approval:
                 result={'decision':'held','publication_created':False}
             else:
                 if action in ('p1','p2'):
-                    if card['status'] not in ('awaiting','selected'):raise Rejected('Card not approvable')
+                    if card['status']=='rework':
+                        if self.repo.pg:
+                            revision=self.repo.execute("SELECT 1 FROM {p}events WHERE starts_with(id,'edit:') AND payload::jsonb->>'token'=? LIMIT 1",(token,)).fetchone()
+                        else:
+                            revision=any(k.startswith('edit:') and json.loads(v).get('token')==token for k,v in self.repo.execute('SELECT id,payload FROM {p}events').fetchall())
+                        if revision:raise Rejected('Revision already requested; use its new card')
+                    if card['status'] not in ('awaiting','selected','rework'):raise Rejected('Card not approvable')
                     selected=int(action[-1])-1
                     if selected>=len(card['texts']):raise Rejected('Variant unavailable')
                     card.update(selected=selected,nonce=None)

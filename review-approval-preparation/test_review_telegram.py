@@ -42,6 +42,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.repo.count('intents'),0)
         self.assertEqual([m for m,p in self.tg.calls],['editMessageText','answerCallbackQuery'])
         self.assertEqual(self.tg.calls[0][1]['message_id'],101)
+    def test_exact_publish_can_cancel_rework_before_any_edit_instruction(self):
+        self.handle('edit','edit-before-publish')
+        result=self.handle('p1','explicit-publish')
+        self.assertEqual(result['result']['decision'],'approved')
+        self.assertEqual(self.repo.count('intents'),1)
+        self.assertEqual(self.repo.get('intents',result['result']['intent_id'])['answer'],'Ответ один')
+        self.handle('p1','repeated-publish');self.assertEqual(self.repo.count('intents'),1)
+    def test_publish_from_rework_cannot_bypass_submitted_edit_instruction(self):
+        self.handle('edit','edit-before-instruction')
+        self.a.record_edit(self.token,'11','22',101,'Измените ответ')
+        with self.assertRaises(Rejected):self.handle('p1','publish-old-text')
+        self.assertEqual(self.repo.count('intents'),0)
     def test_choice_does_not_publish(self):
         self.selected();self.assertEqual(self.repo.count('intents'),0)
     def test_exact_confirmation(self):

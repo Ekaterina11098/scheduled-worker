@@ -63,7 +63,7 @@ jobs:
           REVIEW_BACKUP_OBSERVE_INDEX: '1'
           REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-backup-cache/state.aes
           REVIEW_WORKER_CABINET: ${{ matrix.cabinet }}
-          REVIEW_WORKER_SECONDS: '120' # Verify the first listener handoff before restoring 25-minute sessions.
+          REVIEW_WORKER_SECONDS: '1500' # Continuous listener; final job hands off without depending on cron.
           PYTHONPATH: ${{ github.workspace }}/private-source
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -136,5 +136,3 @@ jobs:
 # Cabinets restart independently; an exited IP process never waits on other cabinets.
 
 # Protect approved delivery from ingress outages and reconcile one owner-authorized unknown write.
-
-# Repeated rework keeps the existing bound Telegram message and never creates publication.
