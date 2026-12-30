@@ -1,0 +1,86 @@
+name: China holiday campaign status check 31 Dec 0001 read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-holiday-status-dec31-0001.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China holiday campaign status Dec31 0001'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp, projection
+          KEY='china_agent:owner_readonly:v1:dec31-holiday-status0001'
+          c=Cache();w=WB()
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T21:01:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T21:25:00+00:00')
+          if not c.create(KEY+':started',dict(read_only=True,wb_writes=0,observed_at=stamp(),workflow_run=os.environ['GITHUB_RUN_ID'])):raise SystemExit('Existing read')
+          out=dict(observed_at=stamp(),wb_writes=0,local_pc_required=False,read_only=True,http=[],workflow_run=os.environ['GITHUB_RUN_ID'])
+          def read(path,body=None):
+              assert path.split('?')[0] in ('/adv/v1/promotion/count','/api/advert/v2/adverts','/api/advert/v2/budget')
+              assert (body is not None)==(path=='/api/advert/v2/budget')
+              time.sleep(1.3)
+              r=requests.request('POST' if body is not None else 'GET','https://advert-api.wildberries.cn'+path,headers={'Authorization':w.token},json=body,timeout=(10,40),allow_redirects=False)
+              out['http'].append(dict(endpoint=path.split('?')[0],status=r.status_code))
+              if r.status_code!=200:raise RuntimeError('WB '+path.split('?')[0]+' HTTP '+str(r.status_code))
+              return r.json()
+          def inventory():
+              raw=read('/adv/v1/promotion/count')
+              assert isinstance(raw.get('adverts'),list)
+              result={}
+              for g in raw['adverts']:
+                  rows=g['advert_list'];assert isinstance(rows,list) and g['count']==len(rows)
+                  for row in rows:
+                      key=str(row['advertId']);assert key not in result
+                      result[key]=int(g['status'])
+              assert raw.get('all',len(result))==len(result)
+              return result
+          try:
+              validate_identity(c,w)
+              old=c.get('china_agent:owner_holiday_pause:2026-12-29-0858:v1:after');assert old and len(old['inventory'])==42
+              inv=inventory()
+              out.update(inventory=inv,active=sorted(k for k,v in inv.items() if v==9),paused=sorted(k for k,v in inv.items() if v==11),inventory_same=inv==old['inventory'])
+              ids=sorted(int(k) for k,v in inv.items() if v in (4,7,8,9,11))
+              details={}
+              for i in range(0,len(ids),40):
+                  data=read('/api/advert/v2/adverts?ids='+','.join(map(str,ids[i:i+40])))['adverts']
+                  for row in data:
+                      k=str(row['id']);assert k not in details and row['currency']=='CNY'
+                      details[k]=row
+              assert set(details)==set(map(str,ids))
+              assert all(int(details[k]['status'])==inv[k] for k in details)
+              def stable(x):
+                  p=projection(x);p.pop('status');return p
+              comparisons=[]
+              for k,v in old['config'].items():
+                  if k not in details:comparisons.append(dict(id=k,same=False,old_nms=len(v['nm_settings']),new_nms=None));continue
+                  comparisons.append(dict(id=k,same=stable(v)==stable(details[k]),old_nms=len(v['nm_settings']),new_nms=len(details[k]['nm_settings'])))
+              out.update(detail_count=len(details),currency='CNY',config_check=comparisons,status_detail_matches=True)
+              for i in range(0,len(ids),15):
+                  c.put(KEY+':detail:'+str(i//15+1),{k:details[k] for k in map(str,ids[i:i+15])})
+              bids=sorted(int(k) for k,v in inv.items() if v in (4,9,11));b={}
+              for i in range(0,len(bids),40):
+                  for row in read('/api/advert/v2/budget',dict(advertIds=bids[i:i+40]))['adverts']:
+                      k=str(row['advertId']);assert k not in b and row['currency']=='CNY'
+                      b[k]=row
+              assert set(b)==set(map(str,bids))
+              out.update(budgets=b,budget_before=old['budgets'],budget_delta={k:b[k]['total']-v['total'] for k,v in old['budgets'].items() if k in b},status='verified')
+          except Exception as e:
+              out.update(status='partial' if 'inventory' in out else 'blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp()
+          c.put(KEY+':result',out)
+          print('Read only holiday verification:',out['status'],'active',len(out.get('active',[])) if 'inventory' in out else 'unknown')
+          PY
