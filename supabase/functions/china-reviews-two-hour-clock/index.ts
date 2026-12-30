@@ -1,4 +1,5 @@
 import postgres from 'https://deno.land/x/postgresjs@v3.4.5/mod.js';
+import { checkMorning } from './morning.mjs';
 import { dueSlot, completeBoth } from './policy.mjs';
 const expected='3af262a9e683f61e876fcbe7cf076db728d4b4f1515c7f554f702303990638db';
 Deno.serve(async req=>{
@@ -12,6 +13,7 @@ Deno.serve(async req=>{
  try{
   let body={};try{body=await req.json();}catch{}
   const now=new Date(),slot=dueSlot(now),day=slot.slice(0,10);
+  await checkMorning(sql,now,body.verify===true);
   const ids=['reviews-china-two-hour:'+day,'reviews-china-two-hour:'+day+':summary:'+slot,'questions-china-two-hour:'+day,'questions-china-two-hour:'+day+':summary:'+slot];
   const rows=await sql`select id,payload from review_approval.events where id=any(${ids}::text[])`;
   const value=id=>{const p=rows.find(r=>r.id===id)?.payload??{};return typeof p==='string'?JSON.parse(p):p;};
