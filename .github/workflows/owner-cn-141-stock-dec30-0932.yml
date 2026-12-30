@@ -1,0 +1,44 @@
+name: China 141 Pamela Moscow publication read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-141-stock-dec30-0932.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only 141 Pamela Moscow publication Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:dec30-141-msk-stock0932'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T07:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB()); h={'Authorization':os.environ['WB_TOKEN_3']};root='https://marketplace-api.wildberries.cn'
+          out={'wb_writes':0,'observed_at':stamp(),'nmID':1473245492,'chrtID':2205272028}
+          try:
+           r=requests.get(root+'/api/v3/warehouses',headers=h,timeout=(8,30),allow_redirects=False)
+           out['warehouses_http']=r.status_code
+           if r.status_code==200:
+            out['warehouses']=[{k:v for k,v in x.items() if k in ('id','name','officeId','isDeleting','isProcessing')} for x in r.json()]
+           r=requests.post(root+'/api/v3/stocks/2126188',headers=h,json={'chrtIds':[2205272028]},timeout=(8,30),allow_redirects=False)
+           out['stock_http']=r.status_code
+           if r.status_code==200:out['stock']=r.json()['stocks']
+          except Exception as e:out['error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only exact 141 Moscow publication '+str(out.get('stock_http')))
+          PY
