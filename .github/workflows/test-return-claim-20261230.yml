@@ -1,0 +1,22 @@
+name: Existing return claim offline regression
+on:
+  push:
+    paths: ['.github/workflows/test-return-claim-20261230.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekaterina11098/VESCHI_AI
+          ref: 809a7b1ffa09ee8dc17bf5550de7754803cce662
+          token: ${{ secrets.SOURCE_READ_TOKEN }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests==2.32.5
+      - run: python -m unittest -v test_stock_existing_return_claim test_stock_return_credit
