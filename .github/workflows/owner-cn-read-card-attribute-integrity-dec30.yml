@@ -1,0 +1,52 @@
+name: China card attribute integrity read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-card-attribute-integrity-dec30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-content-audit, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB China attribute integrity after audit Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time,json
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T07:12:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:00:00+00:00')
+          c=Cache(); w=WB();k='china_agent:owner_readonly:v1:dec30-attribute-integrity'
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_8f62f2c13984819188a1a9f5544d4a72','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w);h={'Authorization':os.environ['WB_TOKEN_3']}
+          seen=set(); cursor={'limit':100}; out={'wb_writes':0,'status':'partial','pages':[]}
+          try:
+           for page in range(1,12):
+            r=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/list',headers=h,json={'settings':{'sort':{'ascending':True},'filter':{'withPhoto':-1},'cursor':cursor}},timeout=(12,45),allow_redirects=False)
+            if r.status_code!=200:raise RuntimeError('Content API HTTP '+str(r.status_code))
+            j=r.json();cards=j.get('cards');cur=j.get('cursor')
+            assert isinstance(cards,list) and isinstance(cur,dict) and cur.get('total')==len(cards)
+            ids={x['nmID'] for x in cards};assert len(ids)==len(cards) and not seen.intersection(ids);seen.update(ids)
+            rows=[{a:x.get(a) for a in ('nmID','vendorCode','imtID','subjectID','updatedAt','characteristics')} for x in cards]
+            for i in range(0,len(rows),20):
+             part=rows[i:i+20]
+             c.put(k+':page:'+str(page)+':'+str(i//20+1),{'serialized':json.dumps(part,ensure_ascii=False,separators=(',',':')),'count':len(part),'wb_writes':0})
+            out['pages'].append({'page':page,'count':len(cards)})
+            if len(cards)<100:break
+            cursor={'limit':100,'updatedAt':cur['updatedAt'],'nmID':cur['nmID']};time.sleep(.8)
+           else:raise RuntimeError('Pagination limit')
+           out['status']='complete'
+          except Exception as e:out['error']=str(e)[:150]
+          out.update(count=len(seen),observed_at=stamp());c.put(k+':result',out)
+          print('Read only attribute integrity',len(seen),out['status'])
+          PY
