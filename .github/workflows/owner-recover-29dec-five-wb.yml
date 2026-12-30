@@ -1,0 +1,31 @@
+name: Owner-approved recovery of five 2026-12-29 WB supplies
+on:
+  push:
+    branches: [owner/recover-29dec-all-wb-20261230]
+    paths: [.github/workflows/owner-recover-29dec-five-wb.yml]
+permissions:
+  contents: read
+jobs:
+  owner_recovery:
+    concurrency:
+      group: fbs-document-chain-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Recover precisely four China and one Kyrgyzstan WB supplies with owner authorization
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: python -u scripts/owner_recover_20261229_wb_exact.py
