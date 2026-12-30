@@ -1,0 +1,87 @@
+name: China 141 Pamela price seven day read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-141-price-dec30-0930.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only 141 Pamela 7 day price cohort Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders, select_rows
+          from china_moysklad_read import read_stock
+          c=Cache(); key='china_agent:owner_readonly:v1:dec30-141-price0930'
+          start=dt.datetime.fromisoformat('2026-12-21T10:20:00+03:00')
+          end=dt.datetime.fromisoformat('2026-12-30T09:30:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert end<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T07:00:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB()); h={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'moysklad_writes':0,'scope':'141 Pamela exact price cohort and Pamela series orders','start':start.isoformat(),'cutoff':end.isoformat()}
+          root='https://marketplace-api.wildberries.cn'
+          def get(path,params=None):
+           assert path in ('/api/v3/orders','/api/v3/orders/new')
+           r=requests.get(root+path,headers=h,params=params,timeout=(10,45),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,start,end)
+           new=get('/api/v3/orders/new')['orders'];raw.update({r['id']:r for r in new})
+           rows=[x for x in select_rows(raw.values(),start,end) if 'pamelabag' in x.get('article','').lower() or x['nmId']==1473245492]
+           ids=[x['id'] for x in rows];assert len(ids)==len(set(ids))
+           if ids:
+            r=requests.post(root+'/api/v3/orders/status',headers=h,json={'orders':ids},timeout=(10,45),allow_redirects=False)
+            out['status_http']=r.status_code
+            if r.status_code==200:
+             s={x['id']:x for x in r.json()['orders']};assert set(s)==set(ids)
+             for x in rows:x.update({k:v for k,v in s[x['id']].items() if k in ('supplierStatus','wbStatus','updatedAt','statusUpdatedAt')})
+           out['orders']=rows;out['all_orders_read']=len(raw)
+          except Exception as e:out['orders_error']=type(e).__name__+': '+str(e)[:150]
+          try:
+           r=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/list',headers=h,json={'settings':{'cursor':{'limit':100},'filter':{'textSearch':'1473245492','withPhoto':-1}}},timeout=(10,30),allow_redirects=False)
+           out['card_http']=r.status_code
+           if r.status_code==200:
+            card=[x for x in r.json()['cards'] if x['nmID']==1473245492];assert len(card)==1
+            v=card[0];out['card']={'nmID':v['nmID'],'article':v['vendorCode'],'sizes':[s['chrtID'] for s in v['sizes']]}
+            out['stocks']=[]
+            for wid in (2373413,2393088,2308581):
+             r=requests.post(root+'/api/v3/stocks/'+str(wid),headers=h,json={'chrtIds':out['card']['sizes']},timeout=(10,30),allow_redirects=False)
+             out['stocks'].append({'wid':wid,'http':r.status_code,'stocks':r.json().get('stocks') if r.status_code==200 else None})
+          except Exception as e:out['card_error']=type(e).__name__+': '+str(e)[:150]
+          try:
+           out['ms']=read_stock([out['card']['article']],'msk')
+          except Exception as e:out['ms_error']=type(e).__name__
+          try:
+           r=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=h,params={'filterNmID':1473245492,'limit':100,'offset':0},timeout=(10,30),allow_redirects=False)
+           out['price_http']=r.status_code
+           if r.status_code==200:out['price']=[x for x in r.json()['data']['listGoods'] if x.get('nmID')==1473245492]
+          except Exception as e:out['price_error']=type(e).__name__
+          c.put(key+':interim',out)
+          try:
+           ids=[41270309,42964803]
+           r=requests.get('https://advert-api.wildberries.cn/api/advert/v4/fullstats',headers=h,params={'advertIds':','.join(map(str,ids)),'beginDate':'2026-12-21','endDate':'2026-12-29'},timeout=(10,45),allow_redirects=False)
+           out['historical_ads_http']=r.status_code
+           if r.status_code==200:
+            rows=r.json()['rows'];assert all(x.get('advertId') in ids and x.get('currency')=='CNY' for x in rows)
+            pids={1473245492}|{x['nmId'] for x in out.get('orders',[])}
+            out['historical_ads_rows']=[x for x in rows if x.get('nmId') in pids]
+          except Exception as e:out['ads_error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          print('Read only price cohort '+str(out.get('status_http'))+' price '+str(out.get('price_http'))+' historical ads '+str(out.get('historical_ads_http')))
+          PY
