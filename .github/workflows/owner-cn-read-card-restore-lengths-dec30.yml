@@ -1,0 +1,48 @@
+name: China restore missing strap sources read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-card-restore-lengths-dec30.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only historical exact strap and package source Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time,re
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:30:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w);key='china_agent:owner_readonly:v1:dec30-restore-length-qa'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']};results=[]
+          for nm in (1473244983,2371453248,1473243444,1473243440,1473242761,1473242753,1473242762,1473242758,1473244986,1473244996,1473244997):
+           params={'isAnswered':'true','nmId':nm,'take':100,'skip':0,'order':'dateDesc','dateFrom':int(dt.datetime(2026,10,1,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp()),'dateTo':int(dt.datetime(2026,12,30,23,59,59,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp())}
+           out={'nm':nm,'wb_writes':0}
+           try:
+            r=requests.get('https://feedbacks-api.wildberries.cn/api/v1/questions',headers=h,params=params,timeout=(12,45),allow_redirects=False)
+            out['http']=r.status_code
+            if r.status_code==200:
+             j=r.json();assert j.get('error') is False
+             rows=j['data']['questions']
+             out['rows']=[{k:x.get(k) for k in ('id','text','createdDate','answer','state','productDetails')} for x in rows if (x.get('productDetails') or {}).get('nmId')==nm and re.search(r'рем|длин|вес|упаков|пыльник|комплект',str(x.get('text',''))+' '+str((x.get('answer') or {}).get('text','')),re.I)]
+             out['total_returned']=len(rows);out['status']='complete' if len(rows)<100 else 'partial'
+            else:out.update(status='unavailable',retry_after=r.headers.get('Retry-After'))
+           except Exception as e:out.update(status='blocked_readonly',error=type(e).__name__)
+           out['observed_at']=stamp();c.put(key+':'+str(nm),out);results.append({'nm':nm,'http':out.get('http'),'status':out.get('status'),'rows':len(out.get('rows',[]))})
+           if out.get('http') in (401,403,429):break
+           time.sleep(2)
+          c.put(key+':result',{'wb_writes':0,'observed_at':stamp(),'results':results})
+          PY
