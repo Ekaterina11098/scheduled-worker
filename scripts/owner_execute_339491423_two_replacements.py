@@ -13,7 +13,7 @@ KEY=m.PREFIX+SID
 class OwnerWorker(m.Worker):
  def order_annotation(self,supply,route=None):
   result=super().order_annotation(supply,route)
-  result["description"]+=" | замена в МС: 158-BonnieBag-brown (1) -> 73-BonnieBag-black (1); 662-CelineaBag-blue (1) -> 542-CelineaBag-darkbrown (1). По согласованию владельца 26.12.2026"
+  result["description"]+=" | замена в МС: 158-BonnieBag-brown (1) -> 73-BonnieBag-black (1); 662-CelineaBag-blue (1) -> 542-CelineaBag-darkbrown (1). По согласованию владельца 30.12.2026"
   return result
 
 t=m.Transport();db=m.Cache(t);cfg=db.get(m.CONFIG)
@@ -85,7 +85,7 @@ state["owner_accounting_substitution"]={
  "replacement_articles":{article:1 for article in REPLACE.values()},
  "mapping":REPLACE,"original_positions":original_positions,
  "original_wb_total":48,"moysklad_total":48,
- "reason":"Owner-confirmed 2 unavailable variants substituted in MS only; WB source unchanged",
+ "reason":"Owner-confirmed 2 unavailable variants (158 Bonnie and 662 Celinea) substituted in MS only; WB source unchanged",
  "repeat_execution_forbidden":True
 }
 state["status"]="prepared"
