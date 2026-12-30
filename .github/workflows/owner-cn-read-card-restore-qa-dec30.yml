@@ -1,0 +1,47 @@
+name: China restore characteristic source questions read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-card-restore-qa-dec30.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only exact missing characteristic seller Q and A Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T08:30:00+00:00')
+          c=Cache();w=WB();validate_identity(c,w);key='china_agent:owner_readonly:v1:dec30-restore-qa'
+          assert c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0})
+          h={'Authorization':os.environ['WB_TOKEN_3']};results=[]
+          for nm,month,fromday,today in [(1473244982,10,17,20),(1473242756,12,17,23),(1473242762,12,14,17)]:
+           params={'isAnswered':'true','nmId':nm,'take':100,'skip':0,'order':'dateDesc','dateFrom':int(dt.datetime(2026,month,fromday,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp()),'dateTo':int(dt.datetime(2026,month,today,23,59,59,tzinfo=dt.timezone(dt.timedelta(hours=3))).timestamp())}
+           out={'nm':nm,'month':month,'wb_writes':0}
+           try:
+            r=requests.get('https://feedbacks-api.wildberries.cn/api/v1/questions',headers=h,params=params,timeout=(12,45),allow_redirects=False)
+            out['http']=r.status_code
+            if r.status_code==200:
+             j=r.json();assert j.get('error') is False
+             rows=j['data']['questions'];out['rows']=[{k:x.get(k) for k in ('id','text','createdDate','answer','state','productDetails')} for x in rows if (x.get('productDetails') or {}).get('nmId')==nm]
+             out['total_returned']=len(rows);out['status']='complete' if len(rows)<100 else 'partial'
+            else:out.update(status='unavailable',retry_after=r.headers.get('Retry-After'))
+           except Exception as e:out.update(status='blocked_readonly',error=type(e).__name__)
+           out['observed_at']=stamp();c.put(key+':'+str(nm),out);results.append(out)
+           if out.get('http') in (401,403,429):break
+           time.sleep(2)
+          c.put(key+':result',{'wb_writes':0,'observed_at':stamp(),'results':results})
+          PY
