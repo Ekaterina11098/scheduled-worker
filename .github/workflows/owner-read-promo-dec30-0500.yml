@@ -1,0 +1,63 @@
+name: China read only promo calendar 30 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-promo-dec30-0500.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China promo calendar and current prices Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();w=WB();k='china_agent:owner_readonly:v1:promo-audit-dec30-0500'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-30T02:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2026-12-30T03:30:00+00:00')
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_fe30f1dcc85081919cb2fbeb7fbce975','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          def get(host,path,params):
+           assert (host,path) in [('dp-calendar-api.wildberries.ru','/api/v1/calendar/promotions'),('dp-calendar-api.wildberries.ru','/api/v1/calendar/promotions/details'),('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter')]
+           r=requests.get('https://'+host+path,headers=hdr,params=params,timeout=(12,40),allow_redirects=False)
+           if r.status_code==429:
+            time.sleep(8);r=requests.get('https://'+host+path,headers=hdr,params=params,timeout=(12,40),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code)+' '+path)
+           return r.json()
+          out={'observed_at':stamp(),'wb_writes':0}
+          try:
+           rows=get('dp-calendar-api.wildberries.ru','/api/v1/calendar/promotions',{'startDateTime':'2026-12-01T00:00:00Z','endDateTime':'2027-01-15T23:59:59Z','allPromo':'true','limit':1000,'offset':0})['data']['promotions']
+           out['promotions']=rows;ids=[x['id'] for x in rows]
+           time.sleep(.65)
+           out['details']=get('dp-calendar-api.wildberries.ru','/api/v1/calendar/promotions/details',[('promotionIDs',i) for i in ids])['data']['promotions']
+          except Exception as e:out['calendar_error']=str(e)[:200]
+          try:
+           prices=[]
+           for page in range(5):
+            part=get('discounts-prices-api.wildberries.ru','/api/v2/list/goods/filter',{'limit':1000,'offset':page*1000})['data']['listGoods']
+            assert isinstance(part,list) and all(x.get('currencyIsoCode4217')=='CNY' for x in part)
+            prices+=part
+            if len(part)<1000:break
+            time.sleep(.65)
+           else:raise RuntimeError('Incomplete bounded price inventory')
+           assert len({x['nmID'] for x in prices})==len(prices)
+           c.put(k+':prices',{'status':'complete','rows':prices,'observed_at':stamp(),'wb_writes':0})
+           out['price_count']=len(prices)
+          except Exception as e:out['price_error']=str(e)[:200]
+          out['status']='complete' if 'details' in out and 'price_count' in out else 'partial';out['observed_at']=stamp()
+          c.put(k+':result',out)
+          print('Read only promo calendar and current price inventory')
+          PY
