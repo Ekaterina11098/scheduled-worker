@@ -1,0 +1,52 @@
+name: China warehouse measurements read only 30 Dec
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-read-warehouse-measurements-dec30.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only WB China warehouse measurements Dec30'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os, requests, datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert dt.datetime.fromisoformat('2026-12-30T04:20:00+00:00')<=now<dt.datetime.fromisoformat('2026-12-30T06:00:00+00:00')
+          c=Cache(); w=WB(); k='china_agent:owner_readonly:v1:dec30-warehouse-measurements'
+          if not c.create(k+':started',{'observed_at':stamp(),'read_only':True,'user_source':'Sentinel_aadc795772088191a3e4a5e784282397','wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,w)
+          hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          params={'dateFrom':'2026-11-29T21:00:00Z','dateTo':now.strftime('%Y-%m-%dT%H:%M:%SZ'),'limit':1000,'offset':0}
+          out={'observed_at':stamp(),'wb_writes':0,'scope':'China only','params':params,'reports':{}}
+          for name in ('warehouse-measurements','measurement-penalties'):
+           path='/api/analytics/v1/'+name
+           try:
+            r=requests.get('https://seller-analytics-api.wildberries.cn'+path,headers=hdr,params=params,timeout=(12,45),allow_redirects=False)
+            x={'http':r.status_code,'checked_at':stamp()}
+            if r.status_code==200:
+             d=r.json().get('data',{}); rows=d.get('reports'); total=d.get('total')
+             if isinstance(rows,list) and type(total)==int and total>=0:
+              x.update(total=total,count=len(rows),complete=(total==len(rows)),rows=rows)
+             else:x['error']='Missing expected reports or total'
+            out['reports'][name]=x
+           except Exception as e:out['reports'][name]={'error':type(e).__name__,'checked_at':stamp()}
+          out['status']='complete' if all(x.get('complete') for x in out['reports'].values()) else 'partial'
+          out['observed_at']=stamp()
+          c.put(k+':result',out)
+          print('Read only reports recorded; no WB writes.')
+          PY
