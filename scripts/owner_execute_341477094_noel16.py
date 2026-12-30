@@ -1,4 +1,4 @@
-"""One-time owner-approved WB China MS 56-unit chain with frozen source + 12 substitutions."""
+"""One-time owner-approved WB China MS 41-unit chain with frozen source + 16 Noel substitutions."""
 import os,copy,json,collections,datetime as dt
 import fbs_document_chain as m
 
@@ -146,7 +146,7 @@ for typ in m.TYPES:
  if doc.get("applicable") is not True or doc.get("sum")!=0 or actual!=expected or doc.get("description")!=annotation["description"]:
   raise m.Stop("Document readback mismatch "+typ)
  verified[typ]={"name":doc.get("name"),"id":uid,"posted":True,"quantity":sum(p.get("quantity",0) for p in rows)}
-print(json.dumps({"result":"complete","supply_id":SID,"wb_total":56,"ms_total":56,"unchanged_units":25,
+print(json.dumps({"result":"complete","supply_id":SID,"wb_total":41,"ms_total":41,"unchanged_units":25,
  "substitutions":replacement_map,"source_store":result.get("warehouse_routing",{}).get("source_store"),
  "return_store":result.get("warehouse_routing",{}).get("return_store"),"documents":verified,
  "comment":annotation["description"],"ledger_status":result["status"],"completed_at":result.get("completed_at")},ensure_ascii=False),flush=True)
