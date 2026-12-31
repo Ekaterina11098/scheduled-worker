@@ -1,0 +1,100 @@
+name: China cutoff supply acceptance read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-acceptance-dec31-1820.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China cutoff supply acceptance Dec31 1820'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt,os,requests,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:dec31-cutoff-acceptance1820'
+          now=dt.datetime.now(dt.timezone.utc)
+          start=dt.datetime.fromisoformat('2026-12-31T00:00:00+03:00')
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2026-12-31T15:20:00+00:00')<=now<dt.datetime.fromisoformat('2026-12-31T15:55:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB()); hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          http=[];out={'wb_writes':0,'observed_at':stamp(),'supplies':[],'scope':'China new cutoff-day closed/rejected supply intake'}
+          def call(path,params=None,body=None):
+           assert path.startswith('/api/v3/') or path.startswith('/api/marketplace/v3/supplies/')
+           assert body is None or path=='/api/v3/orders/status'
+           time.sleep(.25)
+           r=requests.request('POST' if body is not None else 'GET','https://marketplace-api.wildberries.cn'+path,headers=hdr,params=params,json=body,timeout=(12,45),allow_redirects=False)
+           http.append([path,r.status_code])
+           if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code)+' '+path)
+           return r.json()
+          fields=('id','name','done','createdAt','closedAt','scanDt','rejectDt','rejectReason','shippingDt','shippingPointId','destinationOfficeId','crossBorderType','shippingType')
+          def proj(obj,keys):return {k:obj.get(k) for k in keys if k in obj}
+          def date_today(v):return bool(v and dt.datetime.fromisoformat(v.replace('Z','+00:00'))>=start)
+          try:
+           batch=[];cursor=0;seen=set()
+           for n in range(100):
+            assert cursor not in seen;seen.add(cursor)
+            page=call('/api/v3/supplies',{'limit':1000,'next':cursor})
+            assert isinstance(page['supplies'],list)
+            batch+=page['supplies']
+            cursor=page['next']
+            if not cursor or not page['supplies']:break
+           else:raise RuntimeError('Supply list cap')
+           assert len({x['id'] for x in batch})==len(batch)
+           out['list_total']=len(batch)
+           out['new_closed_or_rejected']= [proj(x,fields) for x in batch if x['id'] not in ('WB-GI-342226777','WB-GI-342413356') and (date_today(x.get('closedAt')) or date_today(x.get('rejectDt')))]
+           wanted=set();records=[]
+           for x in out['new_closed_or_rejected']:
+            i=x['id']
+            d=call('/api/v3/supplies/'+i); assert d['id']==i
+            ids=call('/api/marketplace/v3/supplies/'+i+'/order-ids')['orderIds']
+            assert isinstance(ids,list) and len(ids)==len(set(ids))
+            j=c.get('fbs_document_chain:china:supply:v1:'+i)
+            rec={'detail':proj(d,fields),'order_ids':ids,'journal_status':j.get('status') if j else None,'journal_exists':bool(j)}
+            records.append(rec);wanted.update(ids)
+           out['supplies']=records
+           if wanted:
+            found={};cursor=0;seen=set();begin=now-dt.timedelta(days=30)+dt.timedelta(seconds=1)
+            for n in range(100):
+             assert cursor not in seen;seen.add(cursor)
+             page=call('/api/v3/orders',{'limit':1000,'next':cursor,'dateFrom':int(begin.timestamp()),'dateTo':int(now.timestamp())})
+             assert isinstance(page['orders'],list)
+             for order in page['orders']:
+              if order['id'] in wanted:
+               found[order['id']]=proj(order,('id','nmId','chrtId','article','warehouseId','officeId','crossBorderType','createdAt'))
+             cursor=page['next']
+             if set(found)==wanted or not cursor or not page['orders']:break
+            st={}
+            for i in range(0,len(wanted),500):
+             ids=sorted(wanted)[i:i+500]
+             for x in call('/api/v3/orders/status',body={'orders':ids})['orders']:
+              assert x['id'] not in st;st[x['id']]=proj(x,('id','supplierStatus','wbStatus','isCancellable','isTransferable'))
+            out['missing_order_ids']=sorted(wanted-set(found))
+            out['missing_status_ids']=sorted(wanted-set(st))
+            for rec in records:
+             rec['rows']=[{**found.get(i,{'id':i}),**st.get(i,{})} for i in rec['order_ids']]
+           else:out.update(missing_order_ids=[],missing_status_ids=[])
+           try:
+            res=call('/api/v3/supplies/orders/reshipment')
+            assert isinstance(res['orders'],list)
+            out['reshipment_matching']=[proj(x,('supplyID','orderID')) for x in res['orders'] if x.get('orderID') in wanted or x.get('supplyID') in {y['detail']['id'] for y in records}]
+            out['reshipment_read']='complete'
+           except Exception as e:out['reshipment_read']='unavailable';out['reshipment_error']=type(e).__name__
+           out['status']='complete' if not out['missing_order_ids'] and not out['missing_status_ids'] else 'partial'
+          except Exception as e:out['status']='blocked';out['error']=str(e) if isinstance(e,(RuntimeError,AssertionError)) else type(e).__name__
+          out['observed_at']=stamp();out['http']=http
+          c.put(key+':result',out)
+          print('Read only cutoff acceptance '+str(out.get('status'))+' candidates '+str(len(out.get('supplies',[]))))
+          PY
