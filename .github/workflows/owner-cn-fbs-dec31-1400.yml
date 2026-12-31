@@ -2,7 +2,7 @@ name: China commercial FBS 14 MSK read only
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/owner-cn-fbs-dec31-1200.yml']
+    paths: ['.github/workflows/owner-cn-fbs-dec31-1400.yml']
 permissions: {contents: read}
 jobs:
   read:
