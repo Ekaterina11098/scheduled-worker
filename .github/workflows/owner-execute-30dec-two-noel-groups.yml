@@ -1,0 +1,37 @@
+name: Owner-approved WB China 30 Dec Noel writeoffs (51 plus 46)
+on:
+  push:
+    branches: [owner/execute-30dec-two-noel-groups-20261231]
+    paths: [.github/workflows/owner-execute-30dec-two-noel-groups.yml]
+permissions:
+  contents: read
+jobs:
+  owner_recovery:
+    concurrency:
+      group: fbs-document-chain-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Post only two specifically approved 30 Dec WB China lists, validate each independently
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: |
+          set +e
+          python -u scripts/owner_execute_342226777_noel6.py
+          first=$?
+          python -u scripts/owner_execute_342413356_noel24.py
+          second=$?
+          echo "RESULTS first=${first} second=${second}"
+          if [ "$first" -ne 0 ] || [ "$second" -ne 0 ]; then exit 1; fi
