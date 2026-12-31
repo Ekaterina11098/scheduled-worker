@@ -16,6 +16,9 @@ with runtime_db() as lock:
    if d is None:
     d=dict(approval=m.APPROVAL,started=time.time(),status='authorized')
     with s.transaction():m.save(s,d)
+   if d.get('execution_complete'):
+    print(json.dumps(dict(scope=m.ROOT,status='already_complete',new_writes=0)),flush=True)
+    raise SystemExit(0)
    shared=SharedRequests(s,budget=lambda:g.check_run_budget());g.check_run_budget=lambda:None
    g.STOCK_REQUEST_GATE=shared;g.STOCK_SHARED_ORDERS=shared;g._CACHE_GET=shared.get;g._CACHE_SET=shared.put
    install(g);g.RUN_DEADLINE=time.monotonic()+2400
@@ -65,7 +68,7 @@ with runtime_db() as lock:
     result['cleared_china_msk_units']=result['cleared_ip_units'];result['added_ip_msk_units']=result['china_added']
     with s.transaction():m.save(s,result)
     seal('moscow-china-ip-transfer',result)
-    print(json.dumps({k:result.get(k) for k in ('status','execution_complete','cleared_ip_units','china_added','unpublished_units','ip_final_units','budget','china_plan','held','final_ip_readback','final_china_readback')}),flush=True)
+    print(json.dumps({k:result.get(k) for k in ('status','execution_complete','cleared_china_msk_units','added_ip_msk_units','unpublished_units','guangzhou_untouched')}),flush=True)
    except Exception as exc:
     data=m.saved(s);data.update(status='stopped',error=str(exc),error_type=type(exc).__name__,retry_after=getattr(exc,'wait',0))
     with s.transaction():m.save(s,data)
