@@ -1,7 +1,7 @@
-name: Audit 29 Dec China WB technical Noel article scope
+name: Audit 30 Dec China WB technical Noel article scope
 on:
   push:
-    branches: [audit/29dec-noel-and-stock-detail-20261230]
+    branches: [audit/30dec-noel-and-stock-detail-20261230]
     paths: [.github/workflows/audit-29dec-noel-detail.yml]
 permissions:
   contents: read
