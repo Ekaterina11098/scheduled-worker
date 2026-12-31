@@ -1,4 +1,4 @@
-"""Strict read-only reconciliation of two unrecognized Noel-suffixed WB China lists 29 Dec."""
+"""Strict read-only reconciliation of two unrecognized Noel-suffixed WB China lists 30 Dec."""
 import os,json,datetime as dt,collections,re
 import fbs_document_chain as m
 class ReadOnly(m.Transport):
@@ -6,7 +6,7 @@ class ReadOnly(m.Transport):
   if method!="GET" and not (base==m.WB and method=="POST" and path=="api/v3/orders/status"):raise m.Stop("Write prohibited")
   return super().request(base,path,method,body,params)
 t=ReadOnly();w=m.Worker(t,m.Cache(t),{})
-SIDS={"WB-GI-341477094":41,"WB-GI-341934705":37}
+SIDS={"WB-GI-342226777":51,"WB-GI-342413356":46}
 counts={};inventories={}
 for p in w.ms_rows("entity/product",{"filter":"archived=false"}):
  a=p.get("article")
