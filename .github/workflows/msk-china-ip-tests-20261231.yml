@@ -1,8 +1,6 @@
 name: Moscow China to IP allocation and return regression
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/msk-china-ip-tests-20261231.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
