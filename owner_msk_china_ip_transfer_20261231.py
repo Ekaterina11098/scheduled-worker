@@ -62,6 +62,7 @@ with runtime_db() as lock:
     with s.transaction():m.save(s,result)
     result['moved_rows']=[dict(article=a,added_to_ip=p['moved'],before_ip=p['before'],after_ip=p['target']) for a,p in result['china_plan'].items()]
     result['guangzhou_untouched']=True
+    result['cleared_china_msk_units']=result['cleared_ip_units'];result['added_ip_msk_units']=result['china_added']
     with s.transaction():m.save(s,result)
     seal('moscow-china-ip-transfer',result)
     print(json.dumps({k:result.get(k) for k in ('status','execution_complete','cleared_ip_units','china_added','unpublished_units','ip_final_units','budget','china_plan','held','final_ip_readback','final_china_readback')}),flush=True)
