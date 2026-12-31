@@ -51,12 +51,12 @@ with runtime_db() as lock:
      real_api=g.api
      def moscow_only(method,url,*args,**kwargs):
       import re
-      match=re.search(r'/api/v3/stocks/(\\d+)',url)
+      match=re.search(r'/api/v3/stocks/(\d+)',url)
       if match and int(match.group(1)) not in (1863255,854652,2126188):raise Stopped('Owner transfer excludes all Guangzhou warehouses')
       return real_api(method,url,*args,**kwargs)
      g.api=moscow_only
     result=m.execute(g,s)
-    final=m.read_sizes(g,2,[i for ids in result['maps'][1].values() for i in ids])
+    final=m.read_sizes(g,2,[i for ids in result['maps'][2].values() for i in ids])
     china=m.read_sizes(g,1,[result['maps'][1][a][0] for a,p in result['china_plan'].items() if p['moved']])
     result['final_china_msk_readback']=final;result['final_ip_msk_readback']=china
     with s.transaction():m.save(s,result)
