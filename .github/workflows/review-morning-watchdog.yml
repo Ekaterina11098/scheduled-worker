@@ -7,7 +7,7 @@ on:
     - cron: '30,40,50 4 * * *'
     - cron: '5,15,25,35,45,55 5-9 * * *'
   workflow_run:
-    workflows: ['Morning reviews and safe automatic five-star replies', 'Morning question cards for three cabinets', 'Keep approved review and question publishing alive']
+    workflows: ['Morning reviews and safe automatic five-star replies', 'Morning question cards for three cabinets', 'Keep approved review and question publishing alive', 'Publish only confirmed Telegram review answers']
     types: [completed]
     branches: [main]
 permissions:
@@ -44,3 +44,5 @@ jobs:
 # Resume missing morning delivery on 2026-10-28; durable state and active-run checks apply.
 
 # Recover the missed December 30 collection; existing cabinet locks and durable duplicate checks apply.
+
+# Dec31: bridge the live publisher listener to the morning collector; recover missing current-day delivery.

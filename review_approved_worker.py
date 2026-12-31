@@ -108,6 +108,7 @@ def main():
             # Historical sweeps run in review-telegram-cleanup.yml. Bound receipt
             # cleanup still runs per intent; history must never block new WB work.
             deadline=time.monotonic()+min(1500,max(60,int(os.getenv('REVIEW_WORKER_SECONDS','1500'))))
+            next_morning_check=0
             while time.monotonic()<deadline:
                 cfg=config();app.group=cfg.get('content_group_policy',{})
                 if not all(cfg.get(k) for k in ('enabled','publication_enabled','destination_verified')):break
@@ -165,6 +166,19 @@ def main():
                     health=dict(checked_at=time.time(),run_id=os.getenv('GITHUB_RUN_ID'),code_commit=os.getenv('GITHUB_SHA'),auto_policy_code_version='semantic-positive-20261104-v2',china_routing_code_version='china-routing-v1-20261104',worker_cabinet=worker_cabinet,pending_cabinets=len(pending),inbox=report.get('inbox',{}),errors=len(report['errors']),legacy_queue_calls=0)
                     repo.put('events','approved-worker:health:v1',health)
                     if worker_cabinet:repo.put('events','approved-worker:health:v1:'+worker_cabinet,health)
+                # This listener stays alive by native handoff. Check the morning
+                # collector here too: a separate cron controller may never wake.
+                if worker_cabinet=='token_3' and os.getenv('GH_TOKEN') and time.monotonic()>=next_morning_check:
+                    next_morning_check=time.monotonic()+60
+                    try:
+                        from datetime import datetime,timezone
+                        from zoneinfo import ZoneInfo
+                        local=datetime.now(timezone.utc).astimezone(ZoneInfo('Europe/Moscow'))
+                        if 450<=local.hour*60+local.minute<780:
+                            from review_morning_watchdog import main as wake_morning
+                            wake_morning()
+                    except Exception as exc:
+                        with repo.transaction():repo.put('events','morning-listener:error:v1',dict(checked_at=time.time(),error_type=type(exc).__name__,run_id=os.getenv('GITHUB_RUN_ID')))
                 time.sleep(10)
             preserve()
             counts={}

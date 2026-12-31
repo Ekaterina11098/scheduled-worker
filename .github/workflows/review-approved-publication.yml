@@ -50,7 +50,7 @@ jobs:
           python -m unittest test_review_china_routing_audit.py test_review_semantic_positive.py
           python -m unittest test_review_autonomy.py test_review_cleanup.py test_review_reliability.py
           node review-approval-preparation/test_review_inbox_route.mjs
-          python -m unittest test_review_approved_watchdog.py test_review_cabinet_capacity.py
+          python -m unittest test_review_approved_watchdog.py test_review_cabinet_capacity.py test_review_morning_watchdog.py
           python -m py_compile review_approved_worker.py
       - name: Restore encrypted incremental backup cache
         uses: actions/cache/restore@v4
@@ -63,6 +63,7 @@ jobs:
           REVIEW_BACKUP_OBSERVE_INDEX: '1'
           REVIEW_BACKUP_CACHE_PATH: ${{ runner.temp }}/review-backup-cache/state.aes
           REVIEW_WORKER_CABINET: ${{ matrix.cabinet }}
+          GH_TOKEN: ${{ github.token }}
           REVIEW_WORKER_SECONDS: '1500' # Continuous listener; final job hands off without depending on cron.
           PYTHONPATH: ${{ github.workspace }}/private-source
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
