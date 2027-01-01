@@ -1,7 +1,20 @@
 """Daily Ozon document execution, independent of WB, fail-closed and once per Moscow day."""
-import datetime as dt, json, os
+import datetime as dt, json, os, time
 import fbs_ozon_chain as oz
 import fbs_document_chain as m
+
+def is_retryable_ozon_error(error, db):
+    value=str(error)
+    transient=("Ozon read-only gateway transport uncertain" in value or
+               any("HTTP_"+str(code) in value for code in (429,500,502,503,504)))
+    if transient:return True
+    if "Ozon act chains require attention" not in value:return False
+    last=db.get("fbs_document_chain:ozon:last_run:v1") or {}
+    errors=last.get("errors",[])
+    return bool(errors) and all(
+        "Ozon read-only gateway transport uncertain" in str(e.get("error")) or
+        any("HTTP_"+str(code) in str(e.get("error")) for code in (429,500,502,503,504))
+        for e in errors)
 
 def main():
     now=dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3)))
@@ -29,7 +42,22 @@ def main():
                 raise m.Stop("Non-daily execution prohibited")
     oz.OzonWorker=GuardedOzonWorker
     try:
-        oz.main("run")
+        for attempt in range(2):
+            try:
+                oz.main("run")
+                break
+            except Exception as error:
+                if attempt or not is_retryable_ozon_error(error, db):
+                    raise
+                # Serial retry in the SAME authorized run, while it remains
+                # 19:xx Moscow. Frozen in-flight MS documents are reconciled
+                # by ensure(), never duplicated or guessed.
+                if dt.datetime.now(dt.timezone.utc).astimezone(dt.timezone(dt.timedelta(hours=3))).hour != 19:
+                    raise
+                db.put("fbs_document_chain:ozon:transient_recovery:v1",{
+                    "at":m.now(),"status":"retrying_safe_read","error":str(error),
+                    "github_run_id":os.environ.get("GITHUB_RUN_ID")})
+                time.sleep(20)
     except Exception as error:
         db.put("fbs_document_chain:ozon:daily_result:v1",{"at":m.now(),"day":now.date().isoformat(),"status":"failed","error":str(error) if isinstance(error,m.Stop) else type(error).__name__})
         raise
