@@ -1,9 +1,9 @@
-"""Strict read-only reconciliation of WB cabinets and Ozon FBS for 2026-12-30 Moscow day."""
+"""Strict read-only reconciliation of WB cabinets and Ozon FBS for 2026-12-31 Moscow day."""
 import os,json,datetime as dt,collections
 import fbs_document_chain as m
 from fbs_wb_cabinets import ScopedCache
 
-DAY="2026-12-30"; TZ=dt.timezone(dt.timedelta(hours=3))
+DAY="2026-12-31"; TZ=dt.timezone(dt.timedelta(hours=3))
 BEGIN=dt.datetime.fromisoformat(DAY).replace(tzinfo=TZ)
 END=BEGIN+dt.timedelta(days=1)
 def within(value):return bool(value) and BEGIN<=m.stamp(value)<END
