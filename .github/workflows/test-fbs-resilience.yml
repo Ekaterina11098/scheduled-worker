@@ -27,3 +27,5 @@ jobs:
           python -m unittest discover -s scripts -p 'test_fbs*.py' -v
       - name: Clock authorization and dispatch boundary unit tests
         run: node scripts/test_wb_ms_daily_clock.mjs
+
+# Regression recheck after mocked permit corrections.
