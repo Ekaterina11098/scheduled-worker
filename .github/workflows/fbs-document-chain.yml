@@ -1,5 +1,10 @@
 name: WB FBS daily document chains
 on:
+  # Independent safety fallback for a failed/expired Supabase -> GitHub token.
+  # Supabase remains the primary 19:00 MSK dispatcher. The daily claim
+  # prevents this backup from processing the same inventory twice.
+  schedule:
+    - cron: '5 16 * * *'
   push:
     branches: [main]
     paths: ['.github/workflows/fbs-document-chain.yml']
@@ -27,7 +32,7 @@ jobs:
       group: fbs-document-chain-production
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
