@@ -109,6 +109,33 @@ class DailyScheduleTests(unittest.TestCase):
         self.assertNotIn('inflight', state)
         self.assertTrue(self.db.get('fbs_document_chain:china:stock_approval_request:v1')['owner_confirmation_required'])
 
+    def test_same_github_run_may_recover_failed_daily_attempt_only_with_explicit_retry(self):
+        with patch.object(m,'now',return_value='2026-11-04T16:10:00+00:00'), patch.dict(os.environ, {'FBS_EXECUTION_KIND':'daily','GITHUB_RUN_ID':'run-42','FBS_DAILY_RETRY':'0'}):
+            self.assertEqual(self.worker.run('run')['status'],'done')
+            self.assertEqual(m.Worker(NoNetwork(),self.db,self.config).run('run')['status'],'daily_run_already_claimed')
+        with patch.object(m,'now',return_value='2026-11-04T16:11:00+00:00'), patch.dict(os.environ, {'FBS_EXECUTION_KIND':'daily','GITHUB_RUN_ID':'run-42','FBS_DAILY_RETRY':'1'}):
+            self.assertEqual(m.Worker(NoNetwork(),self.db,self.config).run('run')['status'],'done')
+        with patch.object(m,'now',return_value='2026-11-04T16:12:00+00:00'), patch.dict(os.environ, {'FBS_EXECUTION_KIND':'daily','GITHUB_RUN_ID':'run-43','FBS_DAILY_RETRY':'1'}):
+            self.assertEqual(m.Worker(NoNetwork(),self.db,self.config).run('run')['status'],'daily_run_already_claimed')
+        with patch.object(m,'now',return_value='2026-11-04T17:01:00+00:00'), patch.dict(os.environ, {'FBS_EXECUTION_KIND':'daily','GITHUB_RUN_ID':'run-42','FBS_DAILY_RETRY':'1'}):
+            self.assertEqual(m.Worker(NoNetwork(),self.db,self.config).run('run')['status'],'waiting_for_daily_time')
+
+    def test_failure_retains_frozen_inflight_document_identity(self):
+        supply={'id':'WB-GI-test','done':True,'closedAt':'2026-11-04T15:00:00Z'}
+        worker=m.Worker(NoNetwork(),self.db,self.config)
+        worker.supplies=lambda: [supply]
+        worker.execution_permission=lambda: None
+        def fail_after_partial_create(item):
+            self.db.put(m.PREFIX+supply['id'],{'supply':supply,'positions':[{'quantity':1}], 'inflight':'demand','status':'creating_demand'})
+            raise m.Stop('API transport outcome uncertain')
+        worker.process=fail_after_partial_create
+        with patch.object(m,'now',return_value='2026-11-04T16:00:00+00:00'),self.assertRaises(m.Stop):
+            worker.run('run')
+        saved=self.db.get(m.PREFIX+supply['id'])
+        self.assertEqual(saved['inflight'],'demand')
+        self.assertEqual(saved['status'],'creating_demand')
+        self.assertEqual(saved['error'],'API transport outcome uncertain')
+
     def test_atomic_claim_requests_ignore_conflicts(self):
         with patch.dict(os.environ, {'SUPABASE_URL': 'https://private.example'}):
             transport = m.Transport()
