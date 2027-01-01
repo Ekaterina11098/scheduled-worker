@@ -59,6 +59,14 @@ for cabinet,case in CASES.items():
  if db.get("fbs_document_chain:china:owner_approval_used:v1:"+case["approval"]):
   raise m.Stop("Approval already consumed, no replay: "+cabinet)
  worker=m.Worker(t,db,cfg)
+ # One exact WB supply instead of full-list pagination, which timed out before any writes.
+ def exact_supplies():
+  sid="WB-GI-342652909"
+  s=t.request(m.WB,"api/v3/supplies/"+sid)
+  if not isinstance(s,dict) or s.get("id")!=sid:
+   raise m.Stop("Exact WB supply identity mismatch")
+  return [s]
+ worker.supplies=exact_supplies
  seen={s["id"]:s for s in worker.supplies()}
  for sid,qty in case["expected"].items():
   s=seen.get(sid)
