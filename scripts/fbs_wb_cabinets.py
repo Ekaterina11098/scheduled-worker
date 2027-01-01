@@ -1,4 +1,4 @@
-import os,sys,json
+import os,sys,json,time,datetime as dt
 import fbs_document_chain as m
 
 class ScopedCache(m.Cache):
@@ -6,6 +6,20 @@ class ScopedCache(m.Cache):
  def scope(self,key):return key.replace("fbs_document_chain:china:","fbs_document_chain:"+self.cabinet+":",1)
  def get(self,key):return super().get(self.scope(key))
  def put(self,key,value):return super().put(self.scope(key),value)
+
+def transient_error(message):
+ message = str(message or "")
+ return message == "API transport outcome uncertain" or any(
+  message.startswith("HTTP_"+str(code)+" ") for code in (429,500,502,503,504))
+
+def retryable_daily_failure(error, db):
+ if transient_error(error):
+  return True
+ if str(error) != "One or more supply chains require attention; see private run journal":
+  return False
+ journal=db.get(m.PREFIX.replace(":supply:v1:",":last_run:v1"))
+ errors=(journal or {}).get("errors",[])
+ return bool(errors) and all(transient_error(e.get("error")) for e in errors)
 
 def main(mode):
  tokens={k:os.environ["WB_TOKEN_"+v] for k,v in {"china":"3","ip":"2","ooo":"1"}.items()}
@@ -26,7 +40,29 @@ def main(mode):
     c["setup_verified_at"]=m.now();c["status"]="preview_verified"
     db.put(m.CONFIG,c)
    else:
-    results[cabinet]=w.run(mode)
+    # Automatic retry is limited to transport/read failures, within the same
+    # authorized 19:00-Moscow GitHub run. A separate workflow may not reuse
+    # the daily claim and no MS writes are blindly replayed.
+    for attempt in range(2):
+     try:
+      results[cabinet]=w.run(mode)
+      break
+     except Exception as error:
+      is_daily=(mode=="run" and os.environ.get("FBS_EXECUTION_KIND")=="daily"
+                and bool(os.environ.get("GITHUB_RUN_ID")))
+      if not is_daily or attempt or not retryable_daily_failure(error,db):
+       raise
+      db.put("fbs_document_chain:"+cabinet+":transient_recovery:v1",{
+       "at":m.now(),"status":"retrying_safe_read","cabinet":cabinet,
+       "github_run_id":os.environ["GITHUB_RUN_ID"],
+       "error":str(error) if isinstance(error,m.Stop) else type(error).__name__})
+      time.sleep(20)
+      os.environ["FBS_DAILY_RETRY"]="1"
+     finally:
+      # The permission is only active while resuming this serial attempt;
+      # no subsequent cabinet may borrow it.
+      if attempt:
+       os.environ.pop("FBS_DAILY_RETRY",None)
     if mode=="run" and os.environ.get("FBS_EXECUTION_KIND")=="daily" and results[cabinet].get("status")=="waiting_for_daily_time":
      detail={**results[cabinet],"status":"missed_daily_schedule","owner_confirmation_required":True,"message":"Плановый запуск пришел вне разрешенного времени. Списания не выполнены; требуется согласование внепланового запуска."}
      db.put("fbs_document_chain:"+cabinet+":missed_daily_run:v1",detail)
