@@ -1,0 +1,58 @@
+name: China six card conversion cohort read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-content-six-cohort-jan01.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China six card conversion cohort January 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          from china_hourly_sales_read import read_orders
+          c=Cache();key='china_agent:owner_readonly:v1:jan01-six-card-conversion-cohort'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-01T11:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-01T12:15:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          wanted={1473246042:'628-MadisonBag-beige',1473246043:'629-MadisonBag-cream',1473246044:'630-MadisonBag-pink',1473246045:'631-MadisonBag-green',1473244994:'515-EleanoraBag-green',1473244995:'516-EleanoraBag-crem'}
+          lo=dt.datetime.fromisoformat('2026-12-17T00:00:00+03:00');hi=dt.datetime.fromisoformat('2027-01-01T00:00:00+03:00')
+          out={'wb_writes':0,'read_only':True,'from':lo.isoformat(),'until':hi.isoformat(),'target_nms':sorted(wanted)}
+          def get(path,params=None):
+           assert path=='/api/v3/orders'
+           r=requests.get('https://marketplace-api.wildberries.cn'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+           if r.status_code!=200:raise RuntimeError('FBS read HTTP '+str(r.status_code))
+           return r.json()
+          try:
+           raw=read_orders(get,lo,hi)
+           rows=[{k:x.get(k) for k in ('id','nmId','article','warehouseId','officeId','createdAt','convertedPrice','convertedCurrencyCode','isZeroOrder')} for x in raw.values() if x.get('nmId') in wanted and lo<=dt.datetime.fromisoformat(x['createdAt'].replace('Z','+00:00'))<hi]
+           assert all(x['article']==wanted[x['nmId']] and x['convertedCurrencyCode']==156 and not x.get('isZeroOrder') for x in rows)
+           ids=sorted({x['id'] for x in rows});assert len(ids)==len(rows)
+           st=[];http=[]
+           if ids:
+            h=requests.post('https://marketplace-api.wildberries.cn/api/v3/orders/status',headers=hdr,json={'orders':ids},timeout=(12,60),allow_redirects=False)
+            http.append(h.status_code)
+            if h.status_code==200:st=h.json()['orders']
+           assert len(st)==len(set(x['id'] for x in st)) and {x['id'] for x in st}<=set(ids)
+           statusmap={x['id']:x for x in st}
+           for row in rows:
+            x=statusmap.get(row['id'],{})
+            row.update({k:x[k] for k in ('supplierStatus','wbStatus') if k in x})
+           out.update(rows=rows,returned_count=len(st),requested_count=len(ids),status_http=http,status='complete' if len(st)==len(ids) else 'partial',missing_ids=sorted(set(ids)-set(statusmap)))
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,AssertionError,ValueError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
