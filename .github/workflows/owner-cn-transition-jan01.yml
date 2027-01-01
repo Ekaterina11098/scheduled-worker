@@ -1,0 +1,91 @@
+name: China transition Jan01 read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-transition-jan01.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only China transition Jan01 0952'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import datetime as dt,os,requests,time
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:jan01-transition'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-01T06:51:00+00:00')<=now<dt.datetime.fromisoformat('2027-01-01T07:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB()); hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          http=[];out={'wb_writes':0,'observed_at':stamp(),'scope':'China transition stock and route, exact read only'}
+          def call(path,params=None,body=None,content=False):
+           assert (not content and path.startswith('/api/v3/') and (body is None or path=='/api/v3/orders/status' or path.startswith('/api/v3/stocks/'))) or (content and path=='/content/v2/get/cards/list' and body is not None)
+           time.sleep(.25)
+           r=requests.request('POST' if body is not None else 'GET',('https://content-api.wildberries.cn' if content else 'https://marketplace-api.wildberries.cn')+path,headers=hdr,params=params,json=body,timeout=(12,45),allow_redirects=False)
+           http.append([path,r.status_code])
+           if r.status_code!=200:raise RuntimeError('HTTP '+str(r.status_code)+' '+path)
+           return r.json()
+          def proj(obj,keys):return {k:obj.get(k) for k in keys if k in obj}
+          sample={1473243894:2205269901,1473244337:2205270497,1473244345:2205270505,2361543301:4207629834}
+          out['cards']=[]
+          for nm,ch in sample.items():
+           try:
+            j=call('/content/v2/get/cards/list',body={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm),'withPhoto':-1}}},content=True)
+            out['cards']+=[{'nmID':v.get('nmID'),'vendorCode':v.get('vendorCode'),'size_ids':[s.get('chrtID') for s in v.get('sizes',[])]} for v in j.get('cards',[]) if v.get('nmID')==nm]
+           except Exception as e:out['cards'].append({'nmID':nm,'error':str(e)[:150]})
+          try:out['warehouses']=call('/api/v3/warehouses')
+          except Exception as e:out['warehouses_error']=str(e)[:150]
+          out['stock_reads']=[]
+          for wid,ids in [(2126188,[2205269901,2205270497,2205270505]),(2373413,[4207629834]),(2308581,[4207629834]),(2393088,[4207629834])]:
+           z={'warehouseId':wid,'requested':ids}
+           try:
+            j=call('/api/v3/stocks/'+str(wid),body={'chrtIds':ids});z['stocks']=j.get('stocks');assert isinstance(z['stocks'],list)
+           except Exception as e:z['error']=str(e)[:150]
+           out['stock_reads'].append(z)
+          fields=('id','nmId','chrtId','article','warehouseId','officeId','crossBorderType','createdAt','deliveryType','supplyId','cargoType')
+          try:
+           new=call('/api/v3/orders/new')['orders'];assert isinstance(new,list)
+           out['new_orders']=[proj(x,fields) for x in new]
+          except Exception as e:out['new_error']=str(e)[:150];new=[]
+          try:
+           cursor=0;seen=set();found={};begin=now-dt.timedelta(days=14)
+           for n in range(30):
+            assert cursor not in seen;seen.add(cursor)
+            page=call('/api/v3/orders',{'limit':1000,'next':cursor,'dateFrom':int(begin.timestamp()),'dateTo':int(now.timestamp())})
+            assert isinstance(page['orders'],list)
+            for x in page['orders']:found[x['id']]=proj(x,fields)
+            cursor=page['next']
+            if not cursor or not page['orders']:break
+           else:raise RuntimeError('Order list cap')
+           found.update({x['id']:proj(x,fields) for x in new})
+           out['order_count']=len(found);out['orders_from']=begin.isoformat()
+           cutoff=dt.datetime.fromisoformat('2026-12-29T00:00:00+03:00')
+           ids=sorted(found);st={}
+           for i in range(0,len(ids),500):
+            for x in call('/api/v3/orders/status',body={'orders':ids[i:i+500]})['orders']:
+             assert x['id'] not in st;st[x['id']]=proj(x,('id','supplierStatus','wbStatus','isCancellable','isTransferable'))
+           out['status_count']=len(st);out['missing_status_ids']=sorted(set(ids)-set(st))
+           exact=[]
+           for i,r in found.items():
+            s=st.get(i,{})
+            if (r.get('createdAt') and dt.datetime.fromisoformat(r['createdAt'].replace('Z','+00:00'))>=cutoff) or s.get('supplierStatus') in ('new','confirm') or i in (6632736116,6630991660,6631133421,6629059020):
+             exact.append({**r,**s})
+           out['rows']=exact
+           out['status']='complete' if not out['missing_status_ids'] else 'partial'
+          except Exception as e:out['status']='blocked';out['error']=str(e)[:180]
+          out['observed_at']=stamp();out['http']=http
+          c.put(key+':result',out)
+          print('Read only transition '+str(out.get('status'))+' statuses '+str(out.get('status_count')))
+          PY
