@@ -1,0 +1,60 @@
+name: China Angela quality return claims read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-cn-angela-claims-jan01.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read only exact Angela return applications January 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests,time,re,hashlib
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:jan01-angela-quality-claims'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-01T12:15:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-01T13:15:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          out={'wb_writes':0,'read_only':True,'scope':'exact two Angela SKU buyer return claims; minimal complaint evidence only','calls':[]}
+          plan=[(1473244359,True),(1473244359,False),(1473244357,True),(1473244357,False)]
+          more=True
+          try:
+           for nm,arch in plan:
+            if not more:break
+            offset=0
+            while more:
+             r=requests.get('https://returns-api.wildberries.cn/api/v1/claims',headers=hdr,params={'nm_id':nm,'is_archive':str(arch).lower(),'limit':200,'offset':offset},timeout=(12,45),allow_redirects=False)
+             item={'nm_id':nm,'is_archive':arch,'offset':offset,'http':r.status_code,'observed_at':stamp(),'remaining':r.headers.get('X-Ratelimit-Remaining'),'retry_after':r.headers.get('X-Ratelimit-Retry') or r.headers.get('Retry-After')}
+             if r.status_code!=200:
+              item['status']='unavailable';out['calls'].append(item);more=False;break
+             d=r.json();rows=d['claims'];assert isinstance(rows,list) and all(x.get('nm_id')==nm for x in rows)
+             item['total']=d.get('total');item['claims']=[]
+             for x in rows:
+              comment=str(x.get('user_comment') or '').lower()
+              cats=[]
+              for label,pat in [('потёртости/поверхность',r'пот[её]рт|зат[её]рт|царап|пятн|потускл'),('материал/замша',r'замш|кож|материал|натуральн'),('размер/вместимость',r'размер|маленьк|меньше|больше|вместим'),('ремень/ручки/застёжка',r'рем[её]ш|ремн|ручк|молни|заст[её]ж|кнопк|замок'),('дефект/повреждение',r'брак|дефект|порван|слом|поврежд')]:
+               if re.search(pat,comment):cats.append(label)
+              item['claims'].append({'nm_id':nm,'claim_key':hashlib.sha256(str(x.get('id')).encode()).hexdigest()[:16] if x.get('id') else None,'claim_type':x.get('claim_type'),'status':x.get('status'),'status_ex':x.get('status_ex'),'application_date':str(x.get('dt',''))[:10],'order_date':str(x.get('order_dt',''))[:10],'has_srid':bool(x.get('srid')),'order_key':hashlib.sha256(str(x.get('srid')).encode()).hexdigest()[:16] if x.get('srid') else None,'complaint_categories':cats or (['иная/не классифицирована'] if comment else []),'comment_present':bool(comment)})
+             out['calls'].append(item)
+             try:more=int(item['remaining'])>0
+             except (ValueError,TypeError):more=False
+             if not more or len(rows)<200 or (type(item['total']) is int and offset+len(rows)>=item['total']):break
+             offset+=len(rows);time.sleep(4)
+            if more:time.sleep(4)
+           out['status']='complete' if len(out['calls'])==4 and all(x['http']==200 and len(x.get('claims',[]))<=200 and (x.get('total') is None or x['total']==len(x.get('claims',[]))) for x in out['calls']) else 'partial'
+          except Exception as e:out.update(status='blocked',error=type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
