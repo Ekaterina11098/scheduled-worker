@@ -1,0 +1,29 @@
+name: Test FBS daily resilience (no marketplace writes)
+on:
+  push:
+    branches: [fix/fbs-daily-resilience-20270101]
+    paths: [.github/workflows/test-fbs-resilience.yml]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts
+            supabase/functions/wb-ms-daily-clock
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static compilation and recovery unit tests
+        env:
+          PYTHONPATH: scripts
+        run: |
+          python -m py_compile scripts/fbs_document_chain.py scripts/fbs_wb_cabinets.py scripts/fbs_ozon_chain.py scripts/ozon_daily_1900.py scripts/fbs_daily_completion_watchdog.py scripts/fbs_ozon_api.py
+          python -m unittest discover -s scripts -p 'test_fbs*.py' -v
+      - name: Clock authorization and dispatch boundary unit tests
+        run: node scripts/test_wb_ms_daily_clock.mjs
