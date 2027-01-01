@@ -64,7 +64,8 @@ class Transport:
                 transient = message == "API transport outcome uncertain" or any(
                     message.startswith("HTTP_" + str(code) + " ")
                     for code in (429, 500, 502, 503, 504))
-                if method != "GET" or not transient or attempt == 2:
+                safe_read = method == "GET" or (base == WB and method == "POST" and path == "api/v3/orders/status")
+                if not safe_read or not transient or attempt == 2:
                     raise
                 delay = 2 * (attempt + 1)
                 print(json.dumps({"event": "safe_read_retry",
@@ -203,10 +204,21 @@ class Worker:
         if kind not in ("daily", "poll") or local.hour != 19:
             return wait("waiting_for_daily_time", "Автоматические списания выполняются один раз в день в 19:00 МСК.")
         day = local.date().isoformat()
-        if not self.db.claim("fbs_document_chain:china:daily_execution:v1:" + day,
-                             {"at": now(), "cabinet": cabinet, "local_date": day,
-                              "github_run_id": os.environ.get("GITHUB_RUN_ID")}):
-            return wait("daily_run_already_claimed", "Ежедневный запуск уже был начат; повтор требует подтверждения владельца.")
+        daily_key = "fbs_document_chain:china:daily_execution:v1:" + day
+        run_id = os.environ.get("GITHUB_RUN_ID")
+        if not self.db.claim(daily_key, {"at": now(), "cabinet": cabinet, "local_date": day,
+                                         "github_run_id": run_id}):
+            # A second scheduled workflow cannot replay the daily claim. Only the
+            # *same GitHub run*, serially retrying a failed read within 19:00 MSK,
+            # may resume frozen/idempotent document chains.
+            prior = self.db.get(daily_key)
+            is_same_run_retry = (os.environ.get("FBS_DAILY_RETRY") == "1"
+                                 and bool(run_id) and isinstance(prior, dict)
+                                 and prior.get("github_run_id") == run_id
+                                 and prior.get("cabinet") == cabinet
+                                 and prior.get("local_date") == day)
+            if not is_same_run_retry:
+                return wait("daily_run_already_claimed", "Ежедневный запуск уже был начат; повтор требует подтверждения владельца.")
         self._execution_permit = {"kind": "daily", "local_date": day}
         return None
 
@@ -720,10 +732,18 @@ class Worker:
                 completed += 1
             except Exception as exc:
                 # Persist the inflight marker when the write result is uncertain.
-                item["error"] = str(exc) if isinstance(exc, Stop) else type(exc).__name__
-                item["last_error_at"] = now()
-                self.db.put(PREFIX + supply_id, item)
-                errors.append({"supply_id": supply_id, "error": item["error"]})
+                # process()/ensure() may already have frozen positions or set
+                # an inflight marker before failing. Never overwrite that newer
+                # journal with the stale pre-process "item": a lost inflight
+                # marker can otherwise lead to duplicate MS documents.
+                latest = self.db.get(PREFIX + supply_id) or item
+                latest = dict(latest)
+                error = str(exc) if isinstance(exc, Stop) else type(exc).__name__
+                if latest.get("status") != "complete":
+                    latest["error"] = error
+                    latest["last_error_at"] = now()
+                    self.db.put(PREFIX + supply_id, latest)
+                errors.append({"supply_id": supply_id, "error": error})
         self.db.put("fbs_document_chain:china:last_run:v1", {"at": now(), "completed": completed, "errors": errors})
         if errors:
             raise Stop("One or more supply chains require attention; see private run journal")
