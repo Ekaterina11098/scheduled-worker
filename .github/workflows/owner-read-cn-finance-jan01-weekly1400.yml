@@ -1,0 +1,87 @@
+name: China read-only weekly settlement check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-jan01-weekly1400.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China weekly settlement list 14 MSK January 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache(); key='china_agent:owner_readonly:v1:jan01-finance-weekly-list1400'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-01T11:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-01T11:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          g=c.get('finance:request_guard:token_3:v1')
+          if g and float(g.get('until',0))>dt.datetime.now(dt.timezone.utc).timestamp():
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Finance guard active')
+          try:
+           r=requests.post('https://finance-api.wildberries.cn/api/finance/v1/sales-reports/list',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'dateFrom':'2026-12-21','dateTo':'2027-01-01','period':'weekly','limit':20},timeout=(12,45),allow_redirects=False)
+           data=r.json() if r.status_code==200 else None
+           assert data is None or isinstance(data,list)
+           if data is not None:
+            assert all(x.get('currency')=='CNY' and x.get('sellerFinanceName')=='VESCHI LIMITED' for x in data)
+           c.put(key+':result',{'status':'complete' if r.status_code==200 else 'unavailable','http':r.status_code,'data':data,'observed_at':stamp(),'retry_after':r.headers.get('Retry-After'),'wb_writes':0})
+          except Exception as e:
+           c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          from china_hourly_sales_read import read_orders
+          histkey=key+':historical-lineage'
+          out={'observed_at':stamp(),'read_only':True,'wb_writes':0,'report_id':2001538711}
+          try:
+           src=[r for i in range(9) for r in c.get('china_agent:scoped_wb_finance:14f7c2d:detail:'+str(i))['rows']]
+           keep={'359','362','339','365','364','342','361','363','160'}
+           target=[r for r in src if int(r.get('quantity',0))>0 and ((r.get('vendorCode','').split('-')[0] in keep and r.get('officeName','').startswith('382823-')) or (r.get('rrdId')==4502998247 and r.get('vendorCode')=='523-AngelaBag-black' and r.get('officeName')=='Склад WB'))]
+           assert len(target)==19 and len({r['srid'] for r in target})==18 and len({r['rrdId'] for r in target})==19 and all(r['reportId']==2001538711 for r in target)
+           assert sum(int(r['quantity'])*(1 if r['docTypeName']=='销售' else -1) for r in target)==15
+           wanted={}
+           for r in target:
+            k=r['srid']
+            if k in wanted:assert wanted[k]['nmId']==r['nmId'] and wanted[k]['vendorCode']==r['vendorCode']
+            wanted[k]=r
+           out['targets']=len(wanted);out['matches']=[];out['identity_mismatches']=[];out['windows']=[]
+           hdr={'Authorization':os.environ['WB_TOKEN_3']}
+           def get(path,params=None):
+            assert path=='/api/v3/orders'
+            response=requests.get('https://marketplace-api.wildberries.cn'+path,headers=hdr,params=params,timeout=(12,50),allow_redirects=False)
+            if response.status_code!=200:raise RuntimeError('FBS history read HTTP '+str(response.status_code))
+            return response.json()
+           for lo,hi in [('2026-11-17T21:00:00+00:00','2026-11-28T21:00:00+00:00'),('2026-12-05T21:00:00+00:00','2026-12-06T21:00:00+00:00')]:
+            w={'start':lo,'end':hi}
+            try:
+             a,b=dt.datetime.fromisoformat(lo),dt.datetime.fromisoformat(hi)
+             raw=read_orders(get,a,b)
+             w['returned']=len(raw);w['status']='complete'
+             for x in raw.values():
+              k=x.get('rid')
+              if k not in wanted:continue
+              rr=wanted[k]
+              valid=x.get('nmId')==rr['nmId'] and x.get('article')==rr['vendorCode'] and a<=dt.datetime.fromisoformat(x['createdAt'].replace('Z','+00:00'))<b
+              p={f:x.get(f) for f in ('id','rid','nmId','chrtId','article','warehouseId','officeId','createdAt','supplyId')}
+              p['report_orderDt']=rr['orderDt']
+              (out['matches'] if valid else out['identity_mismatches']).append(p)
+            except Exception as e:w.update(status='unavailable',error=str(e) if isinstance(e,(RuntimeError,ValueError,AssertionError)) else type(e).__name__)
+            out['windows'].append(w)
+           matched=[x['rid'] for x in out['matches']]
+           out['duplicate_rids']=sorted({k for k in matched if matched.count(k)>1})
+           out['missing_rids']=sorted(set(wanted)-set(matched))
+           out['status']='complete' if not out['missing_rids'] and not out['duplicate_rids'] and not out['identity_mismatches'] and all(w['status']=='complete' for w in out['windows']) else 'partial'
+          except Exception as e:out.update(status='blocked',error=str(e) if isinstance(e,(RuntimeError,ValueError,AssertionError))else type(e).__name__)
+          out['observed_at']=stamp();c.put(histkey,out)
+          PY
