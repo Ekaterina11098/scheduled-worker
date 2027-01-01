@@ -150,7 +150,14 @@ def main(mode):
    completed+=1
   except Exception as exc:
    error=str(exc) if isinstance(exc,m.Stop) else type(exc).__name__
-   if state:state["error"]=error;state["last_error_at"]=m.now();db.put(key,state)
+   # Reload the latest immutable document state; never erase an inflight
+   # marker or linked document created before an uncertain network failure.
+   latest=db.get(key) or state
+   if latest and latest.get("status")!="complete":
+    latest=dict(latest)
+    latest["error"]=error
+    latest["last_error_at"]=m.now()
+    db.put(key,latest)
    errors.append({"act_id":ident,"error":error})
  db.put("fbs_document_chain:ozon:last_run:v1",{"at":m.now(),"completed":completed,"errors":errors})
  if errors:raise m.Stop("Ozon act chains require attention; see private journal")

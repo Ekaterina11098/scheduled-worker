@@ -24,6 +24,12 @@ class RetryTests(unittest.TestCase):
   with self.assertRaises(m.Stop):t.request(m.MS,"entity/customerorder","POST",{})
   self.assertEqual(t.calls,["POST"]);sleep.assert_not_called()
  @patch.object(m.time,"sleep")
+ def test_wb_status_post_is_safe_read_and_retried(self,sleep):
+  t=SequenceTransport([m.Stop("API transport outcome uncertain"),{"orders":[]}])
+  self.assertEqual(t.request(m.WB,"api/v3/orders/status","POST",{"orders":[1]}),{"orders":[]})
+  self.assertEqual(t.calls,["POST","POST"])
+  self.assertEqual(sleep.call_count,1)
+ @patch.object(m.time,"sleep")
  def test_permanent_failure_is_not_retried(self,sleep):
   t=SequenceTransport([m.Stop("HTTP_401 GET entity/customerorder")])
   with self.assertRaises(m.Stop):t.request(m.MS,"entity/customerorder")
