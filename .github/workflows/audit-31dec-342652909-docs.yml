@@ -1,0 +1,27 @@
+name: Audit 31 Dec 342652909 missing MS documents
+on:
+  push:
+    branches: [audit/31dec-342652909-exact-ms-docs]
+    paths: [.github/workflows/audit-31dec-342652909-docs.yml]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read exact MS customerorder demand and salesreturn
+        env:
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          PYTHONPATH: scripts
+        run: python -u scripts/audit_31dec_342652909_docs.py
