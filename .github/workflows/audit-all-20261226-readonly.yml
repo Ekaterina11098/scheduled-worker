@@ -1,7 +1,7 @@
-name: Audit all FBS writeoffs 2026-12-30 live read-only
+name: Audit all FBS writeoffs 2026-12-31 live read-only
 on:
   push:
-    branches: [audit/fbs-all-20261230-live-readonly]
+    branches: [audit/fbs-all-20261231-live-readonly]
     paths: [.github/workflows/audit-all-20261226-readonly.yml]
 permissions:
   contents: read
