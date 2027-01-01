@@ -28,3 +28,5 @@ jobs:
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           PYTHONPATH: scripts
         run: python -u scripts/owner_execute_342652909.py
+
+# Retry exact single-supply WB read after pre-document timeout.
