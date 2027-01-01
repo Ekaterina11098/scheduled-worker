@@ -1,0 +1,69 @@
+name: China historical cost evidence pilot read only
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-historical-cost-pilot-jan01.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read exact China historical cost pilot January 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt
+          from china_cloud_cost_control import Cache,stamp
+          c=Cache();key='china_agent:owner_readonly:v1:jan01-finance-historical-cost-pilot'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-01T11:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-01T11:45:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'ms_writes':0,'wb_writes':0}):raise SystemExit('Existing read')
+          out={'ms_writes':0,'wb_writes':0,'read_only':True,'report_id':2001538711,'docs':[]}
+          base='https://api.moysklad.ru/api/remap/1.2'
+          targets={'WB-GI-313980464':('6053001d-e369-11f1-0a80-11120039ed23','02962',6300374373,'160-CelineaBag-burgundy'),'WB-GI-318161450':('0e2637da-e68e-11f1-0a80-1581005e3077','02990',6328390537,'359-CelesteBag-darkred')}
+          allow={'/entity/currency'}|{'/entity/demand/'+o[0] for o in targets.values()}
+          hdr={'Authorization':'Bearer '+os.environ['MOYSKLAD_API_TOKEN'],'Accept-Encoding':'gzip'}
+          def get(path,params):
+           assert path in allow
+           r=requests.get(base+path,params=params,headers=hdr,timeout=(12,50),allow_redirects=False)
+           return r.status_code,r.json() if r.status_code==200 else {}
+          def ident(meta):return (meta or {}).get('meta',{}).get('href','').split('/')[-1]
+          prior=c.get('china_agent:owner_readonly:v1:jan01-finance-weekly-list1400:historical-lineage')
+          assert prior['status']=='complete'
+          try:
+           for gi,(did,name,oid,article) in targets.items():
+            item={'supply_id':gi,'order_id':oid,'article':article,'demand_id':did,'expected_name':name}
+            try:
+             chain=c.get('fbs_document_chain:china:supply:v1:'+gi)
+             assert chain['status']=='complete' and chain['documents']['demand']['id']==did and oid in chain['order_ids']
+             assert chain['warehouse_routing']['source_store_id']=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+             assert any(m['id']==oid and m['supplyId']==gi and m['article']==article and m['warehouseId']==2373413 for m in prior['matches'])
+             http,d=get('/entity/demand/'+did,{'fields':'stock','expand':'positions,positions.assortment,store,rate.currency'})
+             item['http']=http
+             if http!=200:
+              item['status']='unavailable';out['docs'].append(item);continue
+             item.update(name=d.get('name'),moment=d.get('moment'),applicable=d.get('applicable'),store_id=ident(d.get('store')),store=d.get('store',{}).get('name'),rate={k:v for k,v in d.get('rate',{}).items() if k!='currency'},doc_currency={k:v for k,v in d.get('rate',{}).get('currency',{}).items() if k in ('id','name','isoCode','code','rate','default','isDefault')})
+             assert d.get('id')==did and d.get('name')==name and d.get('applicable') is True and ident(d.get('store'))=='2233c6a7-d906-11f1-0a80-197e004df0d2'
+             pos=d.get('positions',{}); rows=pos.get('rows',[])
+             item['positions_count']=len(rows);item['positions_total']=pos.get('meta',{}).get('size')
+             assert len(rows)==item['positions_total']
+             item['exact']=[{'position_id':r.get('id'),'product_id':r.get('assortment',{}).get('id') or ident(r.get('assortment')),'name':r.get('assortment',{}).get('name'),'article':r.get('assortment',{}).get('article'),'code':r.get('assortment',{}).get('code'),'quantity':r.get('quantity'),'cost_minor_raw':r.get('stock',{}).get('cost'),'stock_quantity_at_doc':r.get('stock',{}).get('quantity'),'stock_field_present':'cost' in r.get('stock',{})} for r in rows if article in (r.get('assortment',{}).get('article'),r.get('assortment',{}).get('name'),r.get('assortment',{}).get('code'))]
+             item['status']='exact_position' if len(item['exact'])==1 else 'unmatched_or_ambiguous'
+            except Exception as e:item.update(status='blocked',error=type(e).__name__)
+            out['docs'].append(item)
+           http,j=get('/entity/currency',{'limit':100})
+           out['currency_http']=http;out['currency_count']=j.get('meta',{}).get('size')
+           out['default_currency']=[{k:v for k,v in x.items() if k in ('id','name','isoCode','code','rate','default','isDefault')} for x in j.get('rows',[]) if x.get('default') is True or x.get('isDefault') is True]
+           out['status']='read_complete' if all(x['status']=='exact_position' for x in out['docs']) else 'partial'
+          except Exception as e:out.update(status='blocked',error=type(e).__name__)
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
