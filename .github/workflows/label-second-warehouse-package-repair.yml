@@ -1,0 +1,63 @@
+name: Complete private label package data
+on:
+  push:
+    paths: ['.github/workflows/label-second-warehouse-package-repair.yml']
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: scripts/fbs_document_chain.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: python
+        env:
+          MOYSKLAD_API_TOKEN: ${{ secrets.MOYSKLAD_API_TOKEN }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys
+          sys.path.insert(0,'scripts')
+          from fbs_document_chain import Transport,Cache,Worker,MS,now,Stop
+          t=Transport();db=Cache(t);w=Worker(t,db,{})
+          key='label_utility:second_warehouse:repair_input:v1'
+          a=db.get(key);ref=a['product'];values=a['values']
+          p=t.request(MS,'entity/product/'+ref['id'])
+          if p['article']!=ref['article'] or p['name']!=ref['name'] or p.get('archived'):raise Stop('Identity changed')
+          codes=ref.get('wb_barcodes',[])
+          if len(codes)!=1 or ref.get('wb_match_status')!='matched':raise Stop('WB match not unique')
+          for owner in w.ms_rows('entity/assortment',{'filter':'barcode='+codes[0]}):
+              if owner['id']!=p['id']:raise Stop('Barcode conflict')
+          defs={x['name']:x for x in w.ms_rows('entity/product/metadata/attributes')}
+          fields={x['name']:x.get('value') for x in p.get('attributes',[])}
+          body={}
+          attrs=[{'meta':defs[k]['meta'],'value':v} for k,v in values.items() if not fields.get(k)]
+          if attrs:body['attributes']=attrs
+          if codes[0] not in [str(v) for b in p.get('barcodes',[]) for v in b.values()]:
+              body['barcodes']=p.get('barcodes',[])+[{'code128':codes[0]}]
+          db.put('label_utility:second_warehouse:repair_before:v1',{'at':now(),'before':p,'body':body})
+          if body:t.request(MS,'entity/product/'+p['id'],'PUT',body)
+          q=t.request(MS,'entity/product/'+p['id'])
+          qf={x['name']:x.get('value') for x in q.get('attributes',[])}
+          if q['article']!=p['article'] or codes[0] not in [str(v) for b in q.get('barcodes',[]) for v in b.values()]:raise Stop('Readback mismatch')
+          if any(b not in q.get('barcodes',[]) for b in p.get('barcodes',[])):raise Stop('Old barcode missing')
+          if any(qf.get(k)!=v for k,v in fields.items()):raise Stop('Old fields changed')
+          if any(not qf.get(k) for k in values):raise Stop('Missing label fields')
+          for k in ('name','buyPrice','salePrices','productFolder','vat','useParentVat','weight','volume'):
+              if q.get(k)!=p.get(k):raise Stop('Unrelated field changed')
+          snap=db.get('label_utility:catalog:auto:v1')
+          rows=[x for x in snap['products'] if x['id']==q['id']]
+          if len(rows)!=1:raise Stop('Snapshot mismatch')
+          rows[0]['barcodes']=q.get('barcodes',[])
+          rows[0]['attributes']=[{'name':x['name'],'value':x.get('value','')} for x in q.get('attributes',[]) if x['name'] in values]
+          snap['generated_at']=now();snap['last_patch_at']=now()
+          db.put('label_utility:catalog:auto:v1',snap)
+          db.put('label_utility:second_warehouse:repair_verified:v1',{'status':'verified','at':now(),'after':q})
+          print('Private label repair verified and catalog updated.')
