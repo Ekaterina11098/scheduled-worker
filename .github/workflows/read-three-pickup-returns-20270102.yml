@@ -1,0 +1,97 @@
+name: Read current pickup returns for authorized cabinets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/read-three-pickup-returns-20270102.yml']
+permissions:
+  contents: read
+concurrency:
+  group: return-pickup-three-addresses-readonly
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Read owner ready and transit pickup returns January02'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Read current active returns and save private evidence
+        shell: python
+        env:
+          WB_TOKEN_1: ${{ secrets.WB_TOKEN_1 }}
+          WB_TOKEN_2: ${{ secrets.WB_TOKEN_2 }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          import sys,os,json,gzip,urllib.request,urllib.error,urllib.parse,time,datetime,concurrent.futures,collections
+          sys.path.insert(0,"scripts")
+          import fbs_document_chain as m
+          ROOT="return_pickup_review:three_addresses:20270102:ready_transit:"
+          def db():return m.Cache(m.Transport())
+          cfg=db().get(ROOT+"request:v1")
+          assert cfg["status"]=="authorized_read_only" and cfg["wb_writes"] is False and cfg["ms_writes"] is False
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+           def redirect_request(self,*args,**kwargs):raise RuntimeError("Redirect blocked")
+          def readcab(cab):
+           cache=db()
+           previous=cache.get(ROOT+cab+":result:v1")
+           if previous and previous.get("status")=="complete":return {"cabinet":cab,"status":"complete"}
+           allrows=[];offset=0;expected=None;headers={};started=m.now()
+           status={"status":"reading","cabinet":cab,"started_at":started,"run_id":os.environ["GITHUB_RUN_ID"],"wb_writes":0,"ms_writes":0}
+           cache.put(ROOT+cab+":status:v1",status)
+           token=os.environ["WB_TOKEN_"+{"ip":"2","ooo":"1","china":"3"}[cab]].strip()
+           opener=urllib.request.build_opener(NoRedirect)
+           try:
+            while True:
+             params={"dateFrom":cfg["date_from"],"dateTo":cfg["date_to"],"status":"active","limit":500,"offset":offset,"locale":"ru"}
+             url="https://seller-analytics-api.wildberries.ru/api/analytics/v1/item-returns?"+urllib.parse.urlencode(params)
+             req=urllib.request.Request(url,method="GET",headers={"Authorization":token,"Accept":"application/json","Accept-Encoding":"gzip"})
+             try:
+              for attempt in range(3):
+               try:
+                with opener.open(req,timeout=90) as r:
+                 raw=r.read();headers={k.lower():v for k,v in r.headers.items() if k.lower().startswith(("x-ratelimit","retry-after"))}
+                 if r.headers.get("Content-Encoding")=="gzip":raw=gzip.decompress(raw)
+                 data=json.loads(raw) if raw else {"count":0,"report":[]}
+                break
+               except urllib.error.HTTPError as transient:
+                if transient.code in (500,502,503,504) and attempt<2:
+                 time.sleep(5*(attempt+1));continue
+                raise
+             except urllib.error.HTTPError as e:
+              status.update(status="source_error",http=e.code,at=m.now(),offset=offset,rate_headers={k:v for k,v in e.headers.items() if k.lower().startswith(("x-ratelimit","retry-after"))})
+              cache.put(ROOT+cab+":status:v1",status)
+              return {"cabinet":cab,"status":"source_error","http":e.code}
+             assert isinstance(data.get("count"),int) and isinstance(data.get("report"),list),"Unexpected source schema"
+             if expected is None:expected=data["count"]
+             assert expected==data["count"],"Report changed during pagination"
+             part=data["report"];cache.put(ROOT+cab+":page:"+str(offset),{"at":m.now(),"count":expected,"rows":part,"offset":offset,"rate_headers":headers});allrows.extend(part);offset+=len(part)
+             cache.put(ROOT+cab+":status:v1",{**status,"fetched":offset,"expected":expected,"at":m.now()})
+             if offset==expected:break
+             assert part and offset<expected and offset<20000,"Pagination incomplete"
+             remaining=float(headers.get("x-ratelimit-remaining","0") or 0)
+             reset=max(float(headers.get("x-ratelimit-reset","60") or 60),1)
+             if reset>time.time()-86400:reset=max(0,reset-time.time())
+             interval=1805 if headers.get("x-ratelimit-limit")=="1" else reset+1
+             if not remaining:
+              assert interval<=120,"Next source page exceeds this task's read window"
+              cache.put(ROOT+cab+":status:v1",{**status,"fetched":offset,"expected":expected,"stage":"waiting_for_next_page","retry_seconds":interval,"at":m.now()})
+              until=time.monotonic()+interval
+              while time.monotonic()<until:time.sleep(min(20,until-time.monotonic()))
+            chosen=[r for r in allrows if str(r.get("dstOfficeId")) in {str(x) for x in cfg["office_ids"]}]
+            address_counts=collections.Counter((str(r.get("dstOfficeId")),r.get("dstOfficeAddress","")) for r in allrows)
+            report={"status":"complete","cabinet":cab,"started_at":started,"read_at":m.now(),"count":expected,"fetched":offset,"report_status":"active","all_status_counts":dict(collections.Counter(r.get("returnStatus","") for r in allrows)),"address_totals":[{"office_id":k[0],"address":k[1],"units":v} for k,v in address_counts.items()],"selected_rows":chosen,"run_id":os.environ["GITHUB_RUN_ID"],"wb_writes":0,"ms_writes":0}
+            cache.put(ROOT+cab+":result:v1",report)
+            cache.put(ROOT+cab+":status:v1",{**status,"status":"complete","at":m.now(),"fetched":offset,"expected":expected})
+            return {"cabinet":cab,"status":"complete"}
+           except Exception as e:
+            cache.put(ROOT+cab+":status:v1",{**status,"status":"error","error_type":type(e).__name__,"error":str(e),"at":m.now(),"fetched":offset,"expected":expected})
+            return {"cabinet":cab,"status":"error"}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+           result=list(pool.map(readcab,cfg["cabinets"]))
+          db().put(ROOT+"result:v1",{"at":m.now(),"status":"complete" if all(r["status"]=="complete" for r in result) else "incomplete","cabinets":result,"wb_writes":0,"ms_writes":0,"run_id":os.environ["GITHUB_RUN_ID"]})
+          print("Requested read finished; source evidence saved privately.")
