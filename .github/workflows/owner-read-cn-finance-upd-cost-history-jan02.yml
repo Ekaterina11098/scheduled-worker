@@ -1,0 +1,67 @@
+name: China read only settlement cost history
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-upd-cost-history-jan02.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China financial accruals and settlement documents Jan02'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,datetime as dt,requests
+          from collections import defaultdict
+          from decimal import Decimal
+          from china_cloud_cost_control import Cache, WB, validate_identity, stamp
+          c=Cache();key='china_agent:owner_readonly:v1:jan02-finance-upd-cost-history'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          now=dt.datetime.now(dt.timezone.utc)
+          assert dt.datetime.fromisoformat('2027-01-02T11:00:00+00:00')<=now<dt.datetime.fromisoformat('2027-01-02T11:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB())
+          try:
+           r=requests.get('https://advert-api.wildberries.cn/adv/v1/upd',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'from':'2026-12-20','to':'2027-01-02'},timeout=(12,80),allow_redirects=False)
+           out={'http':r.status_code,'observed_at':stamp(),'wb_writes':0,'from':'2026-12-01','to':'2027-01-02'}
+           if r.status_code==200:
+            rows=r.json();assert isinstance(rows,list)
+            matched=[]
+            def aggregates(rows):
+             sums=defaultdict(Decimal);counts=defaultdict(int)
+             for x in rows:
+              k=str(x.get('paymentType'))+'|'+str(x.get('currency') or 'not supplied')
+              sums[k]+=Decimal(str(x.get('updSum') or 0));counts[k]+=1
+             return {k:{'sum':str(v),'count':counts[k]} for k,v in sums.items()}
+            docs=defaultdict(list)
+            for x in rows:docs[str(x.get('updNum') or '0')].append(x)
+            docgroups=[{'document':k,'dates':sorted({str(x.get('updTime'))[:10] for x in v}),'by_payment':aggregates(v),'sum':str(sum((Decimal(str(x.get('updSum') or 0)) for x in v),Decimal('0')))} for k,v in docs.items()]
+            daily={d:aggregates([x for x in rows if str(x.get('updTime'))[:10]==d]) for d in sorted({str(x.get('updTime'))[:10] for x in rows})}
+            out.update(status='complete',rows=len(rows),document_groups=docgroups,daily=daily)
+           else:out.update(status='unavailable')
+           c.put(key+':result',out)
+          except Exception as e:c.put(key+':result',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          access='weekly_report_review:china:documents_list_access:v1'
+          g=c.get(access) or {}
+          if g.get('next_allowed_at') and dt.datetime.fromisoformat(g['next_allowed_at'])>now:
+           c.put(key+':docs',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Documents cooldown active')
+          nxt=now+dt.timedelta(days=1,seconds=5)
+          c.put(access,{'at':stamp(),'status':'requesting','next_allowed_at':nxt.isoformat(),'task':key})
+          try:
+           r=requests.get('https://documents-api.wildberries.cn/api/v1/documents/list',headers={'Authorization':os.environ['WB_TOKEN_3']},params={'locale':'ru','beginTime':'2026-12-28','endTime':'2027-01-02','sort':'date','order':'desc','limit':50,'offset':0},timeout=(12,60),allow_redirects=False)
+           d=r.json() if r.status_code==200 else {}
+           rows=d.get('data',{}).get('documents',[])
+           c.put(key+':docs',{'status':'complete' if r.status_code==200 else 'unavailable','http':r.status_code,'data':[{k:x.get(k) for k in ('serviceName','name','category','creationTime','extensions','date')} for x in rows],'truncated':len(rows)>=50,'observed_at':stamp(),'wb_writes':0})
+           c.put(access,{'at':stamp(),'status':'read','http':r.status_code,'next_allowed_at':nxt.isoformat(),'task':key})
+          except Exception as e:c.put(key+':docs',{'status':'blocked','error':type(e).__name__,'observed_at':stamp(),'wb_writes':0})
+          PY
