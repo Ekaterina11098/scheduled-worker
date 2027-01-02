@@ -1,0 +1,61 @@
+name: China read only Jan01 daily settlement detail
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-cn-finance-jan02-daily17679129-normalized.yml']
+permissions: {contents: read}
+concurrency: {group: china-owner-advertising-write, cancel-in-progress: false}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Read China Jan01 daily report 17679129 normalized currency'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();key='china_agent:owner_readonly:v1:jan02-finance-daily17679129-normalized'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-02T05:05:10+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-02T05:40:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());g=c.get('finance:request_guard:token_3:v1')
+          if g and float(g.get('until',0))>dt.datetime.now(dt.timezone.utc).timestamp():
+           c.put(key+':result',{'status':'deferred','observed_at':stamp(),'wb_writes':0});raise SystemExit('Finance guard active')
+          old=c.get('china_agent:owner_readonly:v1:jan02-finance-list0800:daily')
+          assert old and old['http']==200 and len(old['data'])==1 and old['data'][0]['reportId']=='17679129'
+          fields=['reportId','dateFrom','dateTo','createDate','currency','rrdId','nmId','vendorCode','docTypeName','quantity','retailAmount','forPay','deliveryService','sellerOperName','bonusTypeName','penalty','deduction','paidStorage','paidAcceptance','additionalPayment','utdUcdNumber','utdUcdDate','agencyVatAmount','orderDt','saleDt','rrDate','srid','officeName','orderId','shkId']
+          out={'wb_writes':0,'http':[],'pages':0,'records':0,'status':'partial'};rrd=0;seen=set()
+          try:
+           for page in range(4):
+            if page:time.sleep(65)
+            g=c.get('finance:request_guard:token_3:v1')
+            if g and float(g.get('until',0))>dt.datetime.now(dt.timezone.utc).timestamp():out['status']='deferred';break
+            r=requests.post('https://finance-api.wildberries.cn/api/finance/v1/sales-reports/detailed/17679129',headers={'Authorization':os.environ['WB_TOKEN_3']},json={'limit':100000,'rrdId':rrd},timeout=(12,50),allow_redirects=False)
+            out['http'].append(r.status_code)
+            if r.status_code==204:out['status']='complete';break
+            if r.status_code!=200:
+             out['retry_after']=r.headers.get('Retry-After');out['x_ratelimit_retry']=r.headers.get('X-Ratelimit-Retry');break
+            raw=r.json();out['response_shape']=type(raw).__name__
+            if not isinstance(raw,list) or not raw:out['error']='Empty or non-list HTTP200';break
+            out['returned_report_ids']=sorted({str(x.get('reportId')) for x in raw});out['currencies']=sorted({str(x.get('currency')) for x in raw});out['keys']=sorted(set().union(*(set(x) for x in raw)))
+            if any(str(x.get('reportId'))!='17679129' or str(x.get('currency')).upper()!='CNY' for x in raw):out['error']='Identity mismatch';break
+            rows=[{k:x[k] for k in fields if k in x} for x in raw]
+            ids=[int(x['rrdId']) for x in rows];assert len(ids)==len(set(ids)) and not (set(ids)&seen) and ids[-1]>rrd
+            seen.update(ids);rrd=ids[-1]
+            for x in rows:
+             for k in ('reportId','rrdId','orderId','shkId'):
+              if k in x and x[k] is not None:x[k]=str(x[k])
+            c.put(key+':page:'+str(page+1),{'rows':rows,'wb_writes':0});out['pages']+=1;out['records']+=len(rows)
+          except Exception as e:out['status']='partial';out['error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
