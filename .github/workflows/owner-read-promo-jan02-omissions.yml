@@ -1,0 +1,56 @@
+name: China read only four omitted price items Jan02
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/owner-read-promo-jan02-omissions.yml']
+permissions: {contents: read}
+jobs:
+  read:
+    if: github.repository == 'Ekaterina11098/scheduled-worker' && github.run_attempt == 1 && github.event.head_commit.message == 'Check four missing China price rows Jan02 only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install requests==2.32.5 --quiet
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          WB_TOKEN_3: ${{ secrets.WB_TOKEN_3 }}
+        run: |
+          PYTHONPATH=scripts python - <<'PY'
+          import os,requests,datetime as dt,time
+          from china_cloud_cost_control import Cache,WB,validate_identity,stamp
+          c=Cache();key='china_agent:owner_readonly:v1:promo-audit-jan02-omissions'
+          assert os.environ.get('GITHUB_REPOSITORY')=='Ekaterina11098/scheduled-worker' and os.environ.get('GITHUB_RUN_ATTEMPT')=='1'
+          assert dt.datetime.fromisoformat('2027-01-02T02:00:00+00:00')<=dt.datetime.now(dt.timezone.utc)<dt.datetime.fromisoformat('2027-01-02T03:30:00+00:00')
+          if not c.create(key+':started',{'observed_at':stamp(),'read_only':True,'wb_writes':0}):raise SystemExit('Existing read')
+          validate_identity(c,WB());hdr={'Authorization':os.environ['WB_TOKEN_3']}
+          ids=[1473242766,1473243239,1473244353,1594295903]
+          out={'wb_writes':0,'items':[]}
+          try:
+           for nm in ids:
+            row={'nmId':nm};out['items'].append(row)
+            r=requests.get('https://discounts-prices-api.wildberries.cn/api/v2/list/goods/filter',headers=hdr,params={'limit':100,'offset':0,'filterNmID':nm},timeout=(12,40),allow_redirects=False)
+            row['price_http']=r.status_code
+            if r.status_code==429:
+             row['retry_after']=r.headers.get('Retry-After');break
+            if r.status_code==200:
+             row['price']=[x for x in r.json()['data']['listGoods'] if x.get('nmID')==nm]
+            for t in ('list','trash'):
+             body={'settings':{'cursor':{'limit':100},'filter':{'textSearch':str(nm)}}}
+             if t=='list':body['settings']['filter']['withPhoto']=-1
+             p=requests.post('https://content-api.wildberries.cn/content/v2/get/cards/'+t,headers=hdr,json=body,timeout=(12,40),allow_redirects=False)
+             row[t+'_http']=p.status_code
+             if p.status_code==429:
+              row['retry_after']=p.headers.get('Retry-After');raise RuntimeError('Content rate limit')
+             if p.status_code==200:
+              obj=p.json();row[t+'_cursor_total']=obj.get('cursor',{}).get('total')
+              row[t]=[{k:x.get(k) for k in ('nmID','vendorCode','imtID','updatedAt','trashedAt','subjectName')} for x in obj.get('cards',[]) if x.get('nmID')==nm]
+             time.sleep(.65)
+           out['status']='complete' if len(out['items'])==len(ids) and all(all(x.get(k)==200 for k in ('price_http','list_http','trash_http')) for x in out['items']) else 'partial'
+          except Exception as e:out['status']='partial';out['error']=type(e).__name__
+          out['observed_at']=stamp();c.put(key+':result',out)
+          PY
